@@ -311,8 +311,15 @@ sealed partial class Janela
         if (atual == "") return;
         var p = Coletar();
         Validar(p);
+        var anterior = Perfis[atual];
         Perfis[atual] = p;
-        cfg["_versao"] = Config.Gravar(cfg);   // a próxima gravação desta janela passa na conferência
+        try { cfg["_versao"] = Config.Gravar(cfg); }   // a próxima gravação desta janela passa na conferência
+        catch
+        {
+            if (anterior != null) Perfis[atual] = anterior;
+            else Perfis.Remove(atual);
+            throw;
+        }
         DepoisDeSalvar(p);
         sujo = false;
         PintarSujo();
@@ -463,8 +470,14 @@ sealed partial class Janela
             catch (Exception e) { Aviso("não salvei " + atual + ": " + e.Message, "err"); return; }
         }
         var velho = atual;
+        var versao = JsonAux.Txt(cfg, "_versao");
         var (n, _) = await ComVeu(() => Dialogo.Nome(this, "Renomear perfil", "A pasta do perfil (base do Tomcat ou cache) e o log vão junto.",
-            IconeDe(TipoAtual), "Nome do perfil", velho, "Renomear", ValidarNome, (nome, _) => { runner.Renomear(velho, nome); return Task.CompletedTask; }));
+            IconeDe(TipoAtual), "Nome do perfil", velho, "Renomear", ValidarNome, (nome, _) =>
+            {
+                runner.Renomear(velho, nome, versao);
+                cfg["_versao"] = Config.Versao();
+                return Task.CompletedTask;
+            }));
         if (n == null) return;
         Aviso(velho + " agora é " + n, "on");
         Carregar(n);

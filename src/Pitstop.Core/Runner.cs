@@ -1553,7 +1553,9 @@ public sealed class Runner
         {
             if (PidArquivo.Ler(p) is { } r && PidArquivo.Vivo(r, ExePid(p)))
                 throw new ErroRunner("pare o " + nome + " antes de renomear (rodando fora desta tela, pid " + r.Pid + ")");
-            Config.Renomear(nome, novo, versao ?? Config.Versao());
+            if (string.IsNullOrWhiteSpace(versao))
+                throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
+            Config.Renomear(nome, novo, versao);
             var q = Config.LerPerfil(Config.Ler(), novo);
             foreach (var (de, para) in new[] { (p.Base, q.Base), (p.Cache, q.Cache) }.Distinct())
             {

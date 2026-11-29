@@ -519,6 +519,116 @@ try
         $"pit down --todos deve funcionar sem exigir nome de perfil, obtido: code={downTodos.Codigo} err='{downTodos.Stderr}'");
     Console.WriteLine("OK #63 pit --version/-v/version, --help, down --todos e erro específico para opções e comandos desconhecidos");
 
+    // #58 e #34: proteção contra sobrescrita de perfis.json com cópia antiga, versão obrigatória e gravação atômica.
+    {
+        var arqPerfis = Config.Arquivo;
+        var bakPerfis = arqPerfis + ".bak";
+        File.WriteAllText(arqPerfis, "{\n  \"perfis\": {\n    \"orig\": { \"tipo\": \"comando\", \"comando\": \"echo orig\" }\n  }\n}\n");
+        var cfgAntiga = Config.Ler();
+
+        // Alteração externa no disco (mesmo no mesmo segundo) deve ser detectada e não sobrescrita.
+        File.WriteAllText(arqPerfis, "{\n  \"perfis\": {\n    \"orig\": { \"tipo\": \"comando\", \"comando\": \"echo orig\" },\n    \"externo\": { \"tipo\": \"comando\", \"comando\": \"echo externo\" }\n  }\n}\n");
+        ((System.Text.Json.Nodes.JsonObject)cfgAntiga["perfis"]!)["stale"] = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tipo"] = "comando", ["comando"] = "echo stale",
+        };
+        var recusouDesatualizada = false;
+        try { Config.Gravar(cfgAntiga); }
+        catch (ErroRunner) { recusouDesatualizada = true; }
+        Checar(recusouDesatualizada, "Config.Gravar deve recusar versão desatualizada");
+        var aposRecusa = Config.NomesPerfis(Config.Ler()).ToList();
+        Checar(aposRecusa.Contains("externo") && !aposRecusa.Contains("stale"),
+            "gravação recusada não pode sobrescrever alteração externa no disco");
+
+        // Gravação sem _versao (ausente, nula ou em branco) deve ser recusada.
+        foreach (var versaoInvalida in new string?[] { null, "", "   " })
+        {
+            var semVersao = Config.Ler();
+            if (versaoInvalida is null) semVersao.Remove("_versao");
+            else semVersao["_versao"] = versaoInvalida;
+            var recusouSemVersao = false;
+            try { Config.Gravar(semVersao); }
+            catch (ErroRunner) { recusouSemVersao = true; }
+            Checar(recusouSemVersao, "Config.Gravar deve recusar configuração sem _versao válida");
+        }
+
+        // #34: Runner.Renomear exige versão e recusa versão desatualizada sem sobrescrever alteração externa.
+        var runnerRen = new Runner();
+        foreach (var vInv in new string?[] { null, "", "   " })
+        {
+            var recusouRenSemVersao = false;
+            try { runnerRen.Renomear("orig", "orig-novo", vInv); }
+            catch (ErroRunner) { recusouRenSemVersao = true; }
+            Checar(recusouRenSemVersao, "Runner.Renomear deve recusar chamada sem versão");
+        }
+        var versaoAntesRen = Config.Versao();
+        File.WriteAllText(arqPerfis, "{\n  \"perfis\": {\n    \"orig\": { \"tipo\": \"comando\", \"comando\": \"echo orig\" },\n    \"externo\": { \"tipo\": \"comando\", \"comando\": \"echo externo\" },\n    \"externo-ren\": { \"tipo\": \"comando\", \"comando\": \"echo ren\" }\n  }\n}\n");
+        var recusouRenConflito = false;
+        try { runnerRen.Renomear("orig", "orig-novo", versaoAntesRen); }
+        catch (ErroRunner) { recusouRenConflito = true; }
+        Checar(recusouRenConflito, "Runner.Renomear deve recusar versão desatualizada");
+        var aposRenRecusado = Config.NomesPerfis(Config.Ler()).ToList();
+        Checar(aposRenRecusado.Contains("orig") && aposRenRecusado.Contains("externo-ren") && !aposRenRecusado.Contains("orig-novo"),
+            "renomeação recusada deve preservar disco intacto");
+
+        // Renomeação com versão atualizada funciona e preserva demais perfis.
+        runnerRen.Renomear("orig", "orig-novo", Config.Versao());
+        var aposRenOk = Config.NomesPerfis(Config.Ler()).ToList();
+        Checar(aposRenOk.Contains("orig-novo") && aposRenOk.Contains("externo-ren") && !aposRenOk.Contains("orig"),
+            "Runner.Renomear com versão atual deve renomear preservando outros perfis");
+
+        // Gravação atômica atualiza perfis.json, preserva conteúdo anterior em .bak e não deixa .tmp-*.
+        var cfgAtomica = Config.Ler();
+        var conteudoAntes = File.ReadAllText(arqPerfis);
+        ((System.Text.Json.Nodes.JsonObject)cfgAtomica["perfis"]!)["atomico"] = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tipo"] = "comando", ["comando"] = "echo atomico",
+        };
+        var novaVersao = Config.Gravar(cfgAtomica);
+        Checar(!string.IsNullOrWhiteSpace(novaVersao) && novaVersao == Config.Versao(), "Gravar deve devolver a nova versão");
+        Checar(File.Exists(bakPerfis) && File.ReadAllText(bakPerfis) == conteudoAntes,
+            "gravação atômica deve preservar a versão anterior em perfis.json.bak");
+        Checar(Config.NomesPerfis(Config.Ler()).Contains("atomico"), "gravação atômica deve persistir o novo perfil");
+        Checar(Directory.GetFiles(Path.GetDirectoryName(arqPerfis)!, "*.tmp-*").Length == 0,
+            "gravação atômica não pode deixar arquivos temporários .tmp-*");
+
+        // Concorrência no mesmo processo: duas gravações paralelas com a mesma versão — exatamente 1 vence e 1 falha.
+        var cfgA = Config.Ler();
+        var cfgB = (System.Text.Json.Nodes.JsonObject)cfgA.DeepClone();
+        ((System.Text.Json.Nodes.JsonObject)cfgA["perfis"]!)["concorrente-a"] = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tipo"] = "comando", ["comando"] = "echo a",
+        };
+        ((System.Text.Json.Nodes.JsonObject)cfgB["perfis"]!)["concorrente-b"] = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tipo"] = "comando", ["comando"] = "echo b",
+        };
+        using var barreira = new Barrier(2);
+        var tarefas = new[] { cfgA, cfgB }.Select(c => Task.Run(() =>
+        {
+            barreira.SignalAndWait();
+            try { Config.Gravar(c); return true; }
+            catch (ErroRunner) { return false; }
+        })).ToArray();
+        var resultados = await Task.WhenAll(tarefas);
+        Checar(resultados.Count(x => x) == 1 && resultados.Count(x => !x) == 1,
+            "em gravação concorrente com a mesma versão, exatamente 1 deve vencer e 1 deve ser recusada");
+        var nomesFinais = Config.NomesPerfis(Config.Ler()).ToList();
+        Checar(nomesFinais.Contains("concorrente-a") ^ nomesFinais.Contains("concorrente-b"),
+            "disco deve conter exatamente o perfil da gravação vencedora sem corrupção");
+        Checar(Directory.GetFiles(Path.GetDirectoryName(arqPerfis)!, "*.tmp-*").Length == 0,
+            "gravação concorrente não pode deixar arquivos temporários .tmp-*");
+
+        // Compatibilidade com Ajustes.Gravar (GravarAtomico com backup: false).
+        Ajustes.Gravar(new Dictionary<string, string?> { ["RUNNER_PORTA"] = "9999" });
+        Ajustes.Gravar(new Dictionary<string, string?> { ["RUNNER_PORTA"] = "9998" });
+        Checar(File.Exists(Env.Arquivo) && File.ReadAllText(Env.Arquivo).Contains("RUNNER_PORTA=9998"),
+            "Ajustes.Gravar deve atualizar .env via GravarAtomico");
+        Checar(!File.Exists(Env.Arquivo + ".bak"), "GravarAtomico com backup=false não deve criar .bak");
+        Checar(Directory.GetFiles(raiz, "*.tmp-*").Length == 0, "Ajustes.Gravar não pode deixar arquivos .tmp-*");
+        Console.WriteLine("OK #58/#34 versão obrigatória em Gravar/Renomear, recusa de cópia antiga e gravação atômica com .bak");
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally
