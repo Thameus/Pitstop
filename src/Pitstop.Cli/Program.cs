@@ -33,11 +33,24 @@ static class Cli
         var cmd = argv.ElementAtOrDefault(0);
         var nome = argv.ElementAtOrDefault(1);
         bool Flag(string f) => argv.Contains(f);
+        if (cmd is null or "-h" or "--help" or "/?") { Ajuda(); return cmd is null ? 1 : 0; }
+        if (cmd is "--version" or "-v" or "-V" or "--versao" or "version")
+        {
+            Console.WriteLine(Versao());
+            return 0;
+        }
         if (cmd == "mcp") return await Mcp.Rodar();
         if (cmd == "capabilities")
         {
             Console.WriteLine(Mcp.CatalogoJson());
             return 0;
+        }
+        // Opções ou comandos desconhecidos falham antes de exigir perfil ou iniciar o Runner.
+        if (cmd is not ("ui" or "projetos" or "ajustes" or "status" or "remover" or "remove"
+            or "logs" or "build" or "sync" or "down" or "stop" or "restart" or "up" or "start"))
+        {
+            var tipo = cmd.StartsWith('-') ? "opção desconhecida" : "comando desconhecido";
+            throw new ErroRunner($"{tipo}: {cmd}. Use 'pit --help' para ver os comandos disponíveis.");
         }
         var runner = new Runner();
 
@@ -102,13 +115,6 @@ static class Cli
             }
             return 0;
         }
-        if (cmd is null or "-h" or "--help" or "/?") { Ajuda(); return cmd is null ? 1 : 0; }
-        if (cmd is "--version" or "-v" or "version")
-        {
-            var v = typeof(Cli).Assembly.GetName().Version;
-            Console.WriteLine(v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "3.0.9");
-            return 0;
-        }
         // A flag precisa ser tratada antes de interpretar o segundo argumento como nome de perfil:
         // `pit down --todos` percorre a configuração, não procura um perfil chamado --todos.
         if ((cmd is "down" or "stop") && Flag("--todos"))
@@ -116,13 +122,12 @@ static class Cli
             await runner.PararTodos(Config.NomesPerfis(Config.Ler()));
             return 0;
         }
+        if (nome == null) throw new ErroRunner($"informe o perfil. Ex.: pit {cmd} meu-tomcat");
         if (cmd is "remover" or "remove")
         {
-            if (nome == null) throw new ErroRunner("informe o perfil. Ex.: pit remover meu-tomcat");
             await Task.Run(() => runner.Remover(nome, Config.Versao()));
             return 0;
         }
-        if (nome == null) throw new ErroRunner("informe o perfil. Ex.: pit up meu-tomcat");
         var p = Config.LerPerfil(Config.Ler(), nome);
 
         if (cmd == "logs")
@@ -153,9 +158,13 @@ static class Cli
             case "start":
                 return await Up(runner, p, Flag("--debug"), Flag("--build"), Flag("--sem-compilar"));
             default:
-                throw new ErroRunner("comando desconhecido: " + cmd);
+                throw new ErroRunner($"comando desconhecido: {cmd}. Use 'pit --help' para ver os comandos disponíveis.");
         }
     }
+
+    static string Versao() => typeof(Cli).Assembly.GetName().Version is { } v
+        ? $"{v.Major}.{v.Minor}.{v.Build}"
+        : "0.0.0";
 
     static string MemoriaTexto(StatusExecucao? exec) => exec == null ? "" : exec.MemoriaBytes is long bytes
         ? "RAM: " + (bytes < 1024 * 1024 ? bytes + " B" : (bytes / 1024d / 1024d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB")
@@ -300,5 +309,7 @@ static class Cli
           ajustes                            ajustes globais (.env) e onde ficam os arquivos
           capabilities                       catálogo JSON de ferramentas para agentes de IA
           mcp                                servidor MCP stdio para agentes locais (requer UI rodando)
+          version|-v|--version               exibe a versão instalada do Pitstop
+          -h|--help                          exibe esta ajuda
         """);
 }

@@ -458,21 +458,66 @@ try
         Console.WriteLine("OK #39 parada em lote não usa porta sem ownership");
     }
 
-    var dll = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../../../../src/Pitstop.Cli/bin/Release/net10.0/pit.dll"));
-    // #63: pit --version / -v / version imprime a versão da CLI.
-    var psiVersion = new ProcessStartInfo
+    var dll = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", "..", "src", "Pitstop.Cli", "bin", "Release", "net10.0", "pit.dll"));
+    Checar(File.Exists(dll), "binário da CLI não encontrado em: " + dll);
+    async Task<(int Codigo, string Stdout, string Stderr)> ExecutarCli(params string[] argumentos)
     {
-        FileName = "dotnet",
-        Arguments = $"{dll} --version",
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        UseShellExecute = false
-    };
-    using var pVer = Process.Start(psiVersion)!;
-    var outVer = pVer.StandardOutput.ReadToEnd().Trim();
-    pVer.WaitForExit();
-    Checar(pVer.ExitCode == 0 && outVer == "3.0.9", "pit --version deve retornar 3.0.9 e exit code 0, obtido: " + outVer);
-    Console.WriteLine("OK #63 pit --version retorna a versão da CLI corretamente");
+        var psi = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.ArgumentList.Add(dll);
+        foreach (var arg in argumentos) psi.ArgumentList.Add(arg);
+        psi.Environment["PIT_RAIZ"] = raiz;
+        using var proc = Process.Start(psi) ?? throw new Exception("não iniciou a CLI do Pitstop");
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+        return (proc.ExitCode, (await stdoutTask).Trim(), (await stderrTask).Trim());
+    }
+
+    // #63: pit --version / -v / -V / --versao / version imprime a versão da CLI; opções e comandos desconhecidos não caem em pit up.
+    var versaoEsperada = typeof(Runner).Assembly.GetName().Version is { } vCli
+        ? $"{vCli.Major}.{vCli.Minor}.{vCli.Build}"
+        : throw new Exception("versão do Core indisponível");
+    foreach (var flagVersao in new[] { "--version", "-v", "-V", "--versao", "version" })
+    {
+        var ver = await ExecutarCli(flagVersao);
+        Checar(ver.Codigo == 0 && ver.Stdout == versaoEsperada && ver.Stderr == "",
+            $"pit {flagVersao} deve retornar '{versaoEsperada}' com exit code 0 e stderr vazio, obtido: code={ver.Codigo} out='{ver.Stdout}' err='{ver.Stderr}'");
+    }
+    foreach (var opcaoInvalida in new[] { "--invalida", "-x" })
+    {
+        var opt = await ExecutarCli(opcaoInvalida);
+        Checar(opt.Codigo != 0 && opt.Stderr.Contains("[pit] ERRO") && opt.Stderr.Contains("desconhecida") &&
+            opt.Stderr.Contains(opcaoInvalida) && opt.Stderr.Contains("--help") &&
+            !opt.Stderr.Contains("informe o perfil") && !opt.Stderr.Contains("pit up"),
+            $"pit {opcaoInvalida} deve falhar como opção desconhecida sem cair em up, obtido: code={opt.Codigo} err='{opt.Stderr}'");
+    }
+    foreach (var argsCmd in new[] { new[] { "comando-inexistente" }, new[] { "comando-inexistente", "meu-perfil" } })
+    {
+        var cmdInv = await ExecutarCli(argsCmd);
+        Checar(cmdInv.Codigo != 0 && cmdInv.Stderr.Contains("[pit] ERRO") && cmdInv.Stderr.Contains("comando desconhecido") &&
+            cmdInv.Stderr.Contains("comando-inexistente") && cmdInv.Stderr.Contains("--help") &&
+            !cmdInv.Stderr.Contains("informe o perfil") && !cmdInv.Stderr.Contains("pit up"),
+            $"pit {string.Join(' ', argsCmd)} deve falhar como comando desconhecido, obtido: code={cmdInv.Codigo} err='{cmdInv.Stderr}'");
+    }
+    var downSemPerfil = await ExecutarCli("down");
+    Checar(downSemPerfil.Codigo != 0 && downSemPerfil.Stderr.Contains("informe o perfil") && downSemPerfil.Stderr.Contains("pit down"),
+        $"pit down sem perfil deve indicar exemplo do próprio comando, obtido: code={downSemPerfil.Codigo} err='{downSemPerfil.Stderr}'");
+    var upSemPerfil = await ExecutarCli("up");
+    Checar(upSemPerfil.Codigo != 0 && upSemPerfil.Stderr.Contains("informe o perfil") && upSemPerfil.Stderr.Contains("pit up"),
+        $"pit up sem perfil deve indicar exemplo do próprio comando, obtido: code={upSemPerfil.Codigo} err='{upSemPerfil.Stderr}'");
+    var ajudaCli = await ExecutarCli("--help");
+    Checar(ajudaCli.Codigo == 0 && ajudaCli.Stdout.Contains("--version") && ajudaCli.Stderr == "",
+        $"pit --help deve retornar ajuda com --version e exit code 0, obtido: code={ajudaCli.Codigo} err='{ajudaCli.Stderr}'");
+    var downTodos = await ExecutarCli("down", "--todos");
+    Checar(downTodos.Codigo == 0 && downTodos.Stderr == "",
+        $"pit down --todos deve funcionar sem exigir nome de perfil, obtido: code={downTodos.Codigo} err='{downTodos.Stderr}'");
+    Console.WriteLine("OK #63 pit --version/-v/version, --help, down --todos e erro específico para opções e comandos desconhecidos");
 
     Console.WriteLine("INTEGRATION OK");
 }
