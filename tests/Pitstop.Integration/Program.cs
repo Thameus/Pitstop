@@ -618,6 +618,14 @@ try
             "disco deve conter exatamente o perfil da gravação vencedora sem corrupção");
         Checar(Directory.GetFiles(Path.GetDirectoryName(arqPerfis)!, "*.tmp-*").Length == 0,
             "gravação concorrente não pode deixar arquivos temporários .tmp-*");
+
+        // Compatibilidade com Ajustes.Gravar (GravarAtomico com backup: false).
+        Ajustes.Gravar(new Dictionary<string, string?> { ["RUNNER_PORTA"] = "9999" });
+        Ajustes.Gravar(new Dictionary<string, string?> { ["RUNNER_PORTA"] = "9998" });
+        Checar(File.Exists(Env.Arquivo) && File.ReadAllText(Env.Arquivo).Contains("RUNNER_PORTA=9998"),
+            "Ajustes.Gravar deve atualizar .env via GravarAtomico");
+        Checar(!File.Exists(Env.Arquivo + ".bak"), "GravarAtomico com backup=false não deve criar .bak");
+        Checar(Directory.GetFiles(raiz, "*.tmp-*").Length == 0, "Ajustes.Gravar não pode deixar arquivos .tmp-*");
         Console.WriteLine("OK #58/#34 versão obrigatória em Gravar/Renomear, recusa de cópia antiga e gravação atômica com .bak");
     }
 

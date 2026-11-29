@@ -344,9 +344,21 @@ public static class Config
                 if (File.Exists(caminho))
                 {
                     if (backup)
-                        File.Replace(temporario, caminho, caminho + ".bak", ignoreMetadataErrors: true);
+                    {
+                        try
+                        {
+                            File.Replace(temporario, caminho, caminho + ".bak", ignoreMetadataErrors: true);
+                        }
+                        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+                        {
+                            File.Copy(caminho, caminho + ".bak", true);
+                            File.Move(temporario, caminho, overwrite: true);
+                        }
+                    }
                     else
+                    {
                         File.Move(temporario, caminho, overwrite: true);
+                    }
                 }
                 else
                 {
