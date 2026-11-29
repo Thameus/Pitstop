@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -127,26 +128,35 @@ public static class Config
         [("tomcatHome", "TOMCAT_HOME"), ("javaHome", "JDK_HOME"), ("mavenHome", "MAVEN_HOME"), ("nodeHome", "NODE_HOME"),
          ("basesDir", "BASES_DIR"), ("projetosDir", "PROJETOS_DIR")];
 
+    static readonly object TravaArquivo = new();
+
     /// <summary>Onde ficam os CATALINA_BASE quando o .env não diz: &lt;raiz&gt;/bases.</summary>
     public static string BasesPadrao => Path.Combine(Raiz.Dir, "bases");
 
     /// <summary>Primeira execução: sem perfis.json, cria um vazio (a tela mostra "crie seu primeiro perfil").</summary>
     public static void GarantirArquivo()
     {
-        if (File.Exists(Arquivo)) return;
-        GravarAtomico(Arquivo, "{\n  \"perfis\": {}\n}\n", backup: false);
+        lock (TravaArquivo)
+        {
+            if (File.Exists(Arquivo)) return;
+            try { GravarAtomico(Arquivo, "{\n  \"perfis\": {}\n}\n", backup: false); }
+            catch (IOException) when (File.Exists(Arquivo)) { }
+        }
     }
 
     public static JsonObject Ler()
     {
-        GarantirArquivo();
-        var cfg = LerArquivo() as JsonObject
-                  ?? throw new ErroRunner("config inválida: " + Arquivo);
-        ValidarNomesPerfis(cfg);
-        foreach (var (k, e) in GlobaisEnv)
-            if (Env.Txt(e) is { } v) cfg[k] = v;
-        cfg["_versao"] = Versao();
-        return cfg;
+        lock (TravaArquivo)
+        {
+            GarantirArquivo();
+            var cfg = LerArquivo() as JsonObject
+                      ?? throw new ErroRunner("config inválida: " + Arquivo);
+            ValidarNomesPerfis(cfg);
+            foreach (var (k, e) in GlobaisEnv)
+                if (Env.Txt(e) is { } v) cfg[k] = v;
+            cfg["_versao"] = Versao();
+            return cfg;
+        }
     }
 
     static JsonNode? LerArquivo()
@@ -170,12 +180,28 @@ public static class Config
         }
     }
 
-    /// <summary>Data de gravação do perfis.json. A tela devolve no PUT: mudou desde a leitura = gravação recusada.</summary>
-    public static string Versao() => File.Exists(Arquivo) ? File.GetLastWriteTimeUtc(Arquivo).Ticks.ToString() : "0";
+    /// <summary>Assinatura (data + hash) do perfis.json. A tela devolve no PUT/ações: mudou desde a leitura = gravação recusada.</summary>
+    public static string Versao()
+    {
+        lock (TravaArquivo)
+        {
+            if (!File.Exists(Arquivo)) return "0";
+            try
+            {
+                var ticks = File.GetLastWriteTimeUtc(Arquivo).Ticks;
+                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Arquivo)));
+                return $"{ticks}-{hash}";
+            }
+            catch (FileNotFoundException)
+            {
+                return "0";
+            }
+        }
+    }
 
     /// <summary>
     /// Grava o que a tela mandou (com .bak), sem copiar para o json as chaves que são do .env. A tela manda o arquivo
-    /// inteiro que leu ao abrir: se ele mudou desde então (outra aba, edição à mão), recusa em vez de apagar a mudança.
+    /// inteiro que leu ao abrir: exige _versao e relê o disco antes de gravar, recusando se o arquivo mudou por fora.
     /// Devolve a versão nova.
     /// </summary>
     public static string Gravar(JsonNode? cfg)
@@ -184,14 +210,26 @@ public static class Config
         ValidarNomesPerfis(obj);
         ValidarPerfisComando(obj);
         ValidarAutoParada(obj);
-        if (JsonAux.Txt(obj, "_versao") is { } lida && lida != Versao())
-            throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+        var lida = JsonAux.Txt(obj, "_versao")
+            ?? throw new ErroRunner("gravar exige a versão atual de perfis.json; recarregue a configuração");
         var salvar = (JsonObject)obj.DeepClone();
         salvar.Remove("_versao");
         foreach (var (k, e) in GlobaisEnv)
             if (Env.Txt(e) != null) salvar.Remove(k);
-        GravarAtomico(Arquivo, salvar.ToJsonString(JsonAux.Indentado) + "\n");
-        return Versao();
+        var json = salvar.ToJsonString(JsonAux.Indentado) + "\n";
+        lock (TravaArquivo)
+        {
+            if (lida != Versao())
+                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            if (File.Exists(Arquivo))
+            {
+                _ = LerArquivo();
+                if (lida != Versao())
+                    throw new ErroRunner("perfis.json mudou durante a gravação: recarregue a tela (F5) e refaça a alteração");
+            }
+            GravarAtomico(Arquivo, json);
+            return Versao();
+        }
     }
 
     static readonly System.Text.RegularExpressions.Regex RegexNome =
@@ -241,57 +279,86 @@ public static class Config
     public static string Renomear(string velho, string novo, string? versaoLida = null)
     {
         if (!NomeValido(novo)) throw new ErroRunner("nome de perfil inválido: " + novo);
-        if (versaoLida is null) throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
-        if (versaoLida != Versao())
-            throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
-        var raiz = LerArquivo() as JsonObject
-                   ?? throw new ErroRunner("config inválida: " + Arquivo);
-        if (versaoLida != Versao())
-            throw new ErroRunner("perfis.json mudou durante a renomeação: recarregue a tela (F5) e refaça a alteração");
-        if (raiz["perfis"] is not JsonObject perfis || !perfis.ContainsKey(velho)) throw new ErroRunner("perfil não existe: " + velho);
-        if (perfis.ContainsKey(novo)) throw new ErroRunner("já existe um perfil " + novo);
-        var novos = new JsonObject();
-        foreach (var (k, v) in perfis.ToList())
+        if (string.IsNullOrWhiteSpace(versaoLida))
+            throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
+        lock (TravaArquivo)
         {
-            perfis.Remove(k);
-            novos[k == velho ? novo : k] = v;
+            if (versaoLida != Versao())
+                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            var raiz = LerArquivo() as JsonObject
+                       ?? throw new ErroRunner("config inválida: " + Arquivo);
+            if (versaoLida != Versao())
+                throw new ErroRunner("perfis.json mudou durante a renomeação: recarregue a tela (F5) e refaça a alteração");
+            if (raiz["perfis"] is not JsonObject perfis || !perfis.ContainsKey(velho)) throw new ErroRunner("perfil não existe: " + velho);
+            if (perfis.ContainsKey(novo)) throw new ErroRunner("já existe um perfil " + novo);
+            var novos = new JsonObject();
+            foreach (var (k, v) in perfis.ToList())
+            {
+                perfis.Remove(k);
+                novos[k == velho ? novo : k] = v;
+            }
+            raiz["perfis"] = novos;
+            GravarAtomico(Arquivo, raiz.ToJsonString(JsonAux.Indentado) + "\n");
+            return Versao();
         }
-        raiz["perfis"] = novos;
-        GravarAtomico(Arquivo, raiz.ToJsonString(JsonAux.Indentado) + "\n");
-        return Versao();
     }
 
     /// <summary>Remove somente a chave do perfil do perfis.json; bases, caches e logs nunca fazem parte desta operação.</summary>
     public static string Remover(string nome, string? versaoLida = null)
     {
-        if (versaoLida is null) throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração");
-        if (versaoLida != Versao())
-            throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
-        var raiz = LerArquivo() as JsonObject
-                   ?? throw new ErroRunner("config inválida: " + Arquivo);
-        if (versaoLida != Versao())
-            throw new ErroRunner("perfis.json mudou durante a remoção: recarregue a tela (F5) e refaça a alteração");
-        if (raiz["perfis"] is not JsonObject perfis || !perfis.Remove(nome))
-            throw new ErroRunner("perfil não existe: " + nome);
-        GravarAtomico(Arquivo, raiz.ToJsonString(JsonAux.Indentado) + "\n");
-        return Versao();
+        if (string.IsNullOrWhiteSpace(versaoLida))
+            throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração");
+        lock (TravaArquivo)
+        {
+            if (versaoLida != Versao())
+                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            var raiz = LerArquivo() as JsonObject
+                       ?? throw new ErroRunner("config inválida: " + Arquivo);
+            if (versaoLida != Versao())
+                throw new ErroRunner("perfis.json mudou durante a remoção: recarregue a tela (F5) e refaça a alteração");
+            if (raiz["perfis"] is not JsonObject perfis || !perfis.Remove(nome))
+                throw new ErroRunner("perfil não existe: " + nome);
+            GravarAtomico(Arquivo, raiz.ToJsonString(JsonAux.Indentado) + "\n");
+            return Versao();
+        }
     }
 
     internal static void GravarAtomico(string arquivo, string conteudo, bool backup = true)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(arquivo)!);
-        var temporario = arquivo + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
+        var caminho = Path.GetFullPath(arquivo);
+        var diretorio = Path.GetDirectoryName(caminho)!;
+        Directory.CreateDirectory(diretorio);
+        var temporario = Path.Combine(diretorio, Path.GetFileName(caminho) + ".tmp-" + Guid.NewGuid().ToString("N"));
+        lock (TravaArquivo)
         {
-            File.WriteAllText(temporario, conteudo, new UTF8Encoding(false));
-            if (File.Exists(arquivo))
+            try
             {
-                if (backup) File.Copy(arquivo, arquivo + ".bak", true);
-                File.Move(temporario, arquivo, true);
+                using (var fs = new FileStream(temporario, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var sw = new StreamWriter(fs, new UTF8Encoding(false)))
+                {
+                    sw.Write(conteudo);
+                    sw.Flush();
+                    fs.Flush(flushToDisk: true);
+                }
+
+                if (File.Exists(caminho))
+                {
+                    if (backup)
+                        File.Replace(temporario, caminho, caminho + ".bak", ignoreMetadataErrors: true);
+                    else
+                        File.Move(temporario, caminho, overwrite: true);
+                }
+                else
+                {
+                    File.Move(temporario, caminho);
+                }
             }
-            else File.Move(temporario, arquivo);
+            finally
+            {
+                try { if (File.Exists(temporario)) File.Delete(temporario); }
+                catch { }
+            }
         }
-        finally { try { if (File.Exists(temporario)) File.Delete(temporario); } catch { } }
     }
 
     public static IEnumerable<string> NomesPerfis(JsonObject cfg) =>
