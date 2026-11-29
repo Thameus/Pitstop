@@ -511,7 +511,13 @@ try
     var upSemPerfil = await ExecutarCli("up");
     Checar(upSemPerfil.Codigo != 0 && upSemPerfil.Stderr.Contains("informe o perfil") && upSemPerfil.Stderr.Contains("pit up"),
         $"pit up sem perfil deve indicar exemplo do próprio comando, obtido: code={upSemPerfil.Codigo} err='{upSemPerfil.Stderr}'");
-    Console.WriteLine("OK #63 pit --version/-v/version e erro específico para opções e comandos desconhecidos");
+    var ajudaCli = await ExecutarCli("--help");
+    Checar(ajudaCli.Codigo == 0 && ajudaCli.Stdout.Contains("--version") && ajudaCli.Stderr == "",
+        $"pit --help deve retornar ajuda com --version e exit code 0, obtido: code={ajudaCli.Codigo} err='{ajudaCli.Stderr}'");
+    var downTodos = await ExecutarCli("down", "--todos");
+    Checar(downTodos.Codigo == 0 && downTodos.Stderr == "",
+        $"pit down --todos deve funcionar sem exigir nome de perfil, obtido: code={downTodos.Codigo} err='{downTodos.Stderr}'");
+    Console.WriteLine("OK #63 pit --version/-v/version, --help, down --todos e erro específico para opções e comandos desconhecidos");
 
     Console.WriteLine("INTEGRATION OK");
 }
