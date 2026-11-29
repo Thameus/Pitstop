@@ -32,6 +32,23 @@ try {
         throw "pit --version smoke failed: exit=$LASTEXITCODE output=$versionOut"
     }
 
+    $oldPrefCli = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $badOptOut = (& dotnet $dll --invalida 2>&1 | Out-String).Trim()
+        $badOptCode = $LASTEXITCODE
+        $badCmdOut = (& dotnet $dll comando-inexistente 2>&1 | Out-String).Trim()
+        $badCmdCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldPrefCli
+    }
+    if ($badOptCode -eq 0 -or $badOptOut -notmatch 'desconhecida.*--invalida' -or $badOptOut -notmatch '--help' -or $badOptOut -match 'informe o perfil') {
+        throw "pit --invalida smoke failed: exit=$badOptCode output=$badOptOut"
+    }
+    if ($badCmdCode -eq 0 -or $badCmdOut -notmatch 'comando desconhecido.*comando-inexistente' -or $badCmdOut -notmatch '--help' -or $badCmdOut -match 'informe o perfil') {
+        throw "pit comando-inexistente smoke failed: exit=$badCmdCode output=$badCmdOut"
+    }
+
     $cfgPath = Join-Path $tmp 'config\perfis.json'
     if (-not (Test-Path $cfgPath)) { throw 'status did not create config/perfis.json' }
     $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
