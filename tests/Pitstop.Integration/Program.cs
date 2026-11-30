@@ -336,6 +336,17 @@ try
     Console.WriteLine("OK #23 vmArgs isolados e encaminhados ao Tomcat normal e Debug");
 
     // #42: fixture Comando isolado; o prazo começa no pronto e só afeta a execução gerenciada.
+    static async Task<bool> EsperarAsync(Func<Task<bool>> condicao, int timeoutMs = 25000, int intervaloMs = 50)
+    {
+        var relogio = Stopwatch.StartNew();
+        while (relogio.ElapsedMilliseconds < timeoutMs)
+        {
+            if (await condicao()) return true;
+            await Task.Delay(intervaloMs);
+        }
+        return await condicao();
+    }
+
     var comandoFixture = So.Windows ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
     var shellFixture = So.Windows ? "cmd" : "sh";
     var configAuto = new System.Text.Json.Nodes.JsonObject
@@ -345,6 +356,14 @@ try
             ["auto-fixture"] = new System.Text.Json.Nodes.JsonObject
             {
                 ["tipo"] = "comando", ["comando"] = comandoFixture, ["shell"] = shellFixture, ["autoPararAposSeg"] = 1,
+            },
+            ["auto-manual-fixture"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tipo"] = "comando", ["comando"] = comandoFixture, ["shell"] = shellFixture, ["autoPararAposSeg"] = 30,
+            },
+            ["auto-reinicio-fixture"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tipo"] = "comando", ["comando"] = comandoFixture, ["shell"] = shellFixture, ["autoPararAposSeg"] = 2,
             },
             ["sem-auto-fixture"] = new System.Text.Json.Nodes.JsonObject
             {
@@ -356,40 +375,65 @@ try
     var runnerAuto = new Runner();
     await runnerAuto.Iniciar("auto-fixture", false);
     Ultimo? ultimoAuto = null;
-    for (var i = 0; i < 60 && ultimoAuto == null; i++)
+    await EsperarAsync(async () =>
     {
-        ultimoAuto = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture").Ultimo;
-        if (ultimoAuto == null) await Task.Delay(100);
-    }
-    Checar(ultimoAuto?.Motivo == "auto-duracao", "auto-parada deve encerrar o Comando fixture com motivo próprio");
+        var st = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture");
+        ultimoAuto = st.Ultimo;
+        return st.Execucao == null && ultimoAuto != null;
+    }, timeoutMs: 25000);
+    Checar(ultimoAuto?.Motivo == "auto-duracao", "auto-parada deve encerrar o Comando fixture com motivo próprio (motivo=" + ultimoAuto?.Motivo + ")");
 
     await runnerAuto.Iniciar("sem-auto-fixture", false);
-    await Task.Delay(1500);
+    var semAutoPronto = await EsperarAsync(async () =>
+        (await runnerAuto.Status()).Single(s => s.Nome == "sem-auto-fixture").Execucao?.Pronto != null, timeoutMs: 10000);
+    Checar(semAutoPronto, "sem-auto-fixture deve ficar pronto ao iniciar");
+    // Aguarda além da janela de 1 s de auto-parada para confirmar que perfil opt-out não é encerrado.
+    await Task.Delay(1200);
     var semAuto = (await runnerAuto.Status()).Single(s => s.Nome == "sem-auto-fixture");
     Checar(semAuto.Execucao != null && semAuto.Ultimo == null, "perfil sem autoPararAposSeg não pode ser afetado");
     await runnerAuto.Parar("sem-auto-fixture");
+    var semAutoParou = await EsperarAsync(async () =>
+        (await runnerAuto.Status()).Single(s => s.Nome == "sem-auto-fixture").Execucao == null, timeoutMs: 20000);
+    Checar(semAutoParou, "sem-auto-fixture deve encerrar após Parar");
 
-    await runnerAuto.Iniciar("auto-fixture", false);
-    var inicioManual = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture").Execucao?.Desde;
-    await runnerAuto.Parar("auto-fixture");
-    var estadoManual = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture");
+    await runnerAuto.Iniciar("auto-manual-fixture", false);
+    long? inicioManual = null;
+    await EsperarAsync(async () =>
+    {
+        var exec = (await runnerAuto.Status()).Single(s => s.Nome == "auto-manual-fixture").Execucao;
+        inicioManual = exec?.Desde;
+        return inicioManual != null && exec?.Pronto != null;
+    }, timeoutMs: 10000);
+    await runnerAuto.Parar("auto-manual-fixture");
+    StatusPerfil estadoManual = null!;
+    await EsperarAsync(async () =>
+    {
+        estadoManual = (await runnerAuto.Status()).Single(s => s.Nome == "auto-manual-fixture");
+        return estadoManual.Execucao == null && estadoManual.Ultimo != null;
+    }, timeoutMs: 25000);
     var manual = estadoManual.Ultimo;
     Checar(inicioManual != null && estadoManual.Execucao == null && manual?.Fim >= inicioManual && manual.Motivo == "usuario",
-        "stop manual antes do prazo deve concluir a execução atual e vencer a auto-parada");
-    await runnerAuto.Iniciar("auto-fixture", false);
-    var pidAntesReinicio = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture").Execucao?.Pid;
-    runnerAuto.ReservarReinicio("auto-fixture");
+        "stop manual antes do prazo deve concluir a execução atual e vencer a auto-parada (motivo=" + manual?.Motivo + ")");
+
+    await runnerAuto.Iniciar("auto-reinicio-fixture", false);
+    int? pidAntesReinicio = null;
+    await EsperarAsync(async () =>
+    {
+        pidAntesReinicio = (await runnerAuto.Status()).Single(s => s.Nome == "auto-reinicio-fixture").Execucao?.Pid;
+        return pidAntesReinicio != null;
+    }, timeoutMs: 10000);
+    runnerAuto.ReservarReinicio("auto-reinicio-fixture");
     Ultimo? depoisReinicio = null;
     var viuIntervaloParado = false;
     var viuNovoProcesso = false;
-    for (var i = 0; i < 160 && depoisReinicio?.Motivo != "auto-duracao"; i++)
+    await EsperarAsync(async () =>
     {
-        var estadoReinicio = (await runnerAuto.Status()).Single(s => s.Nome == "auto-fixture");
+        var estadoReinicio = (await runnerAuto.Status()).Single(s => s.Nome == "auto-reinicio-fixture");
         viuIntervaloParado |= estadoReinicio.Execucao == null;
         viuNovoProcesso |= estadoReinicio.Execucao?.Pid is int pid && pid != pidAntesReinicio;
         depoisReinicio = estadoReinicio.Ultimo;
-        if (depoisReinicio?.Motivo != "auto-duracao") await Task.Delay(100);
-    }
+        return viuNovoProcesso && estadoReinicio.Execucao == null && depoisReinicio?.Motivo == "auto-duracao";
+    }, timeoutMs: 30000);
     Checar(viuNovoProcesso && depoisReinicio?.Motivo == "auto-duracao",
         "reinício deve criar novo prazo sem corrida com o stop anterior (intervalo=" + viuIntervaloParado +
         ", novo=" + viuNovoProcesso + ", motivo=" + depoisReinicio?.Motivo + ")");
@@ -411,18 +455,25 @@ try
         var arquivoPerfis = Path.Combine(raiz, "config", "perfis.json");
         File.WriteAllText(arquivoPerfis, Config43(true));
         var runnerFalha = new Runner();
+        var viuErroAutoParada = 0;
+        using var escutaFalha = runnerFalha.Logs.Assinar("auto-falha", lote =>
+        {
+            if (lote.Any(l => l.Contains("ERRO auto-parada"))) Interlocked.Exchange(ref viuErroAutoParada, 1);
+        });
         await runnerFalha.Iniciar("auto-falha", false);
         File.WriteAllText(arquivoPerfis, Config43(false)); // LerPerfil passa a falhar na hora da parada
-        await Task.Delay(1800);
+        var falhouAutoParada = await EsperarAsync(() => Task.FromResult(Volatile.Read(ref viuErroAutoParada) == 1), timeoutMs: 20000);
+        Checar(falhouAutoParada, "auto-parada deve registrar erro quando o perfil some da configuração");
         Checar(runnerFalha.EmExecucao().Contains("auto-falha"), "processo deve continuar vivo enquanto a parada automática falha");
         File.WriteAllText(arquivoPerfis, Config43(true));
         Ultimo? ultimoFalha = null;
-        for (var i = 0; i < 150 && ultimoFalha == null; i++)
+        await EsperarAsync(async () =>
         {
-            ultimoFalha = (await runnerFalha.Status()).Single(s => s.Nome == "auto-falha").Ultimo;
-            if (ultimoFalha == null) await Task.Delay(100);
-        }
-        Checar(ultimoFalha?.Motivo == "auto-duracao", "auto-parada deve tentar de novo após falha e encerrar o processo");
+            var st = (await runnerFalha.Status()).Single(s => s.Nome == "auto-falha");
+            ultimoFalha = st.Ultimo;
+            return st.Execucao == null && ultimoFalha != null;
+        }, timeoutMs: 30000);
+        Checar(ultimoFalha?.Motivo == "auto-duracao", "auto-parada deve tentar de novo após falha e encerrar o processo (motivo=" + ultimoFalha?.Motivo + ")");
         Console.WriteLine("OK #43 auto-parada com falha reverte Parando e repete com recuo");
 
         // falhaLog já casado: o timer de 3 s não pode marcar pronto
