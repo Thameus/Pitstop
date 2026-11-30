@@ -260,7 +260,7 @@ sealed class Bandeja
         m.Items.Add(Item("Ajustes…", true, () => Assistente.Abrir(this, primeiraVez: false)));
         var auto = new NativeMenuItem(So.Windows ? "Iniciar com o Windows" : "Iniciar com a sessão")
         {
-            ToggleType = NativeMenuItemToggleType.CheckBox, IsChecked = Autostart.Ligado,
+            ToggleType = MenuItemToggleType.CheckBox, IsChecked = Autostart.Ligado,
         };
         auto.Click += (_, _) =>
         {

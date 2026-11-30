@@ -49,7 +49,7 @@ static class Notificacao
         caixa.Res(Border.BoxShadowProperty, "Sombra");
         var w = new Window
         {
-            SystemDecorations = SystemDecorations.None,
+            WindowDecorations = WindowDecorations.None,
             TransparencyLevelHint = [WindowTransparencyLevel.Transparent],
             Background = Brushes.Transparent,
             Topmost = true,

@@ -345,7 +345,7 @@ sealed partial class Janela
             {
                 case "zip":
                     Encher(fZip, p);
-                    fZip["javaHome"].Watermark = PadraoJava;
+                    fZip["javaHome"].PlaceholderText = PadraoJava;
                     AtualizarZipInfo();
                     break;
                 case "war":
@@ -355,22 +355,22 @@ sealed partial class Janela
                     break;
                 case "npm":
                     Encher(fNpm, p);
-                    fNpm["url"].Watermark = "http://localhost:" + (JsonAux.Num(p, "porta") ?? 4200) + "/";
+                    fNpm["url"].PlaceholderText = "http://localhost:" + (JsonAux.Num(p, "porta") ?? 4200) + "/";
                     scriptsDe = null;
                     AtualizarNpm();
                     break;
                 case "java":
                     Encher(fApp, p);
                     compilarAntes.IsChecked = JsonAux.NaoFalso(p, "compilarAntes");
-                    fApp["javaHome"].Watermark = PadraoJava;
-                    fApp["javaHomeBuild"].Watermark = PadraoJava;
-                    fApp["mavenHome"].Watermark = PadraoMaven;
-                    fApp["trabalho"].Watermark = "vazio = " + (JsonAux.Txt(p, "modulo") ?? "pasta do módulo");
+                    fApp["javaHome"].PlaceholderText = PadraoJava;
+                    fApp["javaHomeBuild"].PlaceholderText = PadraoJava;
+                    fApp["mavenHome"].PlaceholderText = PadraoMaven;
+                    fApp["trabalho"].PlaceholderText = "vazio = " + (JsonAux.Txt(p, "modulo") ?? "pasta do módulo");
                     AtualizarMains();
                     break;
                 case "comando":
                     Encher(fComando, p);
-                    fComando["pasta"].Watermark = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "HOME do usuário");
+                    fComando["pasta"].PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "HOME do usuário");
                     comandoAbrirPronto.IsChecked = p["abrirNavegadorPronto"]?.GetValue<bool>() == true;
                     comandoAutoIniciar.IsChecked = p["autoIniciar"]?.GetValue<bool>() == true;
                     break;
@@ -383,7 +383,7 @@ sealed partial class Janela
                     syncTomcatAuto.IsChecked = p["syncAutomatico"]?.GetValue<bool>() == true;
                     diretoTomcat.IsChecked = p["publicacaoDireta"]?.GetValue<bool>() == true;
                     reloadTomcat.IsChecked = p["reloadAutomatico"]?.GetValue<bool>() == true;
-                    projetosDir.Watermark = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "defina em Ajustes");
+                    projetosDir.PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "defina em Ajustes");
                     DepoisDeSalvar(p);
                     // perfil antigo sem "projetos": deduz pelos artefatos
                     var repos = p["projetos"] is JsonArray pj
@@ -402,10 +402,10 @@ sealed partial class Janela
 
     void PlaceholdersServidor()
     {
-        fServ["tomcatHome"].Watermark = "vazio = " + (JsonAux.Txt(cfg, "tomcatHome") ?? "defina aqui ou em Ajustes");
-        fServ["javaHome"].Watermark = PadraoJava;
-        fServ["mavenHome"].Watermark = PadraoMaven;
-        fServ["url"].Watermark = StatusAtual?.Url ?? "";
+        fServ["tomcatHome"].PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "tomcatHome") ?? "defina aqui ou em Ajustes");
+        fServ["javaHome"].PlaceholderText = PadraoJava;
+        fServ["mavenHome"].PlaceholderText = PadraoMaven;
+        fServ["url"].PlaceholderText = StatusAtual?.Url ?? "";
     }
 
     /// <summary>Artefatos gravados do perfil Tomcat, por repo|módulo (os cartões usam o gravado sobre o descoberto).</summary>
@@ -773,7 +773,7 @@ sealed partial class Janela
     {
         var arq = (c.War.Text ?? "").Trim();
         c.Nome.Text = arq != "" ? Base(arq) + (VersaoDe(arq) is { Length: > 0 } v ? " · " + v : "") : "war novo";
-        c.Ctx.Watermark = arq != "" ? "/" + Path.GetFileNameWithoutExtension(arq) : "/contexto";
+        c.Ctx.PlaceholderText = arq != "" ? "/" + Path.GetFileNameWithoutExtension(arq) : "/contexto";
         var l = await Task.Run(() => Pacote.Versoes(arq, ".war"));
         if ((c.War.Text ?? "").Trim() != arq) return;   // trocou enquanto carregava
         c.Versao = arq == "" ? "" : TextoVersao(l, arq);
@@ -878,7 +878,7 @@ sealed partial class Janela
             }
             return;
         }
-        fServ["url"].Watermark = st.Url ?? "";
+        fServ["url"].PlaceholderText = st.Url ?? "";
         foreach (var c in cartoesArt)
         {
             if ((c.DocBase.Text ?? "").Trim() != "") continue;

@@ -60,6 +60,6 @@ static class Desenho
     public static void SalvarPng(string arquivo, int t = 256)
     {
         using var bmp = Bitmap(t, null);
-        bmp.Save(arquivo);
+        bmp.Save(arquivo, PngBitmapEncoderOptions.Default);
     }
 }
