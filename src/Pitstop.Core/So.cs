@@ -79,17 +79,379 @@ public static class So
         return long.Parse(resto[19]);
     }
 
+    /// <summary>Verifica se o PID está ativo (no Linux, ignora processos zumbi/encerrados em /proc).</summary>
+    public static bool ProcessoVivo(int pid)
+    {
+        if (pid <= 0) return false;
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                var stat = File.ReadAllText($"/proc/{pid}/stat");
+                var fim = stat.LastIndexOf(')');
+                if (fim < 0 || fim + 2 >= stat.Length) return false;
+                var estado = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+                return estado is not ("Z" or "X" or "x");
+            }
+            catch { return false; }
+        }
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            return !pr.HasExited;
+        }
+        catch { return false; }
+    }
+
+    public static long? TentarInicio(int pid)
+    {
+        if (!ProcessoVivo(pid)) return null;
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            return Inicio(pr);
+        }
+        catch { return null; }
+    }
+
+    public static string? NomeProcesso(int pid)
+    {
+        if (!ProcessoVivo(pid)) return null;
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            return pr.ProcessName;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz).</summary>
+    public static List<int> Descendentes(int raiz, ArvoreProcessos? arvore = null)
+    {
+        if (raiz <= 0) return [];
+        var mapa = (arvore ?? ArvoreProcessos.Capturar())?.Filhos;
+        if (mapa == null) return [];
+        var ordem = new List<int>();
+        var visitados = new HashSet<int> { raiz };
+        void Andar(int atual)
+        {
+            if (!mapa.TryGetValue(atual, out var filhos)) return;
+            foreach (var f in filhos)
+            {
+                if (!visitados.Add(f)) continue;
+                Andar(f);
+                ordem.Add(f);
+            }
+        }
+        Andar(raiz);
+        return ordem;
+    }
+
+    // ---------------------------------------------------------------- descoberta de processos Tomcat e porta
+
+    public readonly record struct ProcessoTomcat(int Pid, long? Inicio, string BaseNormalizada, string Nome);
+
+    public static string NormalizarCaminho(string caminho)
+    {
+        var limpo = caminho.Trim().Trim('"');
+        if (limpo.Length == 0) return "";
+        try { limpo = Path.GetFullPath(limpo); }
+        catch { /* mantém o texto caso contenha caractere inválido para GetFullPath */ }
+        return limpo.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    /// <summary>Divide linha de comando respeitando aspas duplas (formato Windows/JVM).</summary>
+    public static List<string> DividirArgumentos(string linha)
+    {
+        var args = new List<string>();
+        var atual = new StringBuilder();
+        var entreAspas = false;
+        var temToken = false;
+        for (var i = 0; i < linha.Length; i++)
+        {
+            var c = linha[i];
+            if (c == '"')
+            {
+                entreAspas = !entreAspas;
+                temToken = true;
+                continue;
+            }
+            if (char.IsWhiteSpace(c) && !entreAspas)
+            {
+                if (temToken)
+                {
+                    args.Add(atual.ToString());
+                    atual.Clear();
+                    temToken = false;
+                }
+                continue;
+            }
+            atual.Append(c);
+            temToken = true;
+        }
+        if (temToken) args.Add(atual.ToString());
+        return args;
+    }
+
+    public static string? ExtrairCatalinaBase(IReadOnlyList<string> args)
+    {
+        const string prefixo = "-Dcatalina.base=";
+        foreach (var arg in args)
+        {
+            if (arg.StartsWith(prefixo, StringComparison.Ordinal))
+            {
+                var valor = NormalizarCaminho(arg[prefixo.Length..]);
+                if (valor.Length > 0) return valor;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Evita adotar a JVM transitória de `catalina stop` / `Bootstrap stop` como servidor em execução.</summary>
+    public static bool EhComandoStopTomcat(IReadOnlyList<string> args)
+    {
+        var viuBootstrap = false;
+        var viuCatalina = false;
+        foreach (var arg in args)
+        {
+            if (arg.Equals("org.apache.catalina.startup.Bootstrap", StringComparison.Ordinal))
+                viuBootstrap = true;
+            else if (arg.Contains("catalina.sh", StringComparison.OrdinalIgnoreCase) ||
+                     arg.Contains("catalina.bat", StringComparison.OrdinalIgnoreCase))
+                viuCatalina = true;
+            else if ((viuBootstrap || viuCatalina) && arg.Equals("stop", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Lista processos ativos no sistema que carregam `-Dcatalina.base=...` (exceto comandos de stop).</summary>
+    public static IReadOnlyList<ProcessoTomcat> ListarProcessosTomcat()
+    {
+        var lista = new List<ProcessoTomcat>();
+        var meuPid = Environment.ProcessId;
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories("/proc"))
+                {
+                    if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 0 || pid == meuPid) continue;
+                    try
+                    {
+                        var bytes = File.ReadAllBytes(Path.Combine(dir, "cmdline"));
+                        if (bytes.Length == 0) continue;
+                        var bruto = Encoding.UTF8.GetString(bytes);
+                        if (!bruto.Contains("-Dcatalina.base=", StringComparison.Ordinal)) continue;
+                        var args = bruto.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                        if (EhComandoStopTomcat(args)) continue;
+                        var baseNorm = ExtrairCatalinaBase(args);
+                        if (baseNorm == null || !ProcessoVivo(pid)) continue;
+                        lista.Add(new ProcessoTomcat(pid, TentarInicio(pid), baseNorm, NomeProcesso(pid) ?? ""));
+                    }
+                    catch { /* processo saiu ou sem permissão */ }
+                }
+            }
+            catch { }
+            return lista;
+        }
+        if (Windows)
+        {
+            try
+            {
+                foreach (var pr in Process.GetProcesses())
+                {
+                    using (pr)
+                    {
+                        var pid = pr.Id;
+                        if (pid <= 4 || pid == meuPid) continue;
+                        try
+                        {
+                            var linha = LinhaComandoWindows(pid);
+                            if (string.IsNullOrEmpty(linha) || !linha.Contains("-Dcatalina.base=", StringComparison.Ordinal)) continue;
+                            var args = DividirArgumentos(linha);
+                            if (EhComandoStopTomcat(args)) continue;
+                            var baseNorm = ExtrairCatalinaBase(args);
+                            if (baseNorm == null || pr.HasExited) continue;
+                            long? inicio = null;
+                            try { inicio = Inicio(pr); } catch { }
+                            lista.Add(new ProcessoTomcat(pid, inicio, baseNorm, pr.ProcessName));
+                        }
+                        catch { /* acesso negado ou processo saiu */ }
+                    }
+                }
+            }
+            catch { }
+        }
+        return lista;
+    }
+
+    public static List<ProcessoTomcat> EncontrarProcessosTomcat(string baseDir, IReadOnlyList<ProcessoTomcat>? snapshot = null, IReadOnlySet<int>? ignorar = null)
+    {
+        var alvo = NormalizarCaminho(baseDir);
+        if (alvo.Length == 0) return [];
+        var cmp = Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var todos = snapshot ?? ListarProcessosTomcat();
+        var encontrados = new List<ProcessoTomcat>();
+        foreach (var item in todos)
+        {
+            if (ignorar != null && ignorar.Contains(item.Pid)) continue;
+            if (!string.Equals(item.BaseNormalizada, alvo, cmp)) continue;
+            if (ProcessoVivo(item.Pid)) encontrados.Add(item);
+        }
+        return encontrados;
+    }
+
+    /// <summary>Diagnóstico somente leitura: identifica o PID escutando na porta TCP local, se acessível.</summary>
+    public static int? PidNaPorta(int porta)
+    {
+        if (porta <= 0) return null;
+        if (OperatingSystem.IsLinux()) return PidNaPortaLinux(porta);
+        if (Windows) return PidNaPortaWindows(porta);
+        return null;
+    }
+
+    static int? PidNaPortaLinux(int porta)
+    {
+        try
+        {
+            var inodes = new HashSet<string>(StringComparer.Ordinal);
+            var hexPorta = porta.ToString("X4");
+            foreach (var arq in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
+            {
+                if (!File.Exists(arq)) continue;
+                foreach (var linha in File.ReadLines(arq).Skip(1))
+                {
+                    var partes = linha.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (partes.Length < 10 || partes[3] != "0A") continue; // 0A = TCP_LISTEN
+                    var idx = partes[1].LastIndexOf(':');
+                    if (idx < 0) continue;
+                    if (string.Equals(partes[1][(idx + 1)..], hexPorta, StringComparison.OrdinalIgnoreCase) && partes[9] != "0")
+                        inodes.Add("socket:[" + partes[9] + "]");
+                }
+            }
+            if (inodes.Count == 0) return null;
+            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 0) continue;
+                var fdDir = Path.Combine(dir, "fd");
+                if (!Directory.Exists(fdDir)) continue;
+                try
+                {
+                    foreach (var fd in Directory.EnumerateFileSystemEntries(fdDir))
+                    {
+                        try
+                        {
+                            var alvo = File.ResolveLinkTarget(fd, false)?.Name;
+                            if (alvo != null && inodes.Contains(alvo)) return pid;
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    static int? PidNaPortaWindows(int porta)
+    {
+        try
+        {
+            if (PidNaTabelaTcpWindows(2 /* AF_INET */, porta, 24, 8, 20) is int v4) return v4;
+            if (PidNaTabelaTcpWindows(23 /* AF_INET6 */, porta, 56, 20, 52) is int v6) return v6;
+        }
+        catch { }
+        return null;
+    }
+
+    static int? PidNaTabelaTcpWindows(int familia, int porta, int tamanhoLinha, int offsetPorta, int offsetPid)
+    {
+        var tamanho = 0;
+        _ = GetExtendedTcpTable(IntPtr.Zero, ref tamanho, false, familia, 3 /* TCP_TABLE_OWNER_PID_LISTENER */, 0);
+        if (tamanho <= 4) return null;
+        var ptr = Marshal.AllocHGlobal(tamanho);
+        try
+        {
+            if (GetExtendedTcpTable(ptr, ref tamanho, false, familia, 3, 0) != 0) return null;
+            var total = Marshal.ReadInt32(ptr);
+            var desloc = 4;
+            for (var i = 0; i < total && desloc + tamanhoLinha <= tamanho; i++, desloc += tamanhoLinha)
+            {
+                var portaRede = (uint)Marshal.ReadInt32(ptr, desloc + offsetPorta);
+                var portaLocal = (int)(((portaRede & 0xFF) << 8) | ((portaRede >> 8) & 0xFF));
+                if (portaLocal == porta)
+                {
+                    var pid = Marshal.ReadInt32(ptr, desloc + offsetPid);
+                    if (pid > 0) return pid;
+                }
+            }
+        }
+        finally { Marshal.FreeHGlobal(ptr); }
+        return null;
+    }
+
+    static string? LinhaComandoWindows(int pid)
+    {
+        var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var necessario = 0;
+            _ = NtQueryInformationProcess(handle, 60 /* ProcessCommandLineInformation */, IntPtr.Zero, 0, out necessario);
+            if (necessario <= 0 || necessario > 1024 * 1024) return null;
+            var ptr = Marshal.AllocHGlobal(necessario);
+            try
+            {
+                var status = NtQueryInformationProcess(handle, 60, ptr, necessario, out _);
+                if (status != 0) return null;
+                var us = Marshal.PtrToStructure<UNICODE_STRING>(ptr);
+                if (us.Length == 0 || us.Buffer == IntPtr.Zero) return null;
+                var baseAddr = ptr.ToInt64();
+                var bufAddr = us.Buffer.ToInt64();
+                if (bufAddr < baseAddr || bufAddr + us.Length > baseAddr + necessario) return null;
+                return Marshal.PtrToStringUni(us.Buffer, us.Length / 2);
+            }
+            finally { Marshal.FreeHGlobal(ptr); }
+        }
+        finally { CloseHandle(handle); }
+    }
+
     // ---------------------------------------------------------------- encerrar processo
 
     /// <summary>
     /// Encerra a árvore do processo. Sem <paramref name="forcar"/> pede para sair: no Windows, taskkill /T manda
     /// WM_CLOSE às janelas (o app fecha pelo caminho dele); no Linux, SIGTERM para o processo e os descendentes.
-    /// Com <paramref name="forcar"/>: taskkill /T /F ou SIGKILL na árvore.
+    /// Com <paramref name="forcar"/>: taskkill /T /F (com fallback em Process.Kill) ou SIGKILL na árvore.
     /// </summary>
     public static void Encerrar(int pid, bool forcar)
     {
-        if (Windows) { TaskKill(pid, forcar); return; }
+        if (pid <= 0) return;
+        if (Windows)
+        {
+            var descendentes = Descendentes(pid);
+            if (ProcessoVivo(pid)) TaskKill(pid, forcar);
+            foreach (var d in descendentes)
+            {
+                if (!ProcessoVivo(d)) continue;
+                TaskKill(d, forcar);
+                if (forcar && ProcessoVivo(d)) MatarDireto(d);
+            }
+            if (forcar && ProcessoVivo(pid)) MatarDireto(pid);
+            return;
+        }
         foreach (var p in ArvoreUnix(pid)) Sinal(p, forcar ? 9 : 15);
+    }
+
+    static void MatarDireto(int pid)
+    {
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            if (!pr.HasExited) pr.Kill(entireProcessTree: true);
+        }
+        catch { }
     }
 
     static void TaskKill(int pid, bool forcar)
@@ -107,7 +469,7 @@ public static class So
             using var p = Process.Start(psi);
             p?.WaitForExit(15000);
         }
-        catch { /* taskkill ausente/negado: o timeout do stop vai avisar */ }
+        catch { /* taskkill ausente/negado: o fallback e o timeout do stop vão tratar */ }
     }
 
     /// <summary>pid e descendentes, filhos primeiro (lidos de /proc/&lt;pid&gt;/stat: o 4º campo é o pai).</summary>
@@ -132,8 +494,10 @@ public static class So
         }
         catch { /* sem /proc: fica só o próprio pid */ }
         var ordem = new List<int>();
+        var visitados = new HashSet<int>();
         void Andar(int p)
         {
+            if (!visitados.Add(p)) return;
             if (filhos.TryGetValue(p, out var l)) foreach (var f in l) Andar(f);
             ordem.Add(p);
         }
@@ -148,4 +512,24 @@ public static class So
 
     [DllImport("libc", SetLastError = true)]
     static extern int kill(int pid, int sig);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct UNICODE_STRING
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint acesso, bool herdar, int pid);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr processo, int classe, IntPtr info, int tamanho, out int retorno);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    static extern uint GetExtendedTcpTable(IntPtr tabela, ref int tamanho, bool ordenar, int familia, int classe, uint reservado);
 }

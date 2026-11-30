@@ -9,6 +9,67 @@ if (args is ["--readiness-helper"])
     await Task.Delay(TimeSpan.FromSeconds(30));
     return;
 }
+if (args.Length > 0 && args[0] == "--fake-tomcat-jvm")
+{
+    var portaArg = 0;
+    var fecharPortaMs = 0;
+    string? pidOut = null;
+    for (var i = 1; i < args.Length; i++)
+    {
+        if (args[i] == "--porta" && i + 1 < args.Length) int.TryParse(args[++i], out portaArg);
+        else if (args[i] == "--fechar-porta-ms" && i + 1 < args.Length) int.TryParse(args[++i], out fecharPortaMs);
+        else if (args[i] == "--pid-out" && i + 1 < args.Length) pidOut = args[++i];
+    }
+    TcpListener? listener = null;
+    try
+    {
+        if (portaArg > 0)
+        {
+            listener = new TcpListener(IPAddress.Loopback, portaArg);
+            listener.Start();
+        }
+        if (!string.IsNullOrWhiteSpace(pidOut)) File.WriteAllText(pidOut, Environment.ProcessId.ToString());
+        if (listener != null && fecharPortaMs > 0)
+        {
+            await Task.Delay(fecharPortaMs);
+            listener.Stop();
+            listener = null;
+        }
+        await Task.Delay(TimeSpan.FromSeconds(60));
+    }
+    finally
+    {
+        try { listener?.Stop(); } catch { }
+    }
+    return;
+}
+if (args.Length > 0 && args[0] == "--fake-wrapper")
+{
+    string baseArg = "";
+    var portaArg = 0;
+    var sairAposMs = 300;
+    string? pidOut = null;
+    for (var i = 1; i < args.Length; i++)
+    {
+        if (args[i] == "--base" && i + 1 < args.Length) baseArg = args[++i];
+        else if (args[i] == "--porta" && i + 1 < args.Length) int.TryParse(args[++i], out portaArg);
+        else if (args[i] == "--sair-apos-ms" && i + 1 < args.Length) int.TryParse(args[++i], out sairAposMs);
+        else if (args[i] == "--pid-out" && i + 1 < args.Length) pidOut = args[++i];
+    }
+    var psiFilho = new ProcessStartInfo
+    {
+        FileName = Environment.ProcessPath ?? throw new Exception("executável do teste não encontrado"),
+        UseShellExecute = false,
+        CreateNoWindow = true,
+    };
+    psiFilho.ArgumentList.Add("--fake-tomcat-jvm");
+    psiFilho.ArgumentList.Add("-Dcatalina.base=" + baseArg);
+    if (portaArg > 0) { psiFilho.ArgumentList.Add("--porta"); psiFilho.ArgumentList.Add(portaArg.ToString()); }
+    if (!string.IsNullOrWhiteSpace(pidOut)) { psiFilho.ArgumentList.Add("--pid-out"); psiFilho.ArgumentList.Add(pidOut); }
+    using var filho = Process.Start(psiFilho) ?? throw new Exception("não iniciou filho simulado");
+    if (sairAposMs > 0) await Task.Delay(sairAposMs);
+    return;
+}
 
 static void Checar(bool condicao, string mensagem)
 {
@@ -511,7 +572,7 @@ try
 
     var dll = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", "..", "src", "Pitstop.Cli", "bin", "Release", "net10.0", "pit.dll"));
     Checar(File.Exists(dll), "binário da CLI não encontrado em: " + dll);
-    async Task<(int Codigo, string Stdout, string Stderr)> ExecutarCli(params string[] argumentos)
+    async Task<(int Codigo, string Stdout, string Stderr)> ExecutarCliComEnv(IReadOnlyDictionary<string, string>? envExtra, params string[] argumentos)
     {
         var psi = new ProcessStartInfo
         {
@@ -523,12 +584,16 @@ try
         psi.ArgumentList.Add(dll);
         foreach (var arg in argumentos) psi.ArgumentList.Add(arg);
         psi.Environment["PIT_RAIZ"] = raiz;
+        if (envExtra != null)
+            foreach (var (k, v) in envExtra) psi.Environment[k] = v;
         using var proc = Process.Start(psi) ?? throw new Exception("não iniciou a CLI do Pitstop");
         var stdoutTask = proc.StandardOutput.ReadToEndAsync();
         var stderrTask = proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
         return (proc.ExitCode, (await stdoutTask).Trim(), (await stderrTask).Trim());
     }
+    Task<(int Codigo, string Stdout, string Stderr)> ExecutarCli(params string[] argumentos) =>
+        ExecutarCliComEnv(null, argumentos);
 
     // #63: pit --version / -v / -V / --versao / version imprime a versão da CLI; opções e comandos desconhecidos não caem em pit up.
     var versaoEsperada = typeof(Runner).Assembly.GetName().Version is { } vCli
@@ -678,6 +743,205 @@ try
         Checar(!File.Exists(Env.Arquivo + ".bak"), "GravarAtomico com backup=false não deve criar .bak");
         Checar(Directory.GetFiles(raiz, "*.tmp-*").Length == 0, "Ajustes.Gravar não pode deixar arquivos .tmp-*");
         Console.WriteLine("OK #58/#34 versão obrigatória em Gravar/Renomear, recusa de cópia antiga e gravação atômica com .bak");
+    }
+
+    // #54: pit down deve encerrar a árvore completa do Tomcat (inclusive quando wrapper sai antes da JVM,
+    // sem pit.pid ou com porta já fechada) e só reportar parado após processo encerrar e porta liberar.
+    {
+        static int PortaLivre()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static bool ProcessoExiste(int pid)
+        {
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (pr.HasExited) return false;
+                if (OperatingSystem.IsLinux())
+                {
+                    var st = File.ReadAllText($"/proc/{pid}/stat");
+                    var estado = st[(st.LastIndexOf(')') + 2)..].Split(' ')[0];
+                    if (estado is "Z" or "X") return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+        static void MatarSeVivo(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+
+        var tomcatFake54 = Path.Combine(raiz, "tomcat-54");
+        Directory.CreateDirectory(Path.Combine(tomcatFake54, "bin"));
+        Directory.CreateDirectory(Path.Combine(tomcatFake54, "conf"));
+        File.WriteAllText(Path.Combine(tomcatFake54, "bin", "catalina.bat"), "@echo off\r\nexit /b 0\r\n");
+        File.WriteAllText(Path.Combine(tomcatFake54, "bin", "catalina.sh"), "#!/bin/sh\nexit 0\n");
+        File.WriteAllText(Path.Combine(tomcatFake54, "conf", "server.xml"),
+            "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
+
+        var portaWrapper = PortaLivre();
+        var portaSemPid = PortaLivre();
+        var portaFechaAntes = PortaLivre();
+        var cfg54 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tomcatHome"] = tomcatFake54,
+            ["javaHome"] = tomcatFake54,
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tc-wrapper"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = portaWrapper, ["portaShutdown"] = PortaLivre(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["tc-sem-pid"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = portaSemPid, ["portaShutdown"] = PortaLivre(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["tc-porta-fecha"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = portaFechaAntes, ["portaShutdown"] = PortaLivre(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), cfg54.ToJsonString());
+        var envTimeoutCurto = new Dictionary<string, string> { ["STOP_TIMEOUT_SEG"] = "2" };
+        var exeTeste = Environment.ProcessPath ?? throw new Exception("executável do teste não encontrado");
+        var pidsLimpar = new List<int>();
+        try
+        {
+            // Cenário 1: wrapper lança JVM com porta aberta e sai antes da JVM.
+            var pWrapper = Config.LerPerfil(Config.Ler(), "tc-wrapper");
+            Directory.CreateDirectory(pWrapper.Base);
+            var arqPidFilho1 = Path.Combine(raiz, "filho1.pid");
+            var psiW = new ProcessStartInfo { FileName = exeTeste, UseShellExecute = false, CreateNoWindow = true };
+            psiW.ArgumentList.Add("--fake-wrapper");
+            psiW.ArgumentList.Add("--base"); psiW.ArgumentList.Add(pWrapper.Base);
+            psiW.ArgumentList.Add("--porta"); psiW.ArgumentList.Add(portaWrapper.ToString());
+            psiW.ArgumentList.Add("--sair-apos-ms"); psiW.ArgumentList.Add("300");
+            psiW.ArgumentList.Add("--pid-out"); psiW.ArgumentList.Add(arqPidFilho1);
+            using var procWrapper = Process.Start(psiW) ?? throw new Exception("não iniciou wrapper #54");
+            pidsLimpar.Add(procWrapper.Id);
+            PidArquivo.Gravar(pWrapper, procWrapper);
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(arqPidFilho1) && !string.IsNullOrWhiteSpace(File.ReadAllText(arqPidFilho1))), 10000),
+                "#54 filho da simulação de wrapper deveria gravar seu PID");
+            var pidJvm1 = int.Parse(File.ReadAllText(arqPidFilho1).Trim());
+            pidsLimpar.Add(pidJvm1);
+            Checar(await EsperarAsync(() => Proc.PortaOcupada(portaWrapper), 10000), "#54 porta do filho deveria abrir");
+            Checar(procWrapper.WaitForExit(5000), "#54 wrapper deveria sair deixando o filho vivo");
+            await Task.Delay(150);
+            Checar(ProcessoExiste(pidJvm1), "#54 JVM simulada deveria continuar viva após saída do wrapper");
+
+            var stWrapper = await ExecutarCliComEnv(envTimeoutCurto, "status", "--json");
+            Checar(stWrapper.Codigo == 0, "#54 pit status --json deve retornar 0");
+            var itemW = System.Text.Json.Nodes.JsonNode.Parse(stWrapper.Stdout)!.AsArray()
+                .OfType<System.Text.Json.Nodes.JsonObject>()
+                .Single(x => x["nome"]?.ToString() == "tc-wrapper");
+            Checar(itemW["emUso"]?.GetValue<bool>() == true && itemW["pid"]?.GetValue<int>() == pidJvm1,
+                $"#54 status deve reconhecer JVM viva (pid={pidJvm1}) mesmo após saída do wrapper; obtido: {itemW.ToJsonString()}");
+
+            var down1 = await ExecutarCliComEnv(envTimeoutCurto, "down", "tc-wrapper");
+            Checar(down1.Codigo == 0, $"#54 pit down deve encerrar JVM sobrevivente (code={down1.Codigo}, out={down1.Stdout}, err={down1.Stderr})");
+            Checar(!ProcessoExiste(pidJvm1), $"#54 JVM (pid={pidJvm1}) não pode continuar viva após pit down");
+            Checar(!await Proc.PortaOcupada(portaWrapper), "#54 porta do perfil deve estar livre após pit down");
+
+            // Cenário 2: sem pit.pid e porta já livre, mas JVM com -Dcatalina.base segue viva.
+            var pSemPid = Config.LerPerfil(Config.Ler(), "tc-sem-pid");
+            Directory.CreateDirectory(pSemPid.Base);
+            var arqPidFilho2 = Path.Combine(raiz, "filho2.pid");
+            var psiJ2 = new ProcessStartInfo { FileName = exeTeste, UseShellExecute = false, CreateNoWindow = true };
+            psiJ2.ArgumentList.Add("--fake-tomcat-jvm");
+            psiJ2.ArgumentList.Add("-Dcatalina.base=" + pSemPid.Base);
+            psiJ2.ArgumentList.Add("--porta"); psiJ2.ArgumentList.Add("0");
+            psiJ2.ArgumentList.Add("--pid-out"); psiJ2.ArgumentList.Add(arqPidFilho2);
+            using var procJvm2 = Process.Start(psiJ2) ?? throw new Exception("não iniciou JVM sem pit.pid");
+            pidsLimpar.Add(procJvm2.Id);
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(arqPidFilho2)), 10000), "#54 JVM sem pit.pid deveria iniciar");
+            var stSemPid = await ExecutarCliComEnv(envTimeoutCurto, "status", "--json");
+            var itemS = System.Text.Json.Nodes.JsonNode.Parse(stSemPid.Stdout)!.AsArray()
+                .OfType<System.Text.Json.Nodes.JsonObject>()
+                .Single(x => x["nome"]?.ToString() == "tc-sem-pid");
+            Checar(itemS["emUso"]?.GetValue<bool>() == true && itemS["pid"]?.GetValue<int>() == procJvm2.Id,
+                $"#54 status não pode mostrar parado quando JVM está viva sem pit.pid e com porta livre; obtido: {itemS.ToJsonString()}");
+
+            var down2 = await ExecutarCliComEnv(envTimeoutCurto, "down", "tc-sem-pid");
+            Checar(down2.Codigo == 0 && !ProcessoExiste(procJvm2.Id),
+                $"#54 pit down deve encerrar JVM sem pit.pid e com porta livre (code={down2.Codigo}, vivo={ProcessoExiste(procJvm2.Id)}, out={down2.Stdout}, err={down2.Stderr})");
+
+            // Cenário 3: porta HTTP fecha durante a parada, mas a JVM continua viva e precisa ser encerrada.
+            var pFecha = Config.LerPerfil(Config.Ler(), "tc-porta-fecha");
+            Directory.CreateDirectory(pFecha.Base);
+            var arqPidFilho3 = Path.Combine(raiz, "filho3.pid");
+            var psiJ3 = new ProcessStartInfo { FileName = exeTeste, UseShellExecute = false, CreateNoWindow = true };
+            psiJ3.ArgumentList.Add("--fake-tomcat-jvm");
+            psiJ3.ArgumentList.Add("-Dcatalina.base=" + pFecha.Base);
+            psiJ3.ArgumentList.Add("--porta"); psiJ3.ArgumentList.Add(portaFechaAntes.ToString());
+            psiJ3.ArgumentList.Add("--fechar-porta-ms"); psiJ3.ArgumentList.Add("400");
+            psiJ3.ArgumentList.Add("--pid-out"); psiJ3.ArgumentList.Add(arqPidFilho3);
+            using var procJvm3 = Process.Start(psiJ3) ?? throw new Exception("não iniciou JVM porta-fecha");
+            pidsLimpar.Add(procJvm3.Id);
+            Checar(await EsperarAsync(() => Proc.PortaOcupada(portaFechaAntes), 10000), "#54 porta do cenário 3 deveria abrir");
+            var down3 = await ExecutarCliComEnv(envTimeoutCurto, "down", "tc-porta-fecha");
+            Checar(down3.Codigo == 0 && !ProcessoExiste(procJvm3.Id) && !await Proc.PortaOcupada(portaFechaAntes),
+                $"#54 pit down não pode retornar cedo só porque a porta fechou (code={down3.Codigo}, vivo={ProcessoExiste(procJvm3.Id)})");
+
+            // Cenário 4: processo persiste após tentativa de kill forçado -> Parar NÃO declara parado e informa o PID.
+            var arqPidFilho4 = Path.Combine(raiz, "filho4.pid");
+            var psiJ4 = new ProcessStartInfo { FileName = exeTeste, UseShellExecute = false, CreateNoWindow = true };
+            psiJ4.ArgumentList.Add("--fake-tomcat-jvm");
+            psiJ4.ArgumentList.Add("-Dcatalina.base=" + pSemPid.Base);
+            psiJ4.ArgumentList.Add("--porta"); psiJ4.ArgumentList.Add("0");
+            psiJ4.ArgumentList.Add("--pid-out"); psiJ4.ArgumentList.Add(arqPidFilho4);
+            using var procJvm4 = Process.Start(psiJ4) ?? throw new Exception("não iniciou JVM persistente");
+            pidsLimpar.Add(procJvm4.Id);
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(arqPidFilho4)), 10000), "#54 JVM persistente deveria iniciar");
+            var runnerSemKill = new Runner((_, _) => { /* simula processo que resistiu ao kill */ }, stopTimeoutSeg: 1);
+            var logsPersistente = new List<string>();
+            runnerSemKill.Logs.Direto = l => { lock (logsPersistente) logsPersistente.Add(l); };
+            string? erroPersistente = null;
+            try { await runnerSemKill.Parar("tc-sem-pid"); }
+            catch (ErroRunner ex) { erroPersistente = ex.Message; }
+            Checar(erroPersistente != null && erroPersistente.Contains(procJvm4.Id.ToString(), StringComparison.Ordinal) &&
+                erroPersistente.Contains("ainda está no ar", StringComparison.OrdinalIgnoreCase),
+                $"#54 Parar deve falhar informando o PID ({procJvm4.Id}) quando o processo persiste; obtido: '{erroPersistente}'");
+            lock (logsPersistente)
+            {
+                Checar(logsPersistente.Any(l => l.Contains(procJvm4.Id.ToString(), StringComparison.Ordinal) && l.Contains("AVISO", StringComparison.Ordinal)),
+                    "#54 log deve registrar aviso explícito com o PID persistente");
+            }
+            var stAposFalha = (await runnerSemKill.Status()).Single(s => s.Nome == "tc-sem-pid");
+            Checar(stAposFalha.EmUso && stAposFalha.Execucao?.Pid == procJvm4.Id,
+                "#54 status após falha de parada deve continuar mostrando o perfil em uso com o PID real");
+            MatarSeVivo(procJvm4.Id);
+
+            // Cenário 5: divisão de argumentos, exclusão de Bootstrap stop e proteção contra colisão de prefixo de base.
+            var argsComEspaco = So.DividirArgumentos("\"C:\\Program Files\\Java\\bin\\java.exe\" \"-Dcatalina.base=C:\\meus perfis\\app\" org.apache.catalina.startup.Bootstrap start");
+            Checar(So.ExtrairCatalinaBase(argsComEspaco)?.EndsWith("app", StringComparison.OrdinalIgnoreCase) == true &&
+                !So.EhComandoStopTomcat(argsComEspaco),
+                "#54 parser de argumentos deve extrair -Dcatalina.base com espaço sem marcar como stop");
+            var argsStop = So.DividirArgumentos("java -Dcatalina.base=/tmp/app org.apache.catalina.startup.Bootstrap stop");
+            Checar(So.EhComandoStopTomcat(argsStop), "#54 Bootstrap stop deve ser ignorado na descoberta de servidor");
+            var snapFalso = new[]
+            {
+                new So.ProcessoTomcat(Environment.ProcessId, null, So.NormalizarCaminho(Path.Combine(raiz, "bases", "app2")), "java"),
+            };
+            Checar(So.EncontrarProcessosTomcat(Path.Combine(raiz, "bases", "app"), snapFalso).Count == 0,
+                "#54 prefixo de base (app vs app2) não pode causar falso positivo");
+
+            Console.WriteLine("OK #54 pit down e pit status rastreiam JVM sem pit.pid, pós-wrapper, após fechar porta e avisam PID se persistir");
+        }
+        finally
+        {
+            foreach (var pid in pidsLimpar) MatarSeVivo(pid);
+        }
     }
 
     Console.WriteLine("INTEGRATION OK");

@@ -109,7 +109,8 @@ static class Cli
                         "npm" => "  [npm] " + s.Script + "  :" + s.Porta + "  " + s.Url,
                         "comando" => "  [comando] " + (s.Comando ?? "") + (s.Porta is int pc ? "  :" + pc : ""),
                          _ => "  :" + s.Porta + "  " + s.Url,
-                      } + (MemoriaTexto(s.Execucao) is { Length: > 0 } ram ? "  " + ram : "") + (motivo != null ? "  motivo: " + motivo : ""));
+                      } + (s.Execucao is { Pid: > 0 } ? "  pid " + s.Execucao.Pid : "") +
+                      (MemoriaTexto(s.Execucao) is { Length: > 0 } ram ? "  " + ram : "") + (motivo != null ? "  motivo: " + motivo : ""));
                 foreach (var a in s.Artefatos)
                     Console.WriteLine("          " + a.Contexto + " -> " + (a.DocBase ?? "(sem pasta explodida)"));
             }
