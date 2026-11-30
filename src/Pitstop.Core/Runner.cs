@@ -400,11 +400,11 @@ public sealed class Runner
 
             // Comando sempre volta ao estado Parado; o resultado fica em Ultimo. Nos tipos antigos, saída inesperada continua sendo queda.
             var comando = reg.Tipo == "comando";
-            var normal = reg.Parando || (reg.SaidaZeroNormal && code == 0);
-            var motivo = reg.MotivoParada ?? (comando ? (code == 0 ? "sucesso" : "falha") : null);
             LogArquivoComando? arquivo = null;
             lock (trava)
             {
+                var normal = reg.Parando || (reg.SaidaZeroNormal && code == 0);
+                var motivo = reg.MotivoParada ?? (comando ? (code == 0 ? "sucesso" : "falha") : null);
                 if (reg.Tipo != "build")
                     ultimos[nome] = new Ultimo
                     {
@@ -526,9 +526,12 @@ public sealed class Runner
     async Task AplicarTimeoutComando(string nome, Execucao reg, int segundos)
     {
         await Task.Delay(TimeSpan.FromSeconds(segundos)).ConfigureAwait(false);
-        if (Em(nome) != reg || reg.Parando) return;
-        reg.MotivoParada = "timeout";
-        reg.Parando = true;
+        lock (trava)
+        {
+            if (estado.GetValueOrDefault(nome) != reg || reg.Parando || reg.MotivoParada != null) return;
+            reg.MotivoParada = "timeout";
+            reg.Parando = true;
+        }
         Log(nome, "[pit] tempo limite de execução atingido (" + segundos + "s); encerrando...");
         await EncerrarComando(nome, reg.Child.Id, () => Em(nome) == reg).ConfigureAwait(false);
     }
@@ -552,8 +555,11 @@ public sealed class Runner
         int pid;
         if (e != null)
         {
-            e.Parando = true;
-            e.MotivoParada ??= "usuario";
+            lock (trava)
+            {
+                e.Parando = true;
+                e.MotivoParada ??= "usuario";
+            }
             pid = e.Child.Id;
         }
         else
@@ -798,12 +804,22 @@ public sealed class Runner
     /// <summary>Stop da tela, da tray e do pit down. Durante um reinício, cancela a subida que viria depois.</summary>
     public Task Parar(string nome)
     {
+        var cancelouReinicio = false;
         lock (trava)
+        {
             if (reinicios.GetValueOrDefault(nome) is { } ri)
             {
                 ri.Cancelado = true;
-                Log(nome, "[pit] reinício cancelado: fica parado");
+                cancelouReinicio = true;
             }
+            // Registra a intenção manual atomicamente antes de qualquer I/O para vencer corrida com auto-parada.
+            if (estado.GetValueOrDefault(nome) is { Tipo: not "build" } exec)
+            {
+                exec.Parando = true;
+                exec.MotivoParada = "usuario";
+            }
+        }
+        if (cancelouReinicio) Log(nome, "[pit] reinício cancelado: fica parado");
         return PararAgora(nome);
     }
 
@@ -842,7 +858,7 @@ public sealed class Runner
             Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo): stop não enviado");
             return;
         }
-        if (e != null) e.Parando = true;
+        if (e != null) lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; }
         Log(nome, "[pit] parando...");
         var stop = Tomcat.Catalina(p, "stop", false, redirecionar: true);
         Encaminhar(nome, stop, null);
@@ -1028,7 +1044,7 @@ public sealed class Runner
     {
         PidArquivo.Registro? r = null;
         int pid;
-        if (e != null) { e.Parando = true; pid = e.Child.Id; }
+        if (e != null) { lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; } pid = e.Child.Id; }
         else
         {
             r = PidArquivo.Ler(p);
@@ -1102,7 +1118,7 @@ public sealed class Runner
     {
         PidArquivo.Registro? r = null;
         int pid;
-        if (e != null) { e.Parando = true; pid = e.Child.Id; }
+        if (e != null) { lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; } pid = e.Child.Id; }
         else
         {
             r = PidArquivo.Ler(p);
