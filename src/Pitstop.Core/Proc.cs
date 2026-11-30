@@ -101,25 +101,127 @@ public static class Proc
 /// pit.pid na base do perfil: janela, tela web e terminal conseguem parar o que o outro subiu. Grava "pid|início":
 /// o sistema recicla pid, então só vale se o processo vivo tiver a mesma hora de início (e, no Windows, o mesmo
 /// executável; no Linux o shell faz exec e o nome muda para java/node, então vale só a hora).
+/// Também acompanha descendentes em pit.arvore para preservar o rastreamento da JVM caso o wrapper termine antes.
 /// </summary>
 public static class PidArquivo
 {
     public readonly record struct Registro(int Pid, long? Inicio);
+    public readonly record struct EntradaArvore(int Pid, long? Inicio, string Nome);
 
     static string Caminho(Perfil p) => Path.Combine(p.Base, "pit.pid");
+    static string CaminhoArvore(Perfil p) => Path.Combine(p.Base, "pit.arvore");
+
+    public static string NomeProcessoSeguro(Process p)
+    {
+        try { return p.ProcessName; }
+        catch { return ""; }
+    }
+
+    public static string[] NomesAceitos(Perfil p) =>
+        p.EhJava ? ["java", "javaw"]
+        : p.EhComando ? [ComandoApp.NomeProcessoShell(p)]
+        : p.EhTomcat ? [So.Shell, "java", "javaw"]
+        : [So.Shell, "node"];
 
     public static void Gravar(Perfil p, Process child)
     {
+        var pidPai = child.Id;
+        long? inicio = null;
+        var nomePai = NomeProcessoSeguro(child);
         try
         {
+            inicio = So.Inicio(child);
             Directory.CreateDirectory(p.Base);
-            File.WriteAllText(Caminho(p), child.Id + "|" + So.Inicio(child));
+            File.WriteAllText(Caminho(p), pidPai + "|" + inicio);
+            GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
         }
         catch { /* sem arquivo só perde o stop de outra instância */ }
+
+        var rastreamento = new List<EntradaArvore>();
+        if (inicio is long ini) rastreamento.Add(new EntradaArvore(pidPai, ini, nomePai));
+        var travaLocal = new object();
+
+        void CapturarDescendentes()
+        {
+            var arvore = ArvoreProcessos.Capturar();
+            var encontrados = DescendentesVivos(pidPai, arvore);
+            if (p.EhTomcat)
+            {
+                foreach (var jvm in So.EncontrarProcessosTomcat(p.Base))
+                    if (encontrados.All(x => x.Pid != jvm.Pid))
+                        encontrados.Add(new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome));
+            }
+            lock (travaLocal)
+            {
+                var mudou = false;
+                foreach (var item in encontrados)
+                {
+                    if (rastreamento.All(x => x.Pid != item.Pid || x.Inicio != item.Inicio))
+                    {
+                        rastreamento.Add(item);
+                        mudou = true;
+                    }
+                }
+                if (mudou)
+                {
+                    var vivos = rastreamento.Where(EntradaViva).ToList();
+                    if (vivos.Count > 0 && (Ler(p)?.Pid == pidPai || !File.Exists(Caminho(p))))
+                        GravarArvore(p, vivos);
+                }
+            }
+        }
+
+        _ = Task.Run(async () =>
+        {
+            foreach (var atraso in new[] { 20, 50, 100, 250, 500, 1000, 2000, 3000 })
+            {
+                await Task.Delay(atraso).ConfigureAwait(false);
+                try { CapturarDescendentes(); } catch { }
+                try { if (child.HasExited) break; } catch { break; }
+            }
+        });
+
         child.EnableRaisingEvents = true;
         child.Exited += (_, _) =>
         {
-            try { if (Ler(p)?.Pid == child.Id) File.Delete(Caminho(p)); } catch { }
+            try
+            {
+                CapturarDescendentes();
+                var atual = Ler(p);
+                if (atual is { } regAtual && regAtual.Pid != pidPai && Vivo(regAtual, NomesAceitos(p)))
+                    return; // outra execução mais nova já assumiu o pit.pid
+
+                var sobreviventes = new List<EntradaArvore>();
+                lock (travaLocal)
+                {
+                    foreach (var item in rastreamento)
+                        if (item.Pid != pidPai && EntradaViva(item) && sobreviventes.All(x => x.Pid != item.Pid))
+                            sobreviventes.Add(item);
+                }
+                foreach (var disco in LerArvore(p))
+                {
+                    if (disco.Pid != pidPai && EntradaViva(disco) && sobreviventes.All(x => x.Pid != disco.Pid))
+                        sobreviventes.Add(disco);
+                }
+                if (p.EhTomcat)
+                {
+                    foreach (var jvm in So.EncontrarProcessosTomcat(p.Base))
+                    {
+                        var entrada = new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome);
+                        if (jvm.Pid != pidPai && EntradaViva(entrada) && sobreviventes.All(x => x.Pid != jvm.Pid))
+                            sobreviventes.Add(entrada);
+                    }
+                }
+
+                if (sobreviventes.Count > 0)
+                {
+                    AtualizarPrincipal(p, sobreviventes);
+                    return;
+                }
+
+                if (atual?.Pid == pidPai) Limpar(p);
+            }
+            catch { }
         };
     }
 
@@ -135,14 +237,72 @@ public static class PidArquivo
         return null;
     }
 
-    /// <summary><paramref name="nome"/> = nome do processo sem extensão (cmd, sh, java).</summary>
-    public static bool Vivo(Registro r, string nome)
+    public static List<EntradaArvore> LerArvore(Perfil p)
+    {
+        var lista = new List<EntradaArvore>();
+        try
+        {
+            var arq = CaminhoArvore(p);
+            if (!File.Exists(arq)) return lista;
+            foreach (var linha in File.ReadLines(arq))
+            {
+                var partes = linha.Trim().Split('|');
+                if (partes.Length < 1 || !int.TryParse(partes[0], out var pid) || pid <= 0) continue;
+                long? inicio = partes.Length > 1 && long.TryParse(partes[1], out var i) ? i : null;
+                var nome = partes.Length > 2 ? partes[2] : "";
+                lista.Add(new EntradaArvore(pid, inicio, nome));
+            }
+        }
+        catch { }
+        return lista;
+    }
+
+    static void GravarArvore(Perfil p, IEnumerable<EntradaArvore> entradas)
     {
         try
         {
+            Directory.CreateDirectory(p.Base);
+            var linhas = entradas.GroupBy(x => x.Pid).Select(g => g.First())
+                .Select(x => $"{x.Pid}|{x.Inicio?.ToString() ?? ""}|{x.Nome}");
+            File.WriteAllLines(CaminhoArvore(p), linhas);
+        }
+        catch { }
+    }
+
+    /// <summary>Atualiza pit.pid (no formato compatível pid|inicio) e pit.arvore para processos sobreviventes.</summary>
+    public static void AtualizarPrincipal(Perfil p, IReadOnlyList<EntradaArvore> ativos)
+    {
+        if (ativos.Count == 0) return;
+        try
+        {
+            var principal = EscolherPrincipal(ativos, Ler(p)?.Pid);
+            Directory.CreateDirectory(p.Base);
+            File.WriteAllText(Caminho(p), principal.Pid + "|" + (principal.Inicio?.ToString() ?? ""));
+            GravarArvore(p, ativos);
+        }
+        catch { }
+    }
+
+    public static void Limpar(Perfil p)
+    {
+        try { File.Delete(Caminho(p)); } catch { }
+        try { File.Delete(CaminhoArvore(p)); } catch { }
+    }
+
+    /// <summary><paramref name="nome"/> = nome do processo sem extensão (cmd, sh, java).</summary>
+    public static bool Vivo(Registro r, string nome) => Vivo(r, [nome]);
+
+    public static bool Vivo(Registro r, IReadOnlyList<string> nomes)
+    {
+        if (!So.ProcessoVivo(r.Pid)) return false;
+        try
+        {
             using var pr = Process.GetProcessById(r.Pid);
-            if (So.Windows && !string.Equals(pr.ProcessName, nome, StringComparison.OrdinalIgnoreCase)) return false;
-            if (!So.Windows && r.Inicio == null && pr.ProcessName != nome) return false;
+            if (pr.HasExited) return false;
+            if (So.Windows && nomes.Count > 0 && !nomes.Any(n => string.Equals(pr.ProcessName, n, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            if (!So.Windows && r.Inicio == null && nomes.Count > 0 && !nomes.Any(n => pr.ProcessName == n))
+                return false;
             if (r.Inicio is long t)
             {
                 try { return So.Inicio(pr) == t; }
@@ -151,6 +311,106 @@ public static class PidArquivo
             return true;
         }
         catch { return false; }
+    }
+
+    public static bool EntradaViva(EntradaArvore e)
+    {
+        if (!So.ProcessoVivo(e.Pid)) return false;
+        try
+        {
+            using var pr = Process.GetProcessById(e.Pid);
+            if (pr.HasExited) return false;
+            if (So.Windows && !string.IsNullOrEmpty(e.Nome) && !string.Equals(pr.ProcessName, e.Nome, StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (e.Inicio is long t)
+            {
+                try { return So.Inicio(pr) == t; }
+                catch { }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    public static List<EntradaArvore> DescendentesVivos(int pidRaiz, ArvoreProcessos? arvore = null)
+    {
+        var lista = new List<EntradaArvore>();
+        foreach (var d in So.Descendentes(pidRaiz, arvore))
+        {
+            if (!So.ProcessoVivo(d)) continue;
+            lista.Add(new EntradaArvore(d, So.TentarInicio(d), So.NomeProcesso(d) ?? ""));
+        }
+        return lista;
+    }
+
+    /// <summary>
+    /// Resolve todos os processos vivos com ownership confirmado para o perfil (pit.pid, pit.arvore,
+    /// descendentes e, para Tomcat, JVMs com -Dcatalina.base apontando para a base do perfil).
+    /// </summary>
+    public static List<EntradaArvore> ResolverAtivos(
+        Perfil p,
+        ArvoreProcessos? arvore = null,
+        IReadOnlyList<So.ProcessoTomcat>? tomcats = null,
+        IReadOnlySet<int>? ignorar = null)
+    {
+        var encontrados = new Dictionary<int, EntradaArvore>();
+        void AdicionarComDescendentes(EntradaArvore item)
+        {
+            if (ignorar != null && ignorar.Contains(item.Pid)) return;
+            if (!EntradaViva(item)) return;
+            encontrados[item.Pid] = item;
+            foreach (var d in DescendentesVivos(item.Pid, arvore))
+            {
+                if (ignorar != null && ignorar.Contains(d.Pid)) continue;
+                encontrados.TryAdd(d.Pid, d);
+            }
+        }
+
+        var arvoreDisco = LerArvore(p);
+        if (Ler(p) is { } r && (ignorar == null || !ignorar.Contains(r.Pid)))
+        {
+            var naArvore = arvoreDisco.FirstOrDefault(x => x.Pid == r.Pid && x.Inicio == r.Inicio);
+            if (naArvore.Pid > 0 && EntradaViva(naArvore))
+                AdicionarComDescendentes(naArvore);
+            else if (Vivo(r, NomesAceitos(p)))
+                AdicionarComDescendentes(new EntradaArvore(r.Pid, r.Inicio, So.NomeProcesso(r.Pid) ?? ""));
+        }
+
+        foreach (var item in arvoreDisco)
+            AdicionarComDescendentes(item);
+
+        if (p.EhTomcat)
+        {
+            foreach (var jvm in So.EncontrarProcessosTomcat(p.Base, tomcats, ignorar))
+                AdicionarComDescendentes(new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome));
+        }
+
+        return encontrados.Values.ToList();
+    }
+
+    public static EntradaArvore? ResolverPrincipal(
+        Perfil p,
+        ArvoreProcessos? arvore = null,
+        IReadOnlyList<So.ProcessoTomcat>? tomcats = null,
+        IReadOnlySet<int>? ignorar = null)
+    {
+        var ativos = ResolverAtivos(p, arvore, tomcats, ignorar);
+        if (ativos.Count == 0) return null;
+        return EscolherPrincipal(ativos, Ler(p)?.Pid);
+    }
+
+    public static EntradaArvore EscolherPrincipal(IReadOnlyList<EntradaArvore> ativos, int? pidPreferido = null)
+    {
+        foreach (var item in ativos)
+            if (item.Nome.Equals("java", StringComparison.OrdinalIgnoreCase) ||
+                item.Nome.Equals("javaw", StringComparison.OrdinalIgnoreCase))
+                return item;
+        if (pidPreferido is int pref)
+        {
+            foreach (var item in ativos)
+                if (item.Pid == pref) return item;
+        }
+        return ativos[0];
     }
 }
 

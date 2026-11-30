@@ -117,8 +117,18 @@ public sealed class Runner
     /// <summary>Reinício em andamento (parar + subir): cobre o intervalo em que o perfil não tem processo nem reserva.</summary>
     readonly Dictionary<string, Reserva> reinicios = new();
     readonly CancellationTokenSource autoParadaCancelamento = new();
+    readonly Action<int, bool> encerrarProcesso;
+    readonly int? stopTimeoutSeg;
     Task? autoParadaMonitor;
     bool saindo;
+
+    public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null)
+    {
+        encerrarProcesso = encerrar ?? So.Encerrar;
+        this.stopTimeoutSeg = stopTimeoutSeg;
+    }
+
+    int TimeoutParadaSeg => stopTimeoutSeg ?? Config.StopTimeout;
 
     public bool Saindo { get { lock (trava) return saindo; } }
 
@@ -440,7 +450,7 @@ public sealed class Runner
         try
         {
             ComandoApp.Validar(p);
-            if (PidArquivo.Ler(p) is { } existente && PidArquivo.Vivo(existente, ComandoApp.NomeProcessoShell(p)))
+            if (PidArquivo.ResolverPrincipal(p) is { } existente)
                 throw new ErroRunner(p.Nome + " já está rodando fora desta tela (pid " + existente.Pid + ")");
 
             var portaOcupada = p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
@@ -538,12 +548,12 @@ public sealed class Runner
 
     async Task EncerrarComando(string nome, int pid, Func<bool> vivo)
     {
-        So.Encerrar(pid, false);
+        encerrarProcesso(pid, false);
         var fim = Agora.Ms + ComandoApp.StopTimeoutSeg * 1000L;
         while (vivo() && Agora.Ms < fim) await Task.Delay(200).ConfigureAwait(false);
         if (!vivo()) return;
         Log(nome, "[pit] não encerrou em " + ComandoApp.StopTimeoutSeg + "s; forçando a árvore do processo " + pid);
-        So.Encerrar(pid, true);
+        encerrarProcesso(pid, true);
         fim = Agora.Ms + ComandoApp.StopTimeoutSeg * 1000L;
         while (vivo() && Agora.Ms < fim) await Task.Delay(50).ConfigureAwait(false);
         if (vivo()) Log(nome, "[pit] pid " + pid + " ainda vivo após encerramento forçado");
@@ -551,7 +561,7 @@ public sealed class Runner
 
     async Task PararComando(string nome, Perfil p, Execucao? e)
     {
-        PidArquivo.Registro? externo = null;
+        var ativos = PidArquivo.ResolverAtivos(p);
         int pid;
         if (e != null)
         {
@@ -564,17 +574,25 @@ public sealed class Runner
         }
         else
         {
-            externo = PidArquivo.Ler(p);
-            if (externo == null || !PidArquivo.Vivo(externo.Value, ComandoApp.NomeProcessoShell(p)))
+            if (ativos.Count == 0)
             {
                 Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo)");
                 return;
             }
-            pid = externo.Value.Pid;
+            pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p)?.Pid).Pid;
         }
         Log(nome, "[pit] parando comando (árvore do pid " + pid + ")...");
-        bool Vivo() => e != null ? Em(nome) == e : PidArquivo.Vivo(externo!.Value, ComandoApp.NomeProcessoShell(p));
+        bool Vivo() => (e != null && Em(nome) == e) || PidArquivo.ResolverAtivos(p).Count > 0;
         await EncerrarComando(nome, pid, Vivo).ConfigureAwait(false);
+        var restantes = PidArquivo.ResolverAtivos(p);
+        if (restantes.Count > 0)
+        {
+            foreach (var r in restantes) encerrarProcesso(r.Pid, true);
+            var fim = Agora.Ms + 3000L;
+            while (PidArquivo.ResolverAtivos(p).Count > 0 && Agora.Ms < fim) await Task.Delay(100).ConfigureAwait(false);
+            restantes = PidArquivo.ResolverAtivos(p);
+        }
+        if (restantes.Count == 0 && (e == null || Em(nome) != e)) PidArquivo.Limpar(p);
     }
 
     public Process LancarComandoConsole(Perfil p, out string script)
@@ -783,18 +801,15 @@ public sealed class Runner
         if (p.EhComando)
         {
             if (debug) throw new ErroRunner("perfil Comando não tem modo Depurar");
-            if (PidArquivo.Ler(p) is { } rc && PidArquivo.Vivo(rc, ComandoApp.NomeProcessoShell(p)))
+            if (PidArquivo.ResolverPrincipal(p) is { } rc)
                 throw new ErroRunner(p.Nome + " já está rodando fora desta tela (pid " + rc.Pid + ")");
             return;
         }
         if (!p.EhJava && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false)) throw new ErroRunner("porta " + p.Porta + " em uso (IntelliJ ou outro perfil no ar?)");
         if (debug && await Proc.PortaOcupada(p.PortaDebug).ConfigureAwait(false)) throw new ErroRunner("porta de debug " + p.PortaDebug + " em uso");
-        if (!p.EhTomcat)
-        {
-            if (PidArquivo.Ler(p) is { } r && PidArquivo.Vivo(r, ExePid(p)))
-                throw new ErroRunner(p.Nome + " já está rodando fora desta tela (pid " + r.Pid + ")");
-            return;
-        }
+        if (PidArquivo.ResolverPrincipal(p) is { } ativo)
+            throw new ErroRunner(p.Nome + " já está rodando fora desta tela (pid " + ativo.Pid + ")");
+        if (!p.EhTomcat) return;
         // shutdown ocupado: o Tomcat subiria e cairia logo em seguida (StandardServer.await não consegue escutar)
         if (await Proc.PortaOcupada(p.PortaShutdown).ConfigureAwait(false)) throw new ErroRunner("porta de shutdown " + p.PortaShutdown + " em uso (outro Tomcat no ar?)");
         if (p.PortaJmx is int j && await Proc.PortaOcupada(j).ConfigureAwait(false)) throw new ErroRunner("porta JMX " + j + " em uso");
@@ -843,42 +858,163 @@ public sealed class Runner
             }
             e.Cancelado = true;
             Log(nome, "[pit] cancelando build (pid " + e.Child.Id + ")...");
-            So.Encerrar(e.Child.Id, true);
+            encerrarProcesso(e.Child.Id, true);
             return;
         }
         if (p.EhComando) { await PararComando(nome, p, e).ConfigureAwait(false); return; }
         if (p.EhJava) { await PararJava(nome, p, e).ConfigureAwait(false); return; }
         if (p.EhNpm) { await PararNpm(nome, p, e).ConfigureAwait(false); return; }
-        // subiu pelo terminal (pit up) ou por outra instância: só o arquivo de pid sabe quem é. Sem processo e sem
-        // pit.pid vivo o perfil não está no ar pelo runner: o catalina stop mandaria SHUTDOWN para a porta de shutdown
-        // do perfil, que pode ser a de outro Tomcat (ex.: o do IntelliJ)
-        var r = e == null ? PidArquivo.Ler(p) : null;
-        if (e == null && (r == null || !PidArquivo.Vivo(r.Value, So.Shell)))
+        // subiu pelo terminal (pit up), por outra instância ou o wrapper morreu antes da JVM:
+        // identifica a árvore via processo local, pit.pid, pit.arvore e -Dcatalina.base da base do perfil.
+        // Sem nenhum processo com ownership confirmado, nunca envia stop para porta de outro Tomcat (ex.: IntelliJ).
+        var conhecidos = new Dictionary<int, PidArquivo.EntradaArvore>();
+        int? pidStop = null;
+
+        HashSet<int>? IgnorarStop(ArvoreProcessos? arvore)
+        {
+            if (pidStop is not int ps) return null;
+            var set = new HashSet<int> { ps };
+            foreach (var d in So.Descendentes(ps, arvore)) set.Add(d);
+            return set;
+        }
+
+        List<PidArquivo.EntradaArvore> ColetarVivos()
+        {
+            var arvore = ArvoreProcessos.Capturar();
+            var ignorar = IgnorarStop(arvore);
+            if (e != null)
+            {
+                try
+                {
+                    if (!e.Child.HasExited && So.ProcessoVivo(e.Child.Id))
+                        conhecidos[e.Child.Id] = new PidArquivo.EntradaArvore(e.Child.Id, So.TentarInicio(e.Child.Id), PidArquivo.NomeProcessoSeguro(e.Child));
+                }
+                catch { }
+                foreach (var d in PidArquivo.DescendentesVivos(e.Child.Id, arvore))
+                    if (ignorar == null || !ignorar.Contains(d.Pid)) conhecidos[d.Pid] = d;
+            }
+            foreach (var item in PidArquivo.ResolverAtivos(p, arvore, ignorar: ignorar))
+                conhecidos[item.Pid] = item;
+
+            var vivos = new List<PidArquivo.EntradaArvore>();
+            foreach (var item in conhecidos.Values)
+            {
+                if (ignorar != null && ignorar.Contains(item.Pid)) continue;
+                if (PidArquivo.EntradaViva(item)) vivos.Add(item);
+            }
+            foreach (var v in vivos.ToArray())
+            {
+                foreach (var d in PidArquivo.DescendentesVivos(v.Pid, arvore))
+                {
+                    if (ignorar != null && ignorar.Contains(d.Pid)) continue;
+                    conhecidos[d.Pid] = d;
+                    if (vivos.All(x => x.Pid != d.Pid)) vivos.Add(d);
+                }
+            }
+            return vivos;
+        }
+
+        var iniciais = ColetarVivos();
+        if (e == null && iniciais.Count == 0)
         {
             Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo): stop não enviado");
             return;
         }
         if (e != null) lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; }
-        Log(nome, "[pit] parando...");
-        var stop = Tomcat.Catalina(p, "stop", false, redirecionar: true);
-        Encaminhar(nome, stop, null);
-        var fim = Agora.Ms + Config.StopTimeout * 1000L;
-        int pid;
-        if (e != null)
+        var pidsIniciais = iniciais.Select(x => x.Pid).Distinct().ToList();
+        Log(nome, pidsIniciais.Count > 0 ? "[pit] parando (pid " + string.Join(", ", pidsIniciais) + ")..." : "[pit] parando...");
+
+        Process? stop = null;
+        if (!string.IsNullOrWhiteSpace(p.Home) && File.Exists(Path.Combine(p.Home, "bin", So.Catalina)))
         {
-            pid = e.Child.Id;
-            while (Em(nome)?.Child == e.Child && Agora.Ms < fim) await Task.Delay(500).ConfigureAwait(false);
-            if (Em(nome)?.Child != e.Child) return;
+            try
+            {
+                stop = Tomcat.Catalina(p, "stop", false, redirecionar: true);
+                pidStop = stop.Id;
+                Encaminhar(nome, stop, null);
+            }
+            catch (Exception ex)
+            {
+                Log(nome, "[pit] AVISO falha ao executar catalina stop: " + ex.Message);
+            }
         }
-        else
+
+        bool AcopladoVivo() => e != null && Em(nome)?.Child == e.Child;
+        async Task<bool> TudoEncerrado()
         {
-            var reg = r!.Value;
-            pid = reg.Pid;
-            while (await Proc.PortaOcupada(p.Porta).ConfigureAwait(false) && Agora.Ms < fim) await Task.Delay(500).ConfigureAwait(false);
-            if (!await Proc.PortaOcupada(p.Porta).ConfigureAwait(false) || !PidArquivo.Vivo(reg, So.Shell)) return;
+            if (AcopladoVivo()) return false;
+            if (ColetarVivos().Count > 0) return false;
+            if (p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false)) return false;
+            return true;
         }
-        Log(nome, "[pit] não parou em " + Config.StopTimeout + "s, matando a árvore do processo " + pid);
-        So.Encerrar(pid, true);
+
+        var enviouGracioso = false;
+        if (stop == null)
+        {
+            enviouGracioso = true;
+            foreach (var v in iniciais) encerrarProcesso(v.Pid, false);
+        }
+
+        var timeoutSeg = TimeoutParadaSeg;
+        var fim = Agora.Ms + timeoutSeg * 1000L;
+        while (Agora.Ms < fim)
+        {
+            if (await TudoEncerrado().ConfigureAwait(false)) break;
+            if (!enviouGracioso && stop is { HasExited: true } && stop.ExitCode != 0)
+            {
+                enviouGracioso = true;
+                foreach (var v in ColetarVivos()) encerrarProcesso(v.Pid, false);
+            }
+            await Task.Delay(300).ConfigureAwait(false);
+        }
+
+        if (!await TudoEncerrado().ConfigureAwait(false))
+        {
+            var vivosParaMatar = ColetarVivos();
+            if (vivosParaMatar.Count > 0)
+            {
+                var listaPids = string.Join(", ", vivosParaMatar.Select(x => x.Pid));
+                Log(nome, "[pit] não parou em " + timeoutSeg + "s, matando a árvore do processo " + listaPids);
+                foreach (var v in vivosParaMatar) encerrarProcesso(v.Pid, true);
+
+                var fimForcado = Agora.Ms + 5000L;
+                while (Agora.Ms < fimForcado)
+                {
+                    if (await TudoEncerrado().ConfigureAwait(false)) break;
+                    await Task.Delay(150).ConfigureAwait(false);
+                }
+            }
+        }
+
+        if (stop != null)
+        {
+            try { if (!stop.HasExited) So.Encerrar(stop.Id, true); } catch { }
+            stop.Dispose();
+            pidStop = null;
+        }
+
+        var sobreviventes = ColetarVivos();
+        var portaOcupada = p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
+        if (sobreviventes.Count > 0)
+        {
+            PidArquivo.AtualizarPrincipal(p, sobreviventes);
+            var pids = string.Join(", ", sobreviventes.Select(x => x.Pid));
+            var detalhePorta = portaOcupada ? " e a porta " + p.Porta + " continua ocupada" : "";
+            var msg = nome + " ainda está no ar (pid " + pids + ")" + detalhePorta + "; não foi possível encerrar o processo";
+            Log(nome, "[pit] AVISO " + msg);
+            throw new ErroRunner(msg);
+        }
+        if (portaOcupada)
+        {
+            PidArquivo.Limpar(p);
+            var pidPorta = So.PidNaPorta(p.Porta);
+            var detalhePid = pidPorta is int dp ? " (pid " + dp + ")" : "";
+            var msg = nome + ": porta " + p.Porta + " continua ocupada após a parada" + detalhePid;
+            Log(nome, "[pit] AVISO " + msg);
+            throw new ErroRunner(msg);
+        }
+        PidArquivo.Limpar(p);
+        Log(nome, "[pit] " + nome + " parado");
     }
 
     // ---------------------------------------------------------------- aplicação Java (perfil tipo "java")
@@ -1042,23 +1178,46 @@ public sealed class Runner
     /// </summary>
     async Task PararJava(string nome, Perfil p, Execucao? e)
     {
-        PidArquivo.Registro? r = null;
+        var ativos = PidArquivo.ResolverAtivos(p);
         int pid;
         if (e != null) { lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; } pid = e.Child.Id; }
         else
         {
-            r = PidArquivo.Ler(p);
-            if (r == null || !PidArquivo.Vivo(r.Value, "java")) return;
-            pid = r.Value.Pid;
+            if (ativos.Count == 0) return;
+            pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p)?.Pid).Pid;
         }
         Log(nome, "[pit] parando (" + (So.Windows ? "fechando as janelas" : "SIGTERM") + " do pid " + pid + ")...");
-        So.Encerrar(pid, false);
-        bool Vivo() => e != null ? Em(nome)?.Child == e.Child : PidArquivo.Vivo(r!.Value, "java");
-        var fim = Agora.Ms + Config.StopTimeout * 1000L;
-        while (Vivo() && Agora.Ms < fim) await Task.Delay(500).ConfigureAwait(false);
-        if (!Vivo()) return;
-        Log(nome, "[pit] não fechou em " + Config.StopTimeout + "s (diálogo aberto?), matando a árvore do processo " + pid);
-        So.Encerrar(pid, true);
+        encerrarProcesso(pid, false);
+        foreach (var item in ativos)
+            if (item.Pid != pid) encerrarProcesso(item.Pid, false);
+        bool Vivo() => (e != null && Em(nome)?.Child == e.Child) || PidArquivo.ResolverAtivos(p).Count > 0;
+        var timeoutSeg = TimeoutParadaSeg;
+        var fim = Agora.Ms + timeoutSeg * 1000L;
+        while (Vivo() && Agora.Ms < fim) await Task.Delay(300).ConfigureAwait(false);
+        if (Vivo())
+        {
+            var paraMatar = PidArquivo.ResolverAtivos(p);
+            if (e != null && Em(nome)?.Child == e.Child && paraMatar.All(x => x.Pid != e.Child.Id))
+                paraMatar.Add(new PidArquivo.EntradaArvore(e.Child.Id, So.TentarInicio(e.Child.Id), PidArquivo.NomeProcessoSeguro(e.Child)));
+            var listaPids = paraMatar.Count > 0 ? string.Join(", ", paraMatar.Select(x => x.Pid)) : pid.ToString();
+            Log(nome, "[pit] não fechou em " + timeoutSeg + "s (diálogo aberto?), matando a árvore do processo " + listaPids);
+            if (paraMatar.Count > 0)
+                foreach (var item in paraMatar) encerrarProcesso(item.Pid, true);
+            else
+                encerrarProcesso(pid, true);
+            var fimForcado = Agora.Ms + 5000L;
+            while (Vivo() && Agora.Ms < fimForcado) await Task.Delay(150).ConfigureAwait(false);
+        }
+        var sobreviventes = PidArquivo.ResolverAtivos(p);
+        if (sobreviventes.Count > 0)
+        {
+            PidArquivo.AtualizarPrincipal(p, sobreviventes);
+            var msg = nome + " ainda está no ar (pid " + string.Join(", ", sobreviventes.Select(x => x.Pid)) + "); não foi possível encerrar o processo";
+            Log(nome, "[pit] AVISO " + msg);
+            throw new ErroRunner(msg);
+        }
+        PidArquivo.Limpar(p);
+        Log(nome, "[pit] " + nome + " parado");
     }
 
     // ---------------------------------------------------------------- npm (perfil tipo "npm", ex.: frontend Angular)
@@ -1116,25 +1275,48 @@ public sealed class Runner
     /// </summary>
     async Task PararNpm(string nome, Perfil p, Execucao? e)
     {
-        PidArquivo.Registro? r = null;
+        var ativos = PidArquivo.ResolverAtivos(p);
         int pid;
         if (e != null) { lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; } pid = e.Child.Id; }
         else
         {
-            r = PidArquivo.Ler(p);
-            if (r == null || !PidArquivo.Vivo(r.Value, So.Shell))
+            if (ativos.Count == 0)
             {
                 Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo)");
                 return;
             }
-            pid = r.Value.Pid;
+            pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p)?.Pid).Pid;
         }
         Log(nome, "[pit] parando (árvore do pid " + pid + ")...");
-        So.Encerrar(pid, true);
-        bool Vivo() => e != null ? Em(nome)?.Child == e.Child : PidArquivo.Vivo(r!.Value, So.Shell);
-        var fim = Agora.Ms + Config.StopTimeout * 1000L;
-        while (Vivo() && Agora.Ms < fim) await Task.Delay(300).ConfigureAwait(false);
-        if (Vivo()) Log(nome, "[pit] pid " + pid + " ainda vivo depois de " + Config.StopTimeout + "s");
+        encerrarProcesso(pid, true);
+        foreach (var item in ativos)
+            if (item.Pid != pid) encerrarProcesso(item.Pid, true);
+        async Task<bool> Vivo() =>
+            (e != null && Em(nome)?.Child == e.Child) ||
+            PidArquivo.ResolverAtivos(p).Count > 0 ||
+            (p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false));
+        var timeoutSeg = TimeoutParadaSeg;
+        var fim = Agora.Ms + timeoutSeg * 1000L;
+        while (await Vivo().ConfigureAwait(false) && Agora.Ms < fim) await Task.Delay(250).ConfigureAwait(false);
+        var sobreviventes = PidArquivo.ResolverAtivos(p);
+        var portaOcupada = p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
+        if (sobreviventes.Count > 0)
+        {
+            PidArquivo.AtualizarPrincipal(p, sobreviventes);
+            var msg = nome + " ainda está no ar (pid " + string.Join(", ", sobreviventes.Select(x => x.Pid)) + ")" +
+                (portaOcupada ? " e a porta " + p.Porta + " continua ocupada" : "") + "; não foi possível encerrar o processo";
+            Log(nome, "[pit] AVISO " + msg);
+            throw new ErroRunner(msg);
+        }
+        PidArquivo.Limpar(p);
+        if (portaOcupada)
+        {
+            var pidPorta = So.PidNaPorta(p.Porta);
+            var msg = nome + ": porta " + p.Porta + " continua ocupada após a parada" + (pidPorta is int dp ? " (pid " + dp + ")" : "");
+            Log(nome, "[pit] AVISO " + msg);
+            throw new ErroRunner(msg);
+        }
+        Log(nome, "[pit] " + nome + " parado");
     }
 
     // ---------------------------------------------------------------- reiniciar
@@ -1164,8 +1346,8 @@ public sealed class Runner
         }
         if (r == null)
         {
-            // pelo pit.pid, não pela porta: porta ocupada pode ser o Tomcat do IntelliJ, que o runner não para
-            var fora = PidArquivo.Ler(p) is { } pr && PidArquivo.Vivo(pr, ExePid(p));
+            // pelo ownership confirmado (pit.pid/pit.arvore/CATALINA_BASE), não pela porta isoladamente
+            var fora = PidArquivo.ResolverPrincipal(p) != null;
             if (!fora) throw new ErroRunner(nome + " não está no ar pelo runner: use Iniciar");
             lock (trava)
             {
@@ -1226,12 +1408,11 @@ public sealed class Runner
         var res = Reservar(nome, "build", "pare o " + nome + " antes do build" + travado);
         try
         {
-            var fora = p.EhJava
-                ? PidArquivo.Ler(p) is { } r && PidArquivo.Vivo(r, "java")
-                : await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
-            if (fora)
+            var ativoFora = PidArquivo.ResolverPrincipal(p);
+            var portaEmUso = !p.EhJava && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
+            if (ativoFora != null || portaEmUso)
                 throw new ErroRunner("pare o " + nome + " antes do build: " +
-                    (p.EhJava ? "está rodando fora desta tela" : "porta " + p.Porta + " em uso") + travado);
+                    (ativoFora is { } af ? "está rodando fora desta tela (pid " + af.Pid + ")" : "porta " + p.Porta + " em uso") + travado);
             if (p.EhWar) ValidarWar(p);
             else if (p.EhZip) ValidarJava(p);
             else if (p.EhTomcat && !p.Artefatos.Any(a => !string.IsNullOrEmpty(a.Build)))
@@ -1386,24 +1567,25 @@ public sealed class Runner
     // ---------------------------------------------------------------- status e ações
 
     /// <summary>
-    /// Quando outro processo Pitstop iniciou o perfil (pit up / outra instância), o pit.pid identifica
-    /// o processo real com PID + horário de início. Porta ocupada isoladamente NÃO prova propriedade.
+    /// Quando outro processo Pitstop iniciou o perfil (pit up / outra instância), ou quando o wrapper saiu
+    /// deixando a JVM do Tomcat ativa, o pit.pid/pit.arvore ou -Dcatalina.base identifica o processo real.
+    /// Porta ocupada isoladamente NÃO prova propriedade.
     /// A execução externa não é acoplada ao Runner atual, mas pode ser exibida e parada com segurança.
     /// </summary>
-    static StatusExecucao? ExecucaoExterna(Perfil p, bool pronto)
+    static StatusExecucao? ExecucaoExterna(Perfil p, bool pronto, Lazy<ArvoreProcessos?> arvore, Lazy<IReadOnlyList<So.ProcessoTomcat>> tomcats)
     {
-        var registro = PidArquivo.Ler(p);
-        if (registro is not { } r || !PidArquivo.Vivo(r, ExePid(p))) return null;
+        var principal = PidArquivo.ResolverPrincipal(p, arvore.Value, p.EhTomcat ? tomcats.Value : null);
+        if (principal is not { } ativo) return null;
         long desde = 0;
         try
         {
-            using var processo = Process.GetProcessById(r.Pid);
+            using var processo = Process.GetProcessById(ativo.Pid);
             desde = new DateTimeOffset(processo.StartTime).ToUnixTimeMilliseconds();
         }
         catch { /* PID validado acima; início é apenas metadado de exibição. */ }
         return new StatusExecucao
         {
-            Tipo = "externo", Pid = r.Pid, Desde = desde,
+            Tipo = "externo", Pid = ativo.Pid, Desde = desde,
             Pronto = pronto ? desde : null,
         };
     }
@@ -1420,8 +1602,9 @@ public sealed class Runner
     public async Task<List<StatusPerfil>> Status()
     {
         var cfg = Config.Ler();
-        // uma única captura da árvore de processos por consulta, compartilhada por todos os perfis
+        // uma única captura da árvore de processos e JVMs Tomcat por consulta, compartilhada por todos os perfis
         var arvore = new Lazy<ArvoreProcessos?>(ArvoreProcessos.Capturar);
+        var tomcats = new Lazy<IReadOnlyList<So.ProcessoTomcat>>(So.ListarProcessosTomcat);
         var itens = await Task.WhenAll(Config.NomesPerfis(cfg).Select(async nome =>
         {
             var p = Config.LerPerfil(cfg, nome);
@@ -1441,7 +1624,7 @@ public sealed class Runner
             if (p.EhComando)
             {
                 var r = e == null && exec == null ? ExecucaoExterna(p,
-                    p.Porta <= 0 || await Proc.PortaOcupada(p.Porta).ConfigureAwait(false)) : null;
+                    p.Porta <= 0 || await Proc.PortaOcupada(p.Porta).ConfigureAwait(false), arvore, tomcats) : null;
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
@@ -1454,7 +1637,7 @@ public sealed class Runner
             if (p.EhJava)
             {
                 // sem porta: "em uso" = processo do runner rodando, ou o pid gravado (pit up / outra instância)
-                var r = e == null && exec == null ? ExecucaoExterna(p, true) : null;
+                var r = e == null && exec == null ? ExecucaoExterna(p, true, arvore, tomcats) : null;
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
@@ -1467,7 +1650,7 @@ public sealed class Runner
             if (p.EhNpm)
             {
                 var portaAberta = await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
-                var r = e == null && exec == null ? ExecucaoExterna(p, portaAberta || p.Porta <= 0) : null;
+                var r = e == null && exec == null ? ExecucaoExterna(p, portaAberta || p.Porta <= 0, arvore, tomcats) : null;
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
@@ -1477,7 +1660,7 @@ public sealed class Runner
                 };
             }
             var portaTomcatAberta = await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
-            var tomcatExterno = e == null && exec == null ? ExecucaoExterna(p, portaTomcatAberta) : null;
+            var tomcatExterno = e == null && exec == null ? ExecucaoExterna(p, portaTomcatAberta, arvore, tomcats) : null;
             MedirMemoria(exec ?? tomcatExterno, arvore);
             return new StatusPerfil
             {
@@ -1567,7 +1750,7 @@ public sealed class Runner
         var res = Reservar(nome, "renomear", "pare o " + nome + " antes de renomear");
         try
         {
-            if (PidArquivo.Ler(p) is { } r && PidArquivo.Vivo(r, ExePid(p)))
+            if (PidArquivo.ResolverPrincipal(p) is { } r)
                 throw new ErroRunner("pare o " + nome + " antes de renomear (rodando fora desta tela, pid " + r.Pid + ")");
             if (string.IsNullOrWhiteSpace(versao))
                 throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
@@ -1599,7 +1782,7 @@ public sealed class Runner
         var res = Reservar(nome, "remover", "pare o " + nome + " antes de removê-lo");
         try
         {
-            if (PidArquivo.Ler(p) is { } r && PidArquivo.Vivo(r, ExePid(p)))
+            if (PidArquivo.ResolverPrincipal(p) is { } r)
                 throw new ErroRunner("pare o " + nome + " antes de removê-lo (rodando fora desta tela, pid " + r.Pid + ")");
             Config.Remover(nome, versao ?? throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração"));
             lock (trava) ultimos.Remove(nome);
@@ -1641,7 +1824,7 @@ public sealed class Runner
             todos = estado.Values.ToArray();
             foreach (var r in reservas.Values.Concat(reinicios.Values)) r.Cancelado = true;   // o próximo passo de build/subida não começa
         }
-        foreach (var e in todos) So.Encerrar(e.Child.Id, true);
+        foreach (var e in todos) encerrarProcesso(e.Child.Id, true);
     }
 }
 

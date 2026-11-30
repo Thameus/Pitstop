@@ -171,7 +171,7 @@ public static class MemoriaProcessos
         var filhos = new Dictionary<int, List<int>>();
         try
         {
-            var processos = Directory.EnumerateDirectories("/proc", "[0-9]*")
+            var processos = Directory.EnumerateDirectories("/proc")
                 .Select(d => int.TryParse(Path.GetFileName(d), out var p) ? p : 0).Where(p => p > 0).ToArray();
             foreach (var pid in processos)
             {
