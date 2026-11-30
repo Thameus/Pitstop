@@ -42,7 +42,7 @@ static class Ui
 
     public static TextBox Inp(string exemplo = "", double altura = 42)
     {
-        var t = new TextBox { Watermark = exemplo, MinHeight = altura };
+        var t = new TextBox { PlaceholderText = exemplo, MinHeight = altura };
         t.Classes.Add("inp");
         return t;
     }
@@ -243,5 +243,5 @@ static class Ui
 
     public static void Mostrar(Control c, bool sim) => c.IsVisible = sim;
 
-    public static IBinding Recurso(string chave) => new DynamicResourceExtension(chave);
+    public static BindingBase Recurso(string chave) => new DynamicResourceExtension(chave);
 }

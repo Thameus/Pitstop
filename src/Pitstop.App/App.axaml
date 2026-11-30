@@ -235,7 +235,7 @@
       <Setter Property="SelectionBrush" Value="{DynamicResource Anel}"/>
       <Setter Property="CaretBrush" Value="{DynamicResource Fg}"/>
     </Style>
-    <Style Selector="TextBox.inp /template/ TextBlock#PART_Watermark, TextBox.inp /template/ TextBlock#PART_FloatingWatermark">
+    <Style Selector="TextBox.inp /template/ TextBlock#PART_Placeholder, TextBox.inp /template/ TextBlock#PART_FloatingPlaceholder">
       <Setter Property="Foreground" Value="{DynamicResource Off}"/>
       <Setter Property="FontFamily" Value="{StaticResource FonteSans}"/>
     </Style>

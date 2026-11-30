@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -42,7 +43,7 @@ sealed partial class Janela
 
     Control MontarLog()
     {
-        filtroLog = new TextBox { Watermark = "Filtrar log (texto, [pit], ERROR…)", VerticalAlignment = VerticalAlignment.Center };
+        filtroLog = new TextBox { PlaceholderText = "Filtrar log (texto, [pit], ERROR…)", VerticalAlignment = VerticalAlignment.Center };
         filtroLog.Classes.Add("inp");
         filtroLog.Classes.Add("busca");
         filtroLog.TextChanged += (_, _) => { filtroRelogio.Stop(); filtroRelogio.Start(); };

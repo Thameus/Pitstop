@@ -37,7 +37,7 @@ sealed class Dialogo : Window
         this.camposExtras = camposExtras ?? [];
         valorInicial = valor;
         Title = titulo;
-        SystemDecorations = SystemDecorations.None;
+        WindowDecorations = WindowDecorations.None;
         TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
         Background = Brushes.Transparent;
         CanResize = false;
