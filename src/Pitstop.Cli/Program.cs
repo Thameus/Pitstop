@@ -31,7 +31,7 @@ static class Cli
     public static async Task<int> Rodar(string[] argv)
     {
         var cmd = argv.ElementAtOrDefault(0);
-        var nome = argv.ElementAtOrDefault(1);
+        var nome = argv.Skip(1).FirstOrDefault(a => !a.StartsWith('-'));
         bool Flag(string f) => argv.Contains(f);
         if (cmd is null or "-h" or "--help" or "/?") { Ajuda(); return cmd is null ? 1 : 0; }
         if (cmd is "--version" or "-v" or "-V" or "--versao" or "version")
@@ -126,7 +126,17 @@ static class Cli
         if (nome == null) throw new ErroRunner($"informe o perfil. Ex.: pit {cmd} meu-tomcat");
         if (cmd is "remover" or "remove")
         {
-            await Task.Run(() => runner.Remover(nome, Config.Versao()));
+            var flagDesconhecida = argv.Skip(1).FirstOrDefault(a =>
+                a.StartsWith('-') && a is not ("--apagar-base" or "--com-base" or "-b"));
+            if (flagDesconhecida != null)
+                throw new ErroRunner($"opção desconhecida para {cmd}: {flagDesconhecida}. Use 'pit --help' para ver as opções disponíveis.");
+            var apagarBase = Flag("--apagar-base") || Flag("--com-base") || Flag("-b");
+            var resultado = await Task.Run(() => runner.Remover(nome, Config.Versao(), apagarBase));
+            Console.WriteLine($"[pit] perfil '{nome}' removido com sucesso.");
+            if (resultado.BaseApagada != null)
+                Console.WriteLine($"[pit] pasta da base apagada: {resultado.BaseApagada}");
+            else if (apagarBase)
+                Console.WriteLine("[pit] pasta da base não existia no disco.");
             return 0;
         }
         var p = Config.LerPerfil(Config.Ler(), nome);
@@ -299,7 +309,7 @@ static class Cli
           up <app> [--sem-compilar]          app Java: não compila antes
           down|stop <perfil>                 para o perfil
           down|stop --todos                  para todos os perfis com ownership confirmado
-          remover|remove <perfil>             remove só a configuração (não apaga base/cache/dados)
+          remover|remove <perfil> [--apagar-base|-b] remove o perfil (recusa se no ar; opção de apagar a base)
           start|up <perfil>                  inicia no terminal atual
           restart <perfil>                   para e inicia novamente no terminal
           logs <perfil>                      último log persistido de Comando ou Tomcat
