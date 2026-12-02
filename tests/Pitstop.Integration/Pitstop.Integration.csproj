@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Pitstop.Core/Pitstop.Core.csproj" />
+    <ProjectReference Include="../../src/Pitstop.Install.Core/Pitstop.Install.Core.csproj" />
   </ItemGroup>
 </Project>

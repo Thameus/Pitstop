@@ -1421,6 +1421,8 @@ try
         Console.WriteLine("OK #82 X-PIT central (inclui /api/versoes) e erros 400/404/500");
     }
 
+    InstalacaoTestes.Executar(Checar);
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally
