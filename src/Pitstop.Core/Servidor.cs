@@ -217,7 +217,8 @@ public sealed class Servidor(Runner runner, int porta)
                 using var sr = new StreamReader(req.Body, Encoding.UTF8);
                 var corpo = JsonNode.Parse(await sr.ReadToEndAsync());
                 var versao = JsonAux.Txt(corpo, "versao") ?? throw new ErroRunner("informe a versão atual de perfis.json");
-                await Responder(res, 200, runner.Remover(md.Groups[1].Value, versao));
+                var apagarBase = BoolJson(corpo, "apagarBase") || BoolJson(corpo, "apagar_base");
+                await Responder(res, 200, runner.Remover(md.Groups[1].Value, versao, apagarBase));
                 return;
             }
             if (m.Success && HttpMethods.IsPost(req.Method))
@@ -300,6 +301,9 @@ public sealed class Servidor(Runner runner, int porta)
             pastas = pastas.Take(200).Select(p => new { nome = p.Name, caminho = p.FullName }).ToList(),
         };
     }
+
+    static bool BoolJson(JsonNode? o, string chave) =>
+        o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b;
 
     static async Task Responder(HttpResponse res, int codigo, object? corpo)
     {
