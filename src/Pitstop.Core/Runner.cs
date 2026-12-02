@@ -492,6 +492,8 @@ public sealed class Runner
         await plano.Sinalizar().ConfigureAwait(false);
         var noAr = await EsperarSaida(plano.NoAr, plano.Prazo, plano.Sonda, plano.AoEsperar).ConfigureAwait(false);
         if (!noAr || !plano.TemForcado) return;
+        // o processo pode ter saído na janela da última sonda: só força se ainda estiver no ar (como o código antigo)
+        if (!await plano.NoAr().ConfigureAwait(false)) return;
         if (!await plano.Forcar().ConfigureAwait(false)) return;
         await EsperarSaida(plano.NoAr, plano.PrazoForcado, plano.SondaForcado).ConfigureAwait(false);
         await plano.AposForcado().ConfigureAwait(false);

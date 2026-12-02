@@ -55,7 +55,7 @@ public sealed class Execucao
 /// <summary>Resultado da última execução encerrada (status/tray: balão de pronto, caiu, build ok/falhou).</summary>
 public sealed class Ultimo
 {
-    public TipoExecucao Tipo { get; init; }
+    public required TipoExecucao Tipo { get; init; }
     public bool Ok { get; init; }
     public int? Codigo { get; init; }
     public bool? Cancelado { get; init; }
@@ -71,7 +71,7 @@ public sealed class Ultimo
 
 public sealed class StatusExecucao
 {
-    public TipoExecucao Tipo { get; init; }
+    public required TipoExecucao Tipo { get; init; }
     public int Pid { get; init; }
     public long Desde { get; init; }
     public long? Pronto { get; init; }
