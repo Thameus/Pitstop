@@ -251,11 +251,12 @@ public sealed class Runner
     /// Ocupa o perfil do começo ao fim da operação, sob a trava: dois cliques (tela + tray) não sobem nem buildam em
     /// dobro. <paramref name="emExecucao"/> = mensagem quando já há processo do runner no perfil.
     /// </summary>
-    Reserva Reservar(string nome, string tipo, string? emExecucao = null)
+    Reserva Reservar(string nome, string tipo, string? emExecucao = null, Func<Execucao, string>? erroEmExecucao = null, bool permitirEmExecucao = false)
     {
         lock (trava)
         {
-            if (estado.GetValueOrDefault(nome) is { } e) throw new ErroRunner(emExecucao ?? nome + " já está em execução (" + e.Tipo + ")");
+            if (estado.GetValueOrDefault(nome) is { } e && (!permitirEmExecucao || e.Tipo == "build"))
+                throw new ErroRunner(erroEmExecucao?.Invoke(e) ?? emExecucao ?? nome + " já está em execução (" + e.Tipo + ")");
             if (reservas.GetValueOrDefault(nome) is { } r) throw new ErroRunner(nome + " já está ocupado (" + r.Tipo + " em andamento)");
             if (reinicios.ContainsKey(nome)) throw new ErroRunner(nome + " está reiniciando");
             var nova = new Reserva { Tipo = tipo };
@@ -1030,16 +1031,32 @@ public sealed class Runner
         var psi = So.Linha(cmd, cwd, !console, Encoding.UTF8);
         psi.Environment["JAVA_HOME"] = p.JavaHomeBuild;
         var child = Proc.Disparar(psi);
+        return await ExecutarProcessoBuild(nome, child, res, console, filtrar: true).ConfigureAwait(false);
+    };
+
+    /// <summary>
+    /// Executa um processo de build sem sobrescrever estado[nome] quando já existe um servidor rodando
+    /// no mesmo Runner (ex.: build com --forcar).
+    /// </summary>
+    async Task<int> ExecutarProcessoBuild(string nome, Process child, Reserva? res, bool console, bool filtrar)
+    {
         if (console)
         {
             await child.WaitForExitAsync().ConfigureAwait(false);
             return child.ExitCode;
         }
+        if (Em(nome) is { Tipo: not "build" })
+        {
+            Encaminhar(nome, child, filtrar ? LinhaBuild : LinhaNaoVazia);
+            await child.WaitForExitAsync().ConfigureAwait(false);
+            if (res?.Cancelado == true) throw new ErroRunner("cancelado") { Cancelado = true };
+            return child.ExitCode;
+        }
         var reg = new Execucao { Child = child, Tipo = "build" };
-        var code = await Acoplar(nome, reg).ConfigureAwait(false);
+        var code = await Acoplar(nome, reg, filtrar).ConfigureAwait(false);
         if (reg.Cancelado || res?.Cancelado == true) throw new ErroRunner("cancelado") { Cancelado = true };
         return code;
-    };
+    }
 
     /// <summary>
     /// Classpath + compilação só do que mudou + jar de classpath. <paramref name="forcar"/> (Build): regera o
@@ -1387,15 +1404,20 @@ public sealed class Runner
 
     // ---------------------------------------------------------------- build e sync
 
-    /// <summary>Build pela linha de comando: valida, ocupa o perfil e roda até o fim.</summary>
-    public async Task Build(string nome, bool console = false) =>
-        await RodarBuild(nome, await ReservarBuild(nome).ConfigureAwait(false), console).ConfigureAwait(false);
+    /// <summary>Build pela linha de comando ou API: valida, ocupa o perfil e roda até o fim. Com <paramref name="forcar"/>, compila mesmo com o perfil no ar.</summary>
+    public async Task Build(string nome, bool console = false, bool forcar = false) =>
+        await RodarBuild(nome, await ReservarBuild(nome, forcar).ConfigureAwait(false), console).ConfigureAwait(false);
+
+    static string MensagemBuildEmUso(string nome, string motivo, string travado, bool comOwnership) => comOwnership
+        ? $"pare o perfil '{nome}' antes do build: {motivo}{travado}. Pare o perfil com 'pit down {nome}', use 'pit build {nome} --forcar' para compilar com ele ativo, ou 'pit build {nome} --reiniciar' para reciclar o processo."
+        : $"pare o perfil '{nome}' antes do build: {motivo}{travado}. Pare o processo que usa a porta ou use 'pit build {nome} --forcar' para compilar mesmo assim.";
 
     /// <summary>
-    /// Recusa o build com o perfil no ar e ocupa o perfil. Vale também para o que subiu por fora (pit up, outra
-    /// instância): não está em estado[], mas trava os arquivos do mesmo jeito. Erro aqui = 400 na tela.
+    /// Recusa o build com o perfil no ar (salvo com <paramref name="forcar"/>) e ocupa o perfil. Vale também para o
+    /// que subiu por fora (pit up, outra instância): não está em estado[], mas trava os arquivos do mesmo jeito.
+    /// Erro aqui = 400 na tela.
     /// </summary>
-    async Task<Reserva> ReservarBuild(string nome)
+    async Task<Reserva> ReservarBuild(string nome, bool forcar = false)
     {
         var p = Config.LerPerfil(Config.Ler(), nome);
         if (p.EhComando) throw new ErroRunner("perfil Comando não tem Build");
@@ -1406,14 +1428,30 @@ public sealed class Runner
             "npm" => " (o dev server trava node_modules e a pasta de saída)",
             _ => " (o Tomcat em execução usa os jars de WEB-INF/lib)",
         };
-        var res = Reservar(nome, "build", "pare o " + nome + " antes do build" + travado);
+        var res = Reservar(nome, "build",
+            erroEmExecucao: e => e.Tipo == "build"
+                ? nome + " já está em execução (build)"
+                : MensagemBuildEmUso(nome, "perfil em execução (pid " + e.Child.Id + ")", travado, comOwnership: true),
+            permitirEmExecucao: forcar);
         try
         {
             var ativoFora = PidArquivo.ResolverPrincipal(p);
             var portaEmUso = !p.EhJava && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
-            if (ativoFora != null || portaEmUso)
-                throw new ErroRunner("pare o " + nome + " antes do build: " +
-                    (ativoFora is { } af ? "está rodando fora desta tela (pid " + af.Pid + ")" : "porta " + p.Porta + " em uso") + travado);
+            if (!forcar)
+            {
+                if (ativoFora is { } af)
+                    throw new ErroRunner(MensagemBuildEmUso(nome, "perfil em execução fora desta tela (pid " + af.Pid + ")", travado, comOwnership: true));
+                if (portaEmUso)
+                {
+                    var pidPorta = So.PidNaPorta(p.Porta);
+                    var detalhePorta = "porta " + p.Porta + " em uso" + (pidPorta is int dp ? " (pid " + dp + ")" : "");
+                    throw new ErroRunner(MensagemBuildEmUso(nome, detalhePorta, travado, comOwnership: false));
+                }
+            }
+            else if (Em(nome) is { Tipo: not "build" } || ativoFora != null || portaEmUso)
+            {
+                Log(nome, "[pit] AVISO compilando " + nome + " com o perfil no ar (--forcar)");
+            }
             if (p.EhWar) ValidarWar(p);
             else if (p.EhZip) ValidarJava(p);
             else if (p.EhTomcat && !p.Artefatos.Any(a => !string.IsNullOrEmpty(a.Build)))
@@ -1487,17 +1525,13 @@ public sealed class Runner
             var tb = Agora.Ms;
             var filho = Proc.Disparar(NodeApp.Psi(p, linha, !console));
             int cb;
-            if (console)
+            try
             {
-                await filho.WaitForExitAsync().ConfigureAwait(false);
-                cb = filho.ExitCode;
+                cb = await ExecutarProcessoBuild(nome, filho, res, console, filtrar: false).ConfigureAwait(false);
             }
-            else
+            catch (ErroRunner ex) when (ex.Cancelado)
             {
-                // saída inteira no log: o filtro de linhas do build é do Maven
-                var reg = new Execucao { Child = filho, Tipo = "build" };
-                cb = await Acoplar(nome, reg, filtrar: false).ConfigureAwait(false);
-                if (reg.Cancelado || res.Cancelado) throw new ErroRunner("build cancelado") { Cancelado = true };
+                throw new ErroRunner("build cancelado") { Cancelado = true };
             }
             if (cb != 0) throw new ErroRunner("build falhou (código " + cb + ")");
             Log(nome, "[pit] build ok em " + Agora.Duracao(Agora.Ms - tb));
@@ -1519,17 +1553,13 @@ public sealed class Runner
             int code;
             using (new Timer(_ => Log(nome, "[pit] build " + a.Contexto + " rodando... " + Agora.Duracao(Agora.Ms - ta)), null, 30000, 30000))
             {
-                if (console)
+                try
                 {
-                    await child.WaitForExitAsync().ConfigureAwait(false);
-                    code = child.ExitCode;
+                    code = await ExecutarProcessoBuild(nome, child, res, console, filtrar: true).ConfigureAwait(false);
                 }
-                else
+                catch (ErroRunner ex) when (ex.Cancelado)
                 {
-                    var reg = new Execucao { Child = child, Tipo = "build" };   // Parar() marca Cancelado aqui
-                    code = await Acoplar(nome, reg).ConfigureAwait(false);
-                    if (reg.Cancelado || res.Cancelado)
-                        throw new ErroRunner("build cancelado em " + a.Contexto + "; artefatos seguintes não rodaram") { Cancelado = true };
+                    throw new ErroRunner("build cancelado em " + a.Contexto + "; artefatos seguintes não rodaram") { Cancelado = true };
                 }
             }
             Log(nome, "[pit] build " + a.Contexto + " levou " + Agora.Duracao(Agora.Ms - ta));

@@ -944,6 +944,203 @@ try
         }
     }
 
+    // #55: pit build recusa perfil no ar com PID e orientações por padrão, aceita --forcar/-f e recicla com --reiniciar/-r.
+    {
+        static int PortaLivre55()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static bool ProcessoExiste55(int pid) => So.ProcessoVivo(pid);
+        static void MatarSeVivo55(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+
+        var tomcatFake55 = Path.Combine(raiz, "tomcat-55");
+        var mavenFake55 = Path.Combine(raiz, "maven-55");
+        var repo55 = Path.Combine(raiz, "repo-55");
+        var doc55 = Path.Combine(repo55, "target", "app-55");
+        Directory.CreateDirectory(Path.Combine(tomcatFake55, "bin"));
+        Directory.CreateDirectory(Path.Combine(tomcatFake55, "conf"));
+        Directory.CreateDirectory(Path.Combine(mavenFake55, "bin"));
+        Directory.CreateDirectory(Path.Combine(doc55, "WEB-INF"));
+
+        var marcadorBuild = Path.Combine(raiz, "build55-rodou.txt");
+        var marcadorFalha = Path.Combine(raiz, "build55-falhar.flag");
+        var marcadorRun = Path.Combine(raiz, "catalina55-run.txt");
+
+        if (So.Windows)
+        {
+            File.WriteAllText(Path.Combine(tomcatFake55, "bin", "catalina.bat"),
+                $"@echo off\r\nif \"%1\"==\"stop\" exit /b 0\r\necho run > \"{marcadorRun}\"\r\nexit /b 0\r\n");
+            File.WriteAllText(Path.Combine(mavenFake55, "bin", "mvn.cmd"),
+                $"@echo off\r\nif exist \"{marcadorFalha}\" exit /b 1\r\necho ok > \"{marcadorBuild}\"\r\nexit /b 0\r\n");
+        }
+        else
+        {
+            File.WriteAllText(Path.Combine(tomcatFake55, "bin", "catalina.sh"),
+                $"#!/bin/sh\nif [ \"$1\" = \"stop\" ]; then exit 0; fi\nprintf 'run' > \"{marcadorRun}\"\nexit 0\n");
+            File.WriteAllText(Path.Combine(mavenFake55, "bin", "mvn"),
+                $"#!/bin/sh\nif [ -f \"{marcadorFalha}\" ]; then exit 1; fi\nprintf 'ok' > \"{marcadorBuild}\"\nexit 0\n");
+        }
+        File.WriteAllText(Path.Combine(tomcatFake55, "conf", "server.xml"),
+            "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
+        File.WriteAllText(Path.Combine(repo55, "pom.xml"),
+            "<project><modelVersion>4.0.0</modelVersion><groupId>test</groupId><artifactId>app55</artifactId><version>1</version><packaging>war</packaging></project>");
+
+        var porta55 = PortaLivre55();
+        var cfg55 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tomcatHome"] = tomcatFake55,
+            ["javaHome"] = tomcatFake55,
+            ["mavenHome"] = mavenFake55,
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tc-build-55"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = porta55,
+                    ["portaShutdown"] = PortaLivre55(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["ativo"] = true,
+                            ["repo"] = repo55,
+                            ["modulo"] = "",
+                            ["contexto"] = "/app55",
+                            ["build"] = "mvn package",
+                            ["docBase"] = doc55,
+                        },
+                    },
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), cfg55.ToJsonString());
+        var envAnterior = File.Exists(Env.Arquivo) ? File.ReadAllText(Env.Arquivo) : null;
+        File.WriteAllText(Env.Arquivo, "STOP_TIMEOUT_SEG=2\n");
+
+        var exeTeste55 = Environment.ProcessPath ?? throw new Exception("executável do teste não encontrado");
+        var p55 = Config.LerPerfil(Config.Ler(), "tc-build-55");
+        Directory.CreateDirectory(p55.Base);
+        var pids55 = new List<int>();
+        try
+        {
+            Process SubirJvmSimulada55(string arqPid)
+            {
+                var psi = new ProcessStartInfo { FileName = exeTeste55, UseShellExecute = false, CreateNoWindow = true };
+                psi.ArgumentList.Add("--fake-tomcat-jvm");
+                psi.ArgumentList.Add("-Dcatalina.base=" + p55.Base);
+                psi.ArgumentList.Add("--porta"); psi.ArgumentList.Add(porta55.ToString());
+                psi.ArgumentList.Add("--pid-out"); psi.ArgumentList.Add(arqPid);
+                var pr = Process.Start(psi) ?? throw new Exception("não iniciou JVM simulada #55");
+                pids55.Add(pr.Id);
+                return pr;
+            }
+
+            // Cenário 1: pit build sem flags recusa perfil no ar com PID e orientações claras.
+            var arqPid55A = Path.Combine(raiz, "jvm55-a.pid");
+            using (var jvm1 = SubirJvmSimulada55(arqPid55A))
+            {
+                Checar(await EsperarAsync(() => Proc.PortaOcupada(porta55), 10000), "#55 porta deveria abrir");
+                var recusado = await ExecutarCli("build", "tc-build-55");
+                Checar(recusado.Codigo != 0, "#55 pit build deve recusar com perfil no ar");
+                Checar(!File.Exists(marcadorBuild), "#55 build recusado não pode disparar Maven");
+                Checar(recusado.Stderr.Contains(jvm1.Id.ToString(), StringComparison.Ordinal) &&
+                    recusado.Stderr.Contains("pit down tc-build-55", StringComparison.Ordinal) &&
+                    recusado.Stderr.Contains("--forcar", StringComparison.Ordinal) &&
+                    recusado.Stderr.Contains("--reiniciar", StringComparison.Ordinal),
+                    $"#55 erro de recusa deve informar PID ({jvm1.Id}), pit down, --forcar e --reiniciar; obtido: '{recusado.Stderr}'");
+
+                // Cenário 2: pit build --forcar e -f compilam deliberadamente mantendo a JVM ativa.
+                var forcado = await ExecutarCli("build", "tc-build-55", "--forcar");
+                Checar(forcado.Codigo == 0 && File.Exists(marcadorBuild) && ProcessoExiste55(jvm1.Id),
+                    $"#55 pit build --forcar deve compilar com perfil ativo (code={forcado.Codigo}, out={forcado.Stdout}, err={forcado.Stderr})");
+                File.Delete(marcadorBuild);
+
+                var forcadoCurto = await ExecutarCli("build", "-f", "tc-build-55");
+                Checar(forcadoCurto.Codigo == 0 && File.Exists(marcadorBuild) && ProcessoExiste55(jvm1.Id),
+                    $"#55 pit build -f deve compilar com perfil ativo (code={forcadoCurto.Codigo}, out={forcadoCurto.Stdout}, err={forcadoCurto.Stderr})");
+                File.Delete(marcadorBuild);
+
+                // Cenário 3a: pit build --reiniciar com falha no build para o perfil e NÃO reinicia artefato quebrado.
+                File.WriteAllText(marcadorFalha, "falhar");
+                var reinicioFalho = await ExecutarCli("build", "tc-build-55", "--reiniciar");
+                Checar(reinicioFalho.Codigo != 0 && !ProcessoExiste55(jvm1.Id) && !File.Exists(marcadorRun),
+                    $"#55 pit build --reiniciar com falha no build deve parar o perfil e não reiniciar (code={reinicioFalho.Codigo}, vivo={ProcessoExiste55(jvm1.Id)}, run={File.Exists(marcadorRun)}, err={reinicioFalho.Stderr})");
+                File.Delete(marcadorFalha);
+            }
+
+            // Cenário 3b: pit build -r com sucesso para a JVM ativa, compila e sobe novamente.
+            var arqPid55B = Path.Combine(raiz, "jvm55-b.pid");
+            using (var jvm2 = SubirJvmSimulada55(arqPid55B))
+            {
+                Checar(await EsperarAsync(() => Proc.PortaOcupada(porta55), 10000), "#55 porta cenário 3b deveria abrir");
+                var reinicioOk = await ExecutarCli("build", "tc-build-55", "-r");
+                Checar(reinicioOk.Codigo == 0 && !ProcessoExiste55(jvm2.Id) &&
+                    File.Exists(marcadorBuild) && File.Exists(marcadorRun),
+                    $"#55 pit build -r deve parar JVM anterior, compilar e subir novamente (code={reinicioOk.Codigo}, vivo={ProcessoExiste55(jvm2.Id)}, build={File.Exists(marcadorBuild)}, run={File.Exists(marcadorRun)}, out={reinicioOk.Stdout}, err={reinicioOk.Stderr})");
+            }
+
+            // Cenário 4: combinação inválida, flag desconhecida e documentação no --help.
+            var conflitoFlags = await ExecutarCli("build", "tc-build-55", "--forcar", "--reiniciar");
+            Checar(conflitoFlags.Codigo != 0 && conflitoFlags.Stderr.Contains("--forcar") && conflitoFlags.Stderr.Contains("--reiniciar"),
+                $"#55 combinar --forcar e --reiniciar deve falhar; obtido: code={conflitoFlags.Codigo} err='{conflitoFlags.Stderr}'");
+            var flagDesconhecida = await ExecutarCli("build", "tc-build-55", "--invalida-build");
+            Checar(flagDesconhecida.Codigo != 0 && flagDesconhecida.Stderr.Contains("--invalida-build"),
+                $"#55 flag desconhecida em build deve falhar; obtido: code={flagDesconhecida.Codigo} err='{flagDesconhecida.Stderr}'");
+            var ajuda55 = await ExecutarCli("--help");
+            Checar(ajuda55.Codigo == 0 && ajuda55.Stdout.Contains("--forcar") && ajuda55.Stdout.Contains("--reiniciar"),
+                "#55 pit --help deve documentar --forcar e --reiniciar");
+
+            // Cenário 5: Core Runner.Build e Runner.Acao("build") recusam por padrão com PID/orientações e aceitam forcar=true.
+            var arqPid55C = Path.Combine(raiz, "jvm55-c.pid");
+            using (var jvm3 = SubirJvmSimulada55(arqPid55C))
+            {
+                Checar(await EsperarAsync(() => Proc.PortaOcupada(porta55), 10000), "#55 porta cenário 5 deveria abrir");
+                var runner55 = new Runner();
+                string? erroCore = null;
+                try { await runner55.Build("tc-build-55"); }
+                catch (ErroRunner ex) { erroCore = ex.Message; }
+                Checar(erroCore != null &&
+                    erroCore.Contains(jvm3.Id.ToString(), StringComparison.Ordinal) &&
+                    erroCore.Contains("pit down tc-build-55", StringComparison.Ordinal) &&
+                    erroCore.Contains("--forcar", StringComparison.Ordinal) &&
+                    erroCore.Contains("--reiniciar", StringComparison.Ordinal),
+                    $"#55 Runner.Build padrão deve recusar com PID e orientações; obtido: '{erroCore}'");
+
+                string? erroAcao = null;
+                try { await runner55.Acao("tc-build-55", "build"); }
+                catch (ErroRunner ex) { erroAcao = ex.Message; }
+                Checar(erroAcao != null && erroAcao.Contains(jvm3.Id.ToString(), StringComparison.Ordinal) &&
+                    erroAcao.Contains("--forcar", StringComparison.Ordinal),
+                    $"#55 Runner.Acao(build) (UI/API/MCP) deve retornar erro padronizado com PID; obtido: '{erroAcao}'");
+
+                if (File.Exists(marcadorBuild)) File.Delete(marcadorBuild);
+                await runner55.Build("tc-build-55", forcar: true);
+                Checar(File.Exists(marcadorBuild) && ProcessoExiste55(jvm3.Id),
+                    "#55 Runner.Build(..., forcar: true) deve compilar mesmo com perfil ativo");
+                MatarSeVivo55(jvm3.Id);
+            }
+
+            Console.WriteLine("OK #55 pit build recusa perfil no ar com PID/orientações, aceita --forcar/-f e recicla com --reiniciar/-r");
+        }
+        finally
+        {
+            foreach (var pid in pids55) MatarSeVivo55(pid);
+            if (envAnterior != null) File.WriteAllText(Env.Arquivo, envAnterior);
+            else try { File.Delete(Env.Arquivo); } catch { }
+        }
+    }
+
     // #36: pit remover/remove pelo terminal, recusa se perfil no ar e opção segura para apagar pasta bases/<perfil>.
     {
         static int PortaLivre36()

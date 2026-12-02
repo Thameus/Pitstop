@@ -8,7 +8,7 @@ using Pitstop.Cli;
 //   pit up <perfil> [--debug] [--build] sobe no terminal atual (Ctrl+C para parar)
 //        [--sem-compilar]              app Java: não compila antes (roda o target/classes como está)
 //   pit down <perfil>                   mesmo Stop da tela
-//   pit build <perfil>                  build dos artefatos ativos (app Java: classpath + cadeia inteira)
+//   pit build <perfil> [--forcar|-f] [--reiniciar|-r] build dos artefatos ativos (recusa se no ar)
 //   pit sync <perfil>                   copia estáticos/classes para a pasta explodida
 //   pit status                          perfis, NO AR/parado, docBase resolvido
 //   pit projetos                        repositórios e módulos war encontrados
@@ -152,8 +152,27 @@ static class Cli
         switch (cmd)
         {
             case "build":
-                await runner.Build(nome, console: true);
+            {
+                var flagDesconhecida = argv.Skip(1).FirstOrDefault(a =>
+                    a.StartsWith('-') && a is not ("--forcar" or "-f" or "--reiniciar" or "-r" or "--debug" or "--sem-compilar"));
+                if (flagDesconhecida != null)
+                    throw new ErroRunner($"opção desconhecida para build: {flagDesconhecida}. Use 'pit --help' para ver as opções disponíveis.");
+                var forcar = Flag("--forcar") || Flag("-f");
+                var reiniciar = Flag("--reiniciar") || Flag("-r");
+                if (forcar && reiniciar)
+                    throw new ErroRunner("não é possível combinar --forcar (-f) com --reiniciar (-r)");
+                if (reiniciar)
+                {
+                    if (p.EhComando) throw new ErroRunner("perfil Comando não tem Build");
+                    if (PidArquivo.ResolverPrincipal(p) != null)
+                        await runner.Parar(nome);
+                    await runner.Build(nome, console: true);
+                    p = Config.LerPerfil(Config.Ler(), nome);
+                    return await Up(runner, p, Flag("--debug"), build: false, Flag("--sem-compilar"));
+                }
+                await runner.Build(nome, console: true, forcar: forcar);
                 return 0;
+            }
             case "sync":
                 runner.Sync(nome);
                 return 0;
@@ -313,7 +332,7 @@ static class Cli
           start|up <perfil>                  inicia no terminal atual
           restart <perfil>                   para e inicia novamente no terminal
           logs <perfil>                      último log persistido de Comando ou Tomcat
-          build <perfil>                     build dos artefatos ativos
+          build <perfil> [--forcar|-f] [--reiniciar|-r]  build dos artefatos ativos (recusa se no ar)
           sync <perfil>                      copia estáticos/classes para a pasta explodida
           status                             perfis, NO AR/parado, docBase resolvido
           projetos                           repositórios e módulos war encontrados
