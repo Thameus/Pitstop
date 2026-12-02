@@ -18,6 +18,7 @@ sealed record CampoDialogo(string Chave, string Rotulo, string Valor = "", strin
 sealed class Dialogo : Window
 {
     readonly TextBox? campo;
+    readonly CheckBox? opcao;
     readonly Dictionary<string, TextBox> extras = new();
     readonly IReadOnlyList<CampoDialogo> camposExtras;
     readonly TextBlock erro;
@@ -30,7 +31,8 @@ sealed class Dialogo : Window
     public Dictionary<string, string> Valores { get; } = new();
 
     Dialogo(string titulo, string texto, string icone, bool perigo, string? rotulo, string valor, string botao,
-        Func<string, string>? validar, IReadOnlyList<CampoDialogo>? camposExtras, Func<string, IReadOnlyDictionary<string, string>, Task> acao)
+        Func<string, string>? validar, IReadOnlyList<CampoDialogo>? camposExtras, Func<string, IReadOnlyDictionary<string, string>, Task> acao,
+        string? opcaoRotulo = null)
     {
         this.validar = validar;
         this.acao = acao;
@@ -79,6 +81,17 @@ sealed class Dialogo : Window
             campos.Children.Add(Ui.Campo(c.Rotulo + (c.Obrigatorio ? "" : " (opcional)"), ctl, ajuda: c.Ajuda));
         }
         if (campos.Children.Count > 0) raiz.Children.Add(campos);
+        if (opcaoRotulo != null)
+        {
+            opcao = new CheckBox
+            {
+                Content = opcaoRotulo,
+                IsChecked = false,
+                Margin = new Thickness(0, 12, 0, 0),
+                FontSize = 13,
+            }.Res(CheckBox.ForegroundProperty, "Fg");
+            raiz.Children.Add(opcao);
+        }
         raiz.Children.Add(erro);
 
         var acoes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 24, 0, 0), Spacing = 8 };
@@ -126,6 +139,7 @@ sealed class Dialogo : Window
         if (!Checar()) return;
         var v = campo?.Text?.Trim() ?? "";
         foreach (var (k, t) in extras) Valores[k] = (t.Text ?? "").Trim();
+        if (opcao != null) Valores["_opcao"] = opcao.IsChecked == true ? "true" : "false";
         try { await acao(v, Valores); }
         catch (Exception ex)
         {
@@ -151,6 +165,16 @@ sealed class Dialogo : Window
     public static async Task<bool> Confirmar(Window dono, string titulo, string texto, string botao, Action acao, string icone = "lixo")
     {
         var d = new Dialogo(titulo, texto, icone, true, null, "", botao, null, null, (_, _) => { acao(); return Task.CompletedTask; });
+        await d.ShowDialog(dono);
+        return d.Resultado != null;
+    }
+
+    /// <summary>Confirmação com caixa opcional desmarcada por padrão (ex.: apagar pasta da base ao excluir perfil).</summary>
+    public static async Task<bool> Confirmar(Window dono, string titulo, string texto, string botao, string opcaoRotulo, Action<bool> acao, string icone = "lixo")
+    {
+        var d = new Dialogo(titulo, texto, icone, true, null, "", botao, null, null,
+            (_, valores) => { acao(valores.TryGetValue("_opcao", out var v) && v == "true"); return Task.CompletedTask; },
+            opcaoRotulo);
         await d.ShowDialog(dono);
         return d.Resultado != null;
     }

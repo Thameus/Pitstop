@@ -96,6 +96,7 @@ public sealed class ResultadoAcao
     public bool Ok { get; init; } = true;
     public int? Copiados { get; init; }
     public List<Publicado>? Publicado { get; init; }
+    public string? BaseApagada { get; init; }
 }
 
 /// <summary>
@@ -1844,21 +1845,74 @@ public sealed class Runner
     }
 
     /// <summary>
-    /// Remove o registro de um perfil, sem limpar nenhuma pasta. Recusa execução/reserva/reinício local e pit.pid
-    /// externo vivo; porta ocupada, isoladamente, não é ownership.
+    /// Resolve o diretório da base do perfil garantindo confinamento estrito como subpasta direta de
+    /// <paramref name="dirBases"/>, impedindo path traversal ou remoção fora do diretório de bases.
     /// </summary>
-    public ResultadoAcao Remover(string nome, string? versao = null)
+    public static string ResolverPastaBaseSegura(string dirBases, string nome)
     {
-        var p = Config.LerPerfil(Config.Ler(), nome);
+        if (!Config.NomeValido(nome))
+            throw new ErroRunner("nome de perfil inválido para apagar a pasta da base: " + nome);
+        if (string.IsNullOrWhiteSpace(dirBases))
+            throw new ErroRunner("diretório de bases inválido");
+        var cmp = So.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var basesNorm = Path.GetFullPath(dirBases).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var raizNorm = Path.GetFullPath(Raiz.Dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var raizFs = Path.GetPathRoot(basesNorm)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (basesNorm.Length == 0 || string.Equals(basesNorm, raizFs, cmp))
+            throw new ErroRunner("diretório de bases inválido: " + dirBases);
+        var pasta = Path.GetFullPath(Path.Combine(basesNorm, nome)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var prefixo = basesNorm + Path.DirectorySeparatorChar;
+        if (!pasta.StartsWith(prefixo, cmp) || string.Equals(pasta, basesNorm, cmp) || string.Equals(pasta, raizNorm, cmp))
+            throw new ErroRunner("caminho da base fora do diretório permitido: " + pasta);
+        var pai = Path.GetDirectoryName(pasta)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!string.Equals(pai, basesNorm, cmp))
+            throw new ErroRunner("caminho da base deve ser subpasta direta do diretório de bases: " + pasta);
+        return pasta;
+    }
+
+    /// <summary>
+    /// Remove o registro de um perfil. Por padrão preserva pastas no disco; quando <paramref name="apagarBase"/>
+    /// é true, remove também a pasta física do perfil estritamente confinada a bases/&lt;perfil&gt;.
+    /// Recusa execução/reserva/reinício local e processo externo com ownership confirmado; porta ocupada
+    /// isoladamente não é ownership.
+    /// </summary>
+    public ResultadoAcao Remover(string nome, string? versao = null, bool apagarBase = false)
+    {
+        var cfg = Config.Ler();
+        var p = Config.LerPerfil(cfg, nome);
         var res = Reservar(nome, "remover", "pare o " + nome + " antes de removê-lo");
         try
         {
             if (PidArquivo.ResolverPrincipal(p) is { } r)
                 throw new ErroRunner("pare o " + nome + " antes de removê-lo (rodando fora desta tela, pid " + r.Pid + ")");
+
+            string? pastaBase = null;
+            if (apagarBase)
+            {
+                var dirBases = JsonAux.Txt(cfg, "basesDir") ?? Config.BasesPadrao;
+                pastaBase = ResolverPastaBaseSegura(dirBases, nome);
+                if (Directory.Exists(pastaBase) && (File.GetAttributes(pastaBase) & FileAttributes.ReparsePoint) != 0)
+                    throw new ErroRunner("não é permitido apagar a pasta da base quando ela é um link simbólico: " + pastaBase);
+            }
+
             Config.Remover(nome, versao ?? throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração"));
             lock (trava) ultimos.Remove(nome);
             Logs.Limpar(nome);
-            return new ResultadoAcao();
+
+            string? baseApagada = null;
+            if (apagarBase && pastaBase != null && Directory.Exists(pastaBase))
+            {
+                try
+                {
+                    Directory.Delete(pastaBase, recursive: true);
+                    baseApagada = pastaBase;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new ErroRunner("perfil '" + nome + "' removido da configuração, mas não foi possível apagar a pasta da base (" + pastaBase + "): " + ex.Message);
+                }
+            }
+            return new ResultadoAcao { BaseApagada = baseApagada };
         }
         finally { Liberar(nome, res); }
     }

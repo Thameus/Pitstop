@@ -559,6 +559,7 @@ body.semPerfis .corpo{display:none}
   <form id="dlgForm" novalidate>
     <div class="dlg-cab"><span class="ic" id="dlgIc" aria-hidden="true"></span><div><h2 id="dlgTit"></h2><p id="dlgTxt"></p></div></div>
     <label class="campo" id="dlgCampo"><span id="dlgRot"></span><input class="inp" id="dlgInp" autocomplete="off" spellcheck="false" aria-describedby="dlgErro"></label>
+    <label class="chk" id="dlgOpcao" hidden><input type="checkbox" id="dlgChk"><span id="dlgOpcaoTxt"></span></label>
     <div class="dlg-erro" id="dlgErro" role="alert"></div>
     <div class="dlg-acoes"><button type="button" class="btn fantasma" id="dlgNao">Cancelar</button><button type="submit" class="btn pri" id="dlgSim"></button></div>
   </form>
@@ -1566,15 +1567,17 @@ $('#n_pasta').addEventListener('change', carregarScripts);
 // ------------------------------------------------ diálogo (design visual do Pitstop § Componentes)
 // Com campo: devolve o texto (ou null se cancelou). Sem campo: true/null. "acao" roda antes de fechar: erro
 // dela aparece no próprio diálogo, que continua aberto para corrigir.
-function dialogo({ titulo, texto, icone, rotulo, valor = '', botao, perigo = false, validar, acao, permitirIgual = false }) {
+function dialogo({ titulo, texto, icone, rotulo, valor = '', botao, perigo = false, validar, acao, permitirIgual = false, opcao = '' }) {
   return new Promise(resolve => {
     const d = $('#dlg'), inp = $('#dlgInp'), erro = $('#dlgErro'), sim = $('#dlgSim');
+    const chkWrap = $('#dlgOpcao'), chk = $('#dlgChk');
     const campo = rotulo != null;
     $('#dlgTit').textContent = titulo;
     $('#dlgTxt').textContent = texto || '';
     $('#dlgIc').innerHTML = icone || ''; $('#dlgIc').hidden = !icone;
     $('#dlgIc').className = 'ic' + (perigo ? ' perigo' : '');
     $('#dlgCampo').hidden = !campo; $('#dlgRot').textContent = rotulo || '';
+    chkWrap.hidden = !opcao; chk.checked = false; $('#dlgOpcaoTxt').textContent = opcao || '';
     inp.value = valor; erro.textContent = ''; erro.hidden = !campo; inp.classList.remove('invalido');
     sim.textContent = botao; sim.classList.toggle('perigo', perigo); sim.disabled = false;
     let fim = false;
@@ -1595,9 +1598,10 @@ function dialogo({ titulo, texto, icone, rotulo, valor = '', botao, perigo = fal
       e.preventDefault();
       if (!checar()) return;
       const v = campo ? inp.value.trim() : true;
+      const marcado = !!opcao && chk.checked;
       if (acao) {
         sim.disabled = true;
-        try { await acao(v); }
+        try { await acao(v, marcado); }
         catch (ex) { erro.textContent = ex.message; erro.hidden = false; sim.disabled = false; return; }
       }
       fechar(v);
@@ -1689,8 +1693,9 @@ $('#del').onclick = async () => {
   const alvo = atual;
   const ok = await dialogo({
     titulo: 'Excluir ' + alvo + '?', icone: ICO_LIXO, perigo: true, botao: 'Excluir perfil',
-    texto: 'Sai do perfis.json (a versão anterior fica em perfis.json.bak). A pasta da base não é apagada.',
-     acao: () => api('POST', '/api/p/' + encodeURIComponent(alvo) + '/remover', { versao: cfg._versao }),
+    texto: 'Sai do perfis.json (a versão anterior fica em perfis.json.bak). Por padrão a pasta da base é mantida.',
+    opcao: 'Apagar também a pasta da base (bases/' + alvo + ')',
+    acao: (_, apagarBase) => api('POST', '/api/p/' + encodeURIComponent(alvo) + '/remover', { versao: cfg._versao, apagarBase }),
   });
   if (ok) carregar();
 };

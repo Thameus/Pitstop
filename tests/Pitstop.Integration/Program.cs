@@ -1337,6 +1337,228 @@ try
         }
     }
 
+    // #36: pit remover/remove pelo terminal, recusa se perfil no ar e opção segura para apagar pasta bases/<perfil>.
+    {
+        static int PortaLivre36()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static void MatarSeVivo36(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+
+        var cfg36 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["rem-padrao"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["rem-com-base"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["rem-alias"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["rem-no-ar"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), cfg36.ToJsonString());
+
+        var basePadrao = Path.Combine(raiz, "bases", "rem-padrao");
+        var baseComBase = Path.Combine(raiz, "bases", "rem-com-base");
+        var baseAlias = Path.Combine(raiz, "bases", "rem-alias");
+        var baseNoAr = Path.Combine(raiz, "bases", "rem-no-ar");
+        foreach (var d in new[] { basePadrao, baseComBase, baseAlias, baseNoAr })
+        {
+            Directory.CreateDirectory(d);
+            File.WriteAllText(Path.Combine(d, "sentinel.txt"), "base");
+        }
+
+        // 1. pit remover sem flag: remove do perfis.json, imprime confirmação clara e PRESERVA bases/<perfil>.
+        var rPadrao = await ExecutarCli("remover", "rem-padrao");
+        Checar(rPadrao.Codigo == 0 && rPadrao.Stdout.Contains("rem-padrao", StringComparison.Ordinal),
+            $"#36 pit remover deve remover e informar sucesso no stdout (code={rPadrao.Codigo}, out='{rPadrao.Stdout}', err='{rPadrao.Stderr}')");
+        Checar(!Config.NomesPerfis(Config.Ler()).Contains("rem-padrao"), "#36 rem-padrao deve sair de perfis.json");
+        Checar(Directory.Exists(basePadrao) && File.Exists(Path.Combine(basePadrao, "sentinel.txt")),
+            "#36 pit remover sem flag deve preservar bases/<perfil>");
+
+        // 2. pit remover --apagar-base: remove do perfis.json e apaga bases/<perfil>.
+        var rBase = await ExecutarCli("remover", "rem-com-base", "--apagar-base");
+        Checar(rBase.Codigo == 0 && rBase.Stdout.Contains("rem-com-base", StringComparison.Ordinal) &&
+            rBase.Stdout.Contains("base", StringComparison.OrdinalIgnoreCase),
+            $"#36 pit remover --apagar-base deve remover perfil e informar exclusão da base (code={rBase.Codigo}, out='{rBase.Stdout}', err='{rBase.Stderr}')");
+        Checar(!Config.NomesPerfis(Config.Ler()).Contains("rem-com-base"), "#36 rem-com-base deve sair de perfis.json");
+        Checar(!Directory.Exists(baseComBase), "#36 pit remover --apagar-base deve apagar bases/rem-com-base");
+
+        // 3. Alias `pit remove -b <perfil>` (flag antes do nome) também apaga a base.
+        var rAlias = await ExecutarCli("remove", "-b", "rem-alias");
+        Checar(rAlias.Codigo == 0 && !Config.NomesPerfis(Config.Ler()).Contains("rem-alias") && !Directory.Exists(baseAlias),
+            $"#36 pit remove -b deve funcionar como alias apagando a base (code={rAlias.Codigo}, out='{rAlias.Stdout}', err='{rAlias.Stderr}')");
+
+        // 4. Recusa obrigatória quando o perfil está no ar (JVM ativa).
+        var exe36 = Environment.ProcessPath ?? throw new Exception("executável do teste não encontrado");
+        var arqPid36 = Path.Combine(raiz, "jvm36.pid");
+        var psi36 = new ProcessStartInfo { FileName = exe36, UseShellExecute = false, CreateNoWindow = true };
+        psi36.ArgumentList.Add("--fake-tomcat-jvm");
+        psi36.ArgumentList.Add("-Dcatalina.base=" + baseNoAr);
+        psi36.ArgumentList.Add("--porta"); psi36.ArgumentList.Add("0");
+        psi36.ArgumentList.Add("--pid-out"); psi36.ArgumentList.Add(arqPid36);
+        using var jvm36 = Process.Start(psi36) ?? throw new Exception("não iniciou JVM simulada #36");
+        try
+        {
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(arqPid36)), 10000), "#36 JVM simulada deveria iniciar");
+            var rNoAr = await ExecutarCli("remover", "rem-no-ar", "--apagar-base");
+            Checar(rNoAr.Codigo != 0 && rNoAr.Stderr.Contains("pare o rem-no-ar", StringComparison.OrdinalIgnoreCase) &&
+                rNoAr.Stderr.Contains(jvm36.Id.ToString(), StringComparison.Ordinal),
+                $"#36 pit remover deve recusar perfil no ar informando o PID (code={rNoAr.Codigo}, err='{rNoAr.Stderr}')");
+            Checar(Config.NomesPerfis(Config.Ler()).Contains("rem-no-ar") && Directory.Exists(baseNoAr),
+                "#36 remoção recusada não pode alterar perfis.json nem apagar a pasta da base");
+        }
+        finally
+        {
+            MatarSeVivo36(jvm36.Id);
+        }
+
+        // 5. Flag desconhecida, ajuda e schema MCP (pit capabilities).
+        var rFlagInv = await ExecutarCli("remover", "rem-no-ar", "--flag-desconhecida");
+        Checar(rFlagInv.Codigo != 0 && rFlagInv.Stderr.Contains("--flag-desconhecida", StringComparison.Ordinal),
+            $"#36 pit remover deve rejeitar opção desconhecida (code={rFlagInv.Codigo}, err='{rFlagInv.Stderr}')");
+        var ajuda36 = await ExecutarCli("--help");
+        Checar(ajuda36.Codigo == 0 && ajuda36.Stdout.Contains("--apagar-base", StringComparison.Ordinal),
+            "#36 pit --help deve documentar --apagar-base");
+        var caps36 = await ExecutarCli("capabilities");
+        Checar(caps36.Codigo == 0 && caps36.Stdout.Contains("pitstop_delete_profile", StringComparison.Ordinal) &&
+            caps36.Stdout.Contains("apagarBase", StringComparison.Ordinal),
+            "#36 pit capabilities (MCP) deve expor parâmetro apagarBase em pitstop_delete_profile");
+
+        // 6. Core Runner.Remover(apagarBase: false/true), recusa local no Runner e proteção contra path traversal e symlink.
+        var runner36 = new Runner();
+        var resSemBase = runner36.Remover("rem-no-ar", Config.Versao(), apagarBase: false);
+        Checar(resSemBase.BaseApagada == null && Directory.Exists(baseNoAr),
+            "#36 Runner.Remover(apagarBase: false) deve preservar bases/<perfil>");
+
+        var cfg36Core = new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["rem-core-base"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["rem-http-base"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["rem-local-ativo"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["comando"] = So.Windows ? "ping -n 30 127.0.0.1 > nul" : "sleep 30", ["shell"] = So.Windows ? "cmd" : "sh",
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), cfg36Core.ToJsonString());
+        var baseCore = Path.Combine(raiz, "bases", "rem-core-base");
+        var baseHttp = Path.Combine(raiz, "bases", "rem-http-base");
+        Directory.CreateDirectory(baseCore);
+        Directory.CreateDirectory(baseHttp);
+        File.WriteAllText(Path.Combine(baseCore, "a.txt"), "apagar");
+        File.WriteAllText(Path.Combine(baseHttp, "b.txt"), "apagar-http");
+
+        var resComBase = runner36.Remover("rem-core-base", Config.Versao(), apagarBase: true);
+        Checar(resComBase.BaseApagada != null && !Directory.Exists(baseCore) && !Config.NomesPerfis(Config.Ler()).Contains("rem-core-base"),
+            "#36 Runner.Remover(apagarBase: true) deve remover configuração e apagar bases/<perfil>");
+
+        // Recusa quando o perfil está em execução local no mesmo Runner.
+        await runner36.Iniciar("rem-local-ativo", false);
+        try
+        {
+            var recusouLocal = false;
+            try { runner36.Remover("rem-local-ativo", Config.Versao(), apagarBase: true); }
+            catch (ErroRunner ex) { recusouLocal = ex.Message.Contains("pare o rem-local-ativo", StringComparison.OrdinalIgnoreCase); }
+            Checar(recusouLocal && Config.NomesPerfis(Config.Ler()).Contains("rem-local-ativo"),
+                "#36 Runner.Remover deve recusar perfil com execução local ativa no Runner");
+        }
+        finally
+        {
+            await runner36.Parar("rem-local-ativo");
+        }
+
+        // Proteção contra path traversal e diretórios inválidos em ResolverPastaBaseSegura.
+        foreach (var nomeMalicioso in new[] { "..", "../fora", "a/b", "a\\b", ".", "", ".oculto" })
+        {
+            var bloqueouNome = false;
+            try { Runner.ResolverPastaBaseSegura(Config.BasesPadrao, nomeMalicioso); }
+            catch (ErroRunner) { bloqueouNome = true; }
+            Checar(bloqueouNome, $"#36 ResolverPastaBaseSegura deve rejeitar nome inseguro '{nomeMalicioso}'");
+        }
+        var bloqueouRaizFs = false;
+        try { Runner.ResolverPastaBaseSegura(Path.GetPathRoot(raiz)!, "perfil"); }
+        catch (ErroRunner) { bloqueouRaizFs = true; }
+        Checar(bloqueouRaizFs, "#36 ResolverPastaBaseSegura deve rejeitar raiz do sistema de arquivos como basesDir");
+
+        // Proteção contra link simbólico em bases/<perfil> (no Linux sempre suportado; no Windows depende de privilégio).
+        if (!So.Windows)
+        {
+            var alvoExterno = Path.Combine(raiz, "pasta-externa-protegida");
+            Directory.CreateDirectory(alvoExterno);
+            File.WriteAllText(Path.Combine(alvoExterno, "preservar.txt"), "intacto");
+            var linkBase = Path.Combine(raiz, "bases", "rem-symlink");
+            Directory.CreateDirectory(Path.Combine(raiz, "bases"));
+            Directory.CreateSymbolicLink(linkBase, alvoExterno);
+            var cfgSym = Config.Ler();
+            ((System.Text.Json.Nodes.JsonObject)cfgSym["perfis"]!)["rem-symlink"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tipo"] = "tomcat", ["porta"] = PortaLivre36(), ["portaShutdown"] = PortaLivre36(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+            };
+            var vSym = Config.Gravar(cfgSym);
+            var bloqueouSymlink = false;
+            try { runner36.Remover("rem-symlink", vSym, apagarBase: true); }
+            catch (ErroRunner) { bloqueouSymlink = true; }
+            Checar(bloqueouSymlink && File.Exists(Path.Combine(alvoExterno, "preservar.txt")) && Config.NomesPerfis(Config.Ler()).Contains("rem-symlink"),
+                "#36 Runner.Remover(apagarBase: true) deve recusar link simbólico sem apagar o alvo externo");
+            Directory.Delete(linkBase);
+        }
+
+        // Rota HTTP /api/p/{nome}/remover com apagarBase=true.
+        var portaSrv36 = PortaLivre36();
+        var srv36 = new Servidor(runner36, portaSrv36);
+        Checar(await srv36.Iniciar(), "#36 servidor HTTP isolado deveria iniciar");
+        try
+        {
+            using var http36 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaSrv36) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/p/rem-http-base/remover");
+            req.Headers.Add("X-PIT", "1");
+            req.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new { versao = Config.Versao(), apagarBase = true }),
+                Encoding.UTF8, "application/json");
+            using var resp = await http36.SendAsync(req);
+            var body = await resp.Content.ReadAsStringAsync();
+            Checar(resp.IsSuccessStatusCode && body.Contains("baseApagada", StringComparison.Ordinal) &&
+                !Directory.Exists(baseHttp) && !Config.NomesPerfis(Config.Ler()).Contains("rem-http-base"),
+                $"#36 POST /api/p/rem-http-base/remover com apagarBase=true falhou: {(int)resp.StatusCode} {body}");
+        }
+        finally
+        {
+            await srv36.Parar();
+        }
+
+        Console.WriteLine("OK #36 CLI pit remover/remove, opção --apagar-base/-b, recusa no ar, proteção contra traversal/symlink, API HTTP e schema MCP");
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

@@ -38,7 +38,7 @@ public static class Mcp
         T("pitstop_profiles", "Lista os nomes e tipos de perfis configurados sem mostrar todos os detalhes.", Vazio),
         T("pitstop_profile", "Lê os detalhes do perfil indicado (pode conter caminhos e variáveis privadas).", Perfil),
         T("pitstop_save_profile", "Cria ou altera campos de um perfil, preservando demais campos. Pode configurar comandos executáveis; obtenha aprovação do usuário.", """{"type":"object","properties":{"perfil":{"type":"string"},"dados":{"type":"object"}},"required":["perfil","dados"]}"""),
-        T("pitstop_delete_profile", "Remove o perfil da configuração pela operação segura central; não apaga base, cache ou dados. Recusa execução/ownership externo; confirme antes.", Perfil),
+        T("pitstop_delete_profile", "Remove o perfil da configuração pela operação segura central; por padrão preserva base/cache/dados, com opção apagarBase para remover também bases/<perfil>. Recusa execução/ownership externo; confirme antes.", """{"type":"object","properties":{"perfil":{"type":"string"},"apagarBase":{"type":"boolean","description":"Quando true, apaga também a pasta física da base em bases/<perfil>."}},"required":["perfil"]}"""),
         T("pitstop_rename_profile", "Renomeia um perfil parado, preservando dados quando possível e recusando alterações externas concorrentes.", """{"type":"object","properties":{"perfil":{"type":"string"},"novo":{"type":"string"}},"required":["perfil","novo"]}"""),
         T("pitstop_action", "Ações de perfil pela API local: start, debug, stop, reiniciar, build, sync, preparar, abrir, terminal ou limpar. Confirme ações destrutivas.", """{"type":"object","properties":{"perfil":{"type":"string"},"acao":{"type":"string","enum":["start","debug","stop","reiniciar","build","sync","preparar","abrir","terminal","limpar"]}},"required":["perfil","acao"]}"""),
         T("pitstop_logs", "Lê as últimas linhas do log da instância Pitstop em execução, sem acompanhar indefinidamente.", """{"type":"object","properties":{"perfil":{"type":"string"},"linhas":{"type":"integer","minimum":1,"maximum":200}},"required":["perfil"]}"""),
@@ -143,7 +143,7 @@ public static class Mcp
                 "pitstop_profiles" => await ListarPerfis(http),
                 "pitstop_profile" => await PerfilDetalhes(http, Nome(args)),
                 "pitstop_save_profile" => await SalvarPerfil(http, Nome(args), args.GetProperty("dados")),
-                "pitstop_delete_profile" => await ExcluirPerfil(http, Nome(args)),
+                "pitstop_delete_profile" => await ExcluirPerfil(http, Nome(args), args),
                 "pitstop_rename_profile" => await Renomear(http, Nome(args), Campo(args, "novo")),
                 "pitstop_action" => await Acao(http, args),
                 "pitstop_logs" => await Logs(http, Nome(args), args),
@@ -225,14 +225,15 @@ public static class Mcp
         return await Pedir(http, HttpMethod.Put, "/api/cfg", cfg.ToJsonString());
     }
 
-    static async Task<string> ExcluirPerfil(HttpClient http, string nome)
+    static async Task<string> ExcluirPerfil(HttpClient http, string nome, JsonElement args)
     {
         var chave = Uri.UnescapeDataString(nome);
         var cfg = await LerConfig(http);
         if (cfg["perfis"]?[chave] == null) throw new ArgumentException("perfil não encontrado");
         var versao = JsonAux.Txt(cfg, "_versao") ?? throw new InvalidOperationException("a configuração não informou sua versão");
+        var apagarBase = Campo(args, "apagarBase").Equals("true", StringComparison.OrdinalIgnoreCase);
         return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/remover",
-            JsonSerializer.Serialize(new { versao }));
+            JsonSerializer.Serialize(new { versao, apagarBase }));
     }
 
     static async Task<string> Pedir(HttpClient http, HttpMethod metodo, string rota, string? json = null)
