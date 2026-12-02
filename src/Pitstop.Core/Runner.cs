@@ -74,7 +74,17 @@ public sealed record StatusArtefato(string Repo, string Modulo, string Contexto,
 public sealed class StatusPerfil
 {
     public string Nome { get; init; } = "";
+    /// <summary>Família do tipo (<see cref="InfoTipo.Familia"/>): tomcat, java, npm ou comando.</summary>
     public string Tipo { get; init; } = "tomcat";
+    /// <summary>Registro do tipo do perfil (só em memória: a API HTTP continua com <see cref="Tipo"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InfoTipo Info { get; init; } = TipoPerfil.Tomcat.Info();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EhJava => Info.EhJava;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EhNpm => Info.Tipo == TipoPerfil.Npm;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EhComando => Info.Tipo == TipoPerfil.Comando;
     public string Base { get; init; } = "";
     public int? Porta { get; init; }
     public int PortaDebug { get; init; }
@@ -927,7 +937,7 @@ public sealed class Runner
         Log(nome, pidsIniciais.Count > 0 ? "[pit] parando (pid " + string.Join(", ", pidsIniciais) + ")..." : "[pit] parando...");
 
         Process? stop = null;
-        if (!string.IsNullOrWhiteSpace(p.Home) && File.Exists(Path.Combine(p.Home, "bin", So.Catalina)))
+        if (Ferramentas.Valida(Ferramenta.Tomcat, p.Home))
         {
             try
             {
@@ -1106,7 +1116,7 @@ public sealed class Runner
             if (!Directory.Exists(p.Trabalho)) throw new ErroRunner("perfil " + p.Nome + ": pasta de trabalho não existe: " + p.Trabalho);
         }
         if (string.IsNullOrEmpty(p.JavaHome)) throw new ErroRunner("perfil " + p.Nome + ": informe o Java (JAVA_HOME) do perfil");
-        if (!File.Exists(Path.Combine(p.JavaHome, "bin", So.Exe("java"))))
+        if (!Ferramentas.Valida(Ferramenta.Java, p.JavaHome))
             throw new ErroRunner("perfil " + p.Nome + ": " + So.Exe("java") + " não encontrado em " + Path.Combine(p.JavaHome, "bin"));
         if (!p.EhZip) Maven.Validar(p);
         // regex inválida só estouraria depois da compilação, na hora de subir
@@ -1423,9 +1433,9 @@ public sealed class Runner
         if (p.EhComando) throw new ErroRunner("perfil Comando não tem Build");
         var travado = p.Tipo switch
         {
-            "java" => " (o java em execução usa o classpath.jar)",
-            "zip" => " (o java em execução usa os jars da pasta extraída)",
-            "npm" => " (o dev server trava node_modules e a pasta de saída)",
+            TipoPerfil.Java => " (o java em execução usa o classpath.jar)",
+            TipoPerfil.Zip => " (o java em execução usa os jars da pasta extraída)",
+            TipoPerfil.Npm => " (o dev server trava node_modules e a pasta de saída)",
             _ => " (o Tomcat em execução usa os jars de WEB-INF/lib)",
         };
         var res = Reservar(nome, "build",
@@ -1479,7 +1489,7 @@ public sealed class Runner
         {
             await BuildArtefatos(nome, res, console).ConfigureAwait(false);
             var publicado = Config.LerPerfil(Config.Ler(), nome);
-            if (publicado.Tipo == "tomcat")
+            if (publicado.Tipo == TipoPerfil.Tomcat)
             {
                 try { PreparacaoTomcat.Registrar(publicado); }
                 catch (Exception ex) { Log(nome, "[pit] AVISO cache do build não gravado: " + ex.Message); }
@@ -1489,7 +1499,7 @@ public sealed class Runner
         catch (Exception ex)
         {
             var perfil = Config.LerPerfil(Config.Ler(), nome);
-            if (perfil.Tipo == "tomcat") PreparacaoTomcat.Invalidar(perfil);
+            if (perfil.Tipo == TipoPerfil.Tomcat) PreparacaoTomcat.Invalidar(perfil);
             GravarUltimo(nome, new Ultimo
             {
                 Tipo = "build", Ok = false, Cancelado = ex is ErroRunner { Cancelado: true }, Erro = ex.Message, Fim = Agora.Ms, Duracao = Agora.Ms - t0,
@@ -1659,7 +1669,7 @@ public sealed class Runner
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
-                    Nome = nome, Tipo = "comando", Base = p.Base, Porta = p.Porta > 0 ? p.Porta : null, Url = p.Url,
+                    Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base, Porta = p.Porta > 0 ? p.Porta : null, Url = p.Url,
                     Comando = ComandoApp.Linhas(p.Comando).FirstOrDefault().Texto, Pasta = p.Pasta,
                     EmUso = e != null || r != null,
                     Execucao = exec ?? r, Ultimo = u,
@@ -1672,7 +1682,7 @@ public sealed class Runner
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
-                    Nome = nome, Tipo = "java", Base = p.Base, PortaDebug = p.PortaDebug, MainClass = p.EhZip ? null : p.MainClass,
+                    Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base, PortaDebug = p.PortaDebug, MainClass = p.EhZip ? null : p.MainClass,
                     Pacote = p.EhZip ? p.Pacote : null,
                     EmUso = (e != null && e.Tipo != "build") || r != null,
                     Execucao = exec ?? r, Ultimo = u,
@@ -1685,7 +1695,7 @@ public sealed class Runner
                 MedirMemoria(exec ?? r, arvore);
                 return new StatusPerfil
                 {
-                    Nome = nome, Tipo = "npm", Base = p.Base, Porta = p.Porta, Url = p.Url, Script = p.Script,
+                    Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base, Porta = p.Porta, Url = p.Url, Script = p.Script,
                     EmUso = (e != null && e.Tipo != "build") || r != null || portaAberta,
                     Execucao = exec ?? r, Ultimo = u,
                 };
@@ -1695,7 +1705,7 @@ public sealed class Runner
             MedirMemoria(exec ?? tomcatExterno, arvore);
             return new StatusPerfil
             {
-                Nome = nome, Tipo = "tomcat", Base = p.Base, Porta = p.Porta, PortaDebug = p.PortaDebug, Url = p.Url,
+                Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base, Porta = p.Porta, PortaDebug = p.PortaDebug, Url = p.Url,
                 Pacote = p.EhWar ? string.Join("; ", p.Artefatos.Select(a => a.War)) : null,
                 EmUso = (e != null && e.Tipo != "build") || tomcatExterno != null || portaTomcatAberta,
                 Execucao = exec ?? tomcatExterno, Ultimo = u,
@@ -1738,7 +1748,7 @@ public sealed class Runner
                     return new ResultadoAcao { Copiados = Sync(nome) };
                 case "preparar":
                     var pp = Config.LerPerfil(Config.Ler(), nome);
-                    if (pp.EhComando) throw new ErroRunner("perfil Comando não tem ação Preparar");
+                    if (!pp.Info.Aceita(AcaoPerfil.Preparar)) throw new ErroRunner("perfil Comando não tem ação Preparar");
                     return new ResultadoAcao { Publicado = pp.EhTomcat ? Tomcat.PrepararBase(pp) : [] };
                 case "limpar":
                     Logs.Limpar(nome);
@@ -1750,7 +1760,7 @@ public sealed class Runner
                     break;
                 case "terminal":
                     var pt = Config.LerPerfil(Config.Ler(), nome);
-                    if (!pt.EhComando) throw new ErroRunner("Abrir terminal se aplica ao perfil Comando");
+                    if (!pt.Info.TemTerminal) throw new ErroRunner("Abrir terminal se aplica ao perfil Comando");
                     ComandoApp.AbrirTerminal(pt);
                     break;
                 default:

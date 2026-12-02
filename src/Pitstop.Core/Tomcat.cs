@@ -121,8 +121,8 @@ public static class Tomcat
     public static List<Publicado> PrepararBase(Perfil p)
     {
         if (p.Home == null) throw new ErroRunner("perfil " + p.Nome + ": informe a pasta do Tomcat (aba Servidor)");
-        if (!File.Exists(Path.Combine(p.Home, "bin", So.Catalina)))
-            throw new ErroRunner("Tomcat não encontrado em " + p.Home + " (falta bin/" + So.Catalina + ")");
+        if (!Ferramentas.Valida(Ferramenta.Tomcat, p.Home))
+            throw new ErroRunner("Tomcat não encontrado em " + p.Home + " (falta " + Ferramentas.Esperado(Ferramenta.Tomcat) + ")");
         if (string.IsNullOrEmpty(p.JavaHome)) throw new ErroRunner("perfil " + p.Nome + ": informe o JDK (aba Servidor)");
         var repetido = p.Artefatos.Select(a => NomeArquivoContexto(a.Contexto))
             .GroupBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
@@ -256,7 +256,7 @@ public static class Tomcat
         var raiz = Path.GetDirectoryName(Path.GetFullPath(home));
         if (raiz == null || !Directory.Exists(raiz)) return [];
         return Directory.EnumerateDirectories(raiz)
-            .Where(d => File.Exists(Path.Combine(d, "bin", So.Catalina)))
+            .Where(d => Ferramentas.Valida(Ferramenta.Tomcat, d))
             .ToList();
     }
 }

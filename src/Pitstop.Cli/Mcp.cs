@@ -68,7 +68,7 @@ public static class Mcp
     {
         var entrada = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         Console.OutputEncoding = new UTF8Encoding(false);
-        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + Env.Num("RUNNER_PORTA", 9999)), Timeout = TimeSpan.FromSeconds(20) };
+        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + Ajustes.Porta), Timeout = TimeSpan.FromSeconds(20) };
         string? linha;
         while ((linha = await entrada.ReadLineAsync()) != null)
         {
@@ -174,7 +174,7 @@ public static class Mcp
     static async Task<string> Acao(HttpClient http, JsonElement args)
     {
         var acao = Campo(args, "acao");
-        if (!new[] { "start", "debug", "stop", "reiniciar", "build", "sync", "preparar", "abrir", "terminal", "limpar" }.Contains(acao))
+        if (!AcaoPerfil.Todas.Contains(acao))
             throw new ArgumentException("ação não permitida: " + acao);
         return await Pedir(http, HttpMethod.Post, "/api/p/" + Nome(args) + "/" + acao, "{}");
     }
@@ -189,7 +189,7 @@ public static class Mcp
         return JsonSerializer.Serialize(perfis.Select(p => new
         {
             nome = p.Key,
-            tipo = p.Value?["tipo"]?.ToString() ?? "tomcat"
+            tipo = Tipos.De(p.Value as JsonObject, p.Key).Id()
         }));
     }
 

@@ -13,9 +13,17 @@ public sealed record CampoAjuste(string Chave, string Rotulo, string Dica, strin
 /// </summary>
 public static class Ajustes
 {
+    // padrões dos ajustes: o .env vazio vale estes (Config, CLI, MCP e telas leem daqui)
+    public const int PortaPadrao = 9999;
+    public const int StopTimeoutPadrao = 20;
+    public const string MavenArgsPadrao = "-B -ntp package -DskipTests";
+
+    /// <summary>Porta da tela web e da API local (RUNNER_PORTA).</summary>
+    public static int Porta => Env.Num("RUNNER_PORTA", PortaPadrao);
+
     public static readonly CampoAjuste[] Campos =
     [
-        new("RUNNER_PORTA", "Porta da tela web", "http://localhost:<porta>/ (pit ui e a API)", "numero", "9999"),
+        new("RUNNER_PORTA", "Porta da tela web", "http://localhost:<porta>/ (pit ui e a API)", "numero", PortaPadrao.ToString()),
         new("PROJETOS_DIR", "Pasta dos projetos", "onde ficam os repositórios Maven que viram artefatos do Tomcat", "pasta"),
         new("TOMCAT_HOME", "Tomcat padrão", "pasta do Tomcat (CATALINA_HOME) quando o perfil não informa outro", "pasta"),
         new("JDK_HOME", "JDK padrão", "JAVA_HOME do Tomcat, do Maven e dos apps quando o perfil não informa outro", "pasta"),
@@ -23,9 +31,9 @@ public static class Ajustes
         new("NODE_HOME", "Node.js padrão", "pasta do Node.js; vazio = node/npm do PATH", "pasta"),
         new("BASES_DIR", "Pasta das bases do Tomcat", "um CATALINA_BASE por perfil; vazio = <Pitstop>/bases", "pasta"),
         new("PACOTES_DIR", "Pasta de releases", "uma subpasta por versão com o .war/.zip dentro (perfis war e zip)", "pasta"),
-        new("MAVEN_ARGS", "Argumentos do Maven", "sugeridos para artefato novo (mvn <args> -pl <módulo> -am)", "texto", "-B -ntp package -DskipTests"),
+        new("MAVEN_ARGS", "Argumentos do Maven", "sugeridos para artefato novo (mvn <args> -pl <módulo> -am)", "texto", MavenArgsPadrao),
         new("MAVEN_OFFLINE", "Maven offline (-o)", "só com as dependências já baixadas no .m2", "sim", "false"),
-        new("STOP_TIMEOUT_SEG", "Espera do stop (s)", "segundos esperando o stop gracioso antes de matar o processo", "numero", "20"),
+        new("STOP_TIMEOUT_SEG", "Espera do stop (s)", "segundos esperando o stop gracioso antes de matar o processo", "numero", StopTimeoutPadrao.ToString()),
     ];
 
     /// <summary>Primeira execução: ainda não existe .env (o assistente aparece).</summary>
@@ -78,11 +86,11 @@ public static class Ajustes
             var v = Environment.GetEnvironmentVariable(variavel);
             if (!string.IsNullOrWhiteSpace(v) && ok(v)) r[chave] = v;
         }
-        De("JDK_HOME", "JAVA_HOME", d => File.Exists(Path.Combine(d, "bin", So.Exe("java"))));
-        De("MAVEN_HOME", "MAVEN_HOME", d => File.Exists(Path.Combine(d, "bin", So.Lancador("mvn"))));
-        if (!r.ContainsKey("MAVEN_HOME")) De("MAVEN_HOME", "M2_HOME", d => File.Exists(Path.Combine(d, "bin", So.Lancador("mvn"))));
-        De("TOMCAT_HOME", "CATALINA_HOME", d => File.Exists(Path.Combine(d, "bin", So.Catalina)));
-        De("NODE_HOME", "NODE_HOME", d => File.Exists(Path.Combine(d, So.Exe("node"))) || File.Exists(Path.Combine(d, "bin", So.Exe("node"))));
+        De("JDK_HOME", "JAVA_HOME", d => Ferramentas.Valida(Ferramenta.Java, d));
+        De("MAVEN_HOME", "MAVEN_HOME", d => Ferramentas.Valida(Ferramenta.Maven, d));
+        if (!r.ContainsKey("MAVEN_HOME")) De("MAVEN_HOME", "M2_HOME", d => Ferramentas.Valida(Ferramenta.Maven, d));
+        De("TOMCAT_HOME", "CATALINA_HOME", d => Ferramentas.Valida(Ferramenta.Tomcat, d));
+        De("NODE_HOME", "NODE_HOME", d => Ferramentas.Valida(Ferramenta.Node, d));
         return r;
     }
 }
