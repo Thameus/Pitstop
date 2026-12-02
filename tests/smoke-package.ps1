@@ -8,10 +8,20 @@ if ([string]::IsNullOrWhiteSpace($Dist)) { $Dist = Join-Path $repo 'dist' }
 $Dist = [IO.Path]::GetFullPath($Dist)
 
 # Os .exe do Setup e do Updater são aplicativos de janela (WinExe): o PowerShell não espera por eles com "&"
-# e deixaria $LASTEXITCODE desatualizado. Start-Process -Wait garante que o smoke leia o código de saída real.
-function Invoke-Exe([string]$exe, [string[]]$arguments) {
+# e deixaria $LASTEXITCODE desatualizado. Start-Process + WaitForExit garante que o smoke leia o código de saída real.
+function Invoke-Exe([string]$exe, [string[]]$arguments, [int]$TimeoutMs = 180000) {
     $argLine = ($arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
-    $p = Start-Process -FilePath $exe -ArgumentList $argLine -Wait -PassThru
+    $p = Start-Process -FilePath $exe -ArgumentList $argLine -PassThru
+    # Com timeout: uma falha do Setup/Updater abre MessageBox e, sem isso, o smoke ficaria pendurado.
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null  # Windows PowerShell 5.1 não tem Process.Kill($true)
+        # O .exe de arquivo único pode ter reiniciado a si mesmo: encerra também outras instâncias desse mesmo arquivo.
+        Start-Sleep -Milliseconds 500
+        Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $exe } | ForEach-Object { & taskkill.exe /PID $_.Id /T /F 2>&1 | Out-Null }
+        throw "$(Split-Path $exe -Leaf) $($arguments -join ' ') did not finish within $([int]($TimeoutMs / 1000))s (probably an error dialog); process killed"
+    }
+    $p.WaitForExit()
     $global:LASTEXITCODE = $p.ExitCode
 }
 
