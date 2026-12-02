@@ -231,28 +231,25 @@ static class Cli
 
     static async Task<int> Up(Runner runner, Perfil p, bool debug, bool build, bool semCompilar, bool detach = false)
     {
+        if (detach) return await UpDesacoplado(runner, p, debug, build, semCompilar);
+
         // Ctrl+C chega também ao Tomcat/java (mesmo console): aqui só espera ele sair. Sem isso o pit.exe
         // morreria antes e (no Windows) o Job Object derrubaria o filho sem o shutdown dele.
         using var cancelamento = new CancellationTokenSource();
-        using var sinal = detach
-            ? null
-            : PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
-            {
-                c.Cancel = true;
-                cancelamento.Cancel();
-            });
+        using var sinal = PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
+        {
+            c.Cancel = true;
+            cancelamento.Cancel();
+        });
         System.Diagnostics.Process child;
         string? scriptComando = null;
-        string? arquivoLog = null;
         Uri? prontidao = null;
         if (p.EhComando)
         {
             if (debug) throw new ErroRunner("perfil Comando não tem modo Depurar");
             if (build) throw new ErroRunner("perfil Comando não tem Build");
             await Runner.ChecarLivre(p, false);
-            child = detach
-                ? runner.LancarComandoDesacoplado(p, out scriptComando, out arquivoLog)
-                : runner.LancarComandoConsole(p, out scriptComando);
+            child = runner.LancarComandoConsole(p, out scriptComando);
         }
         else if (p.EhJava)
         {
@@ -260,17 +257,16 @@ static class Cli
             Runner.ValidarJava(p);
             await Runner.ChecarLivre(p, debug);   // mesma checagem da tela: porta de debug e java.exe do pit.pid
             Directory.CreateDirectory(p.Cache);
-            if (detach) arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
             if (p.EhZip)
             {
                 // pacote pronto: extrai se preciso (--build extrai de novo), sem Maven
                 var (jarPacote, trabalho) = runner.PrepararZip(p.Nome, p, build, null);
-                child = runner.LancarJava(p.Nome, p, jarPacote, debug, console: !detach, trabalho, desacoplado: detach, arquivoLog: arquivoLog);
+                child = runner.LancarJava(p.Nome, p, jarPacote, debug, console: true, trabalho);
             }
             else
             {
                 var jar = await runner.PrepararJava(p.Nome, p, build, semCompilar || !p.CompilarAntes, console: true);
-                child = runner.LancarJava(p.Nome, p, jar, debug, console: !detach, desacoplado: detach, arquivoLog: arquivoLog);
+                child = runner.LancarJava(p.Nome, p, jar, debug, console: true);
             }
         }
         else if (p.EhNpm)
@@ -278,8 +274,7 @@ static class Cli
             // npm no terminal: --build roda o comando de build do perfil antes
             if (build) await runner.Build(p.Nome, console: true);
             await Runner.ValidarNpm(p, debug);   // mesma checagem da tela: package.json, script, node_modules, porta
-            if (detach) arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
-            child = runner.LancarNpm(p.Nome, p, console: !detach, desacoplado: detach, arquivoLog: arquivoLog);
+            child = runner.LancarNpm(p.Nome, p, console: true);
         }
         else
         {
@@ -288,47 +283,11 @@ static class Cli
             await Runner.ChecarLivre(p, debug);   // mesma checagem da tela: HTTP, shutdown, debug, JMX, AJP
             if (p.EhWar) runner.PrepararWar(p.Nome, p, false, null);   // war ainda não extraído
             foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
-            if (detach) arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
-            child = Tomcat.Catalina(p, debug ? "jpda run" : "run", debug, redirecionar: false, desacoplado: detach, arquivoLog: arquivoLog);
-            PidArquivo.Gravar(p, child, monitorar: !detach);
+            child = Tomcat.Catalina(p, debug ? "jpda run" : "run", debug, redirecionar: false);
+            PidArquivo.Gravar(p, child);
         }
-        var manterScript = false;
         try
         {
-            if (detach)
-            {
-                if (child.WaitForExit(500))
-                {
-                    var codigo = child.ExitCode;
-                    if (codigo != 0)
-                    {
-                        EncerrarDescendentesELimpar(p, child.Id);
-                        var resumo = LerResumoLog(arquivoLog);
-                        var detalhe = resumo != "" ? Environment.NewLine + resumo : "";
-                        throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){detalhe}");
-                    }
-                    PidArquivo.CapturarDescendentesAgora(p, child);
-                    var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { child.Id });
-                    if (sobreviventes.Count > 0)
-                    {
-                        PidArquivo.AtualizarPrincipal(p, sobreviventes);
-                        var principal = PidArquivo.EscolherPrincipal(sobreviventes);
-                        manterScript = true;
-                        ImprimirInicioDesacoplado(p, principal.Pid, arquivoLog);
-                        return 0;
-                    }
-                    PidArquivo.Limpar(p);
-                    Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
-                    return 0;
-                }
-
-                PidArquivo.CapturarDescendentesAgora(p, child);
-                var pidExibir = PidArquivo.ResolverPrincipal(p)?.Pid ?? child.Id;
-                manterScript = true;
-                ImprimirInicioDesacoplado(p, pidExibir, arquivoLog);
-                return 0;
-            }
-
             if (prontidao != null)
             {
                 var pronto = Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
@@ -354,6 +313,94 @@ static class Cli
         finally
         {
             child.Dispose();
+            if (scriptComando != null) ComandoApp.ApagarScript(scriptComando);
+        }
+    }
+
+    static async Task<int> UpDesacoplado(Runner runner, Perfil p, bool debug, bool build, bool semCompilar)
+    {
+        ProcessoDesacoplado proc;
+        string? scriptComando = null;
+        string? arquivoLog = null;
+        if (p.EhComando)
+        {
+            if (debug) throw new ErroRunner("perfil Comando não tem modo Depurar");
+            if (build) throw new ErroRunner("perfil Comando não tem Build");
+            await Runner.ChecarLivre(p, false);
+            proc = runner.LancarComandoDesacoplado(p, out scriptComando, out arquivoLog);
+        }
+        else if (p.EhJava)
+        {
+            Runner.ValidarJava(p);
+            await Runner.ChecarLivre(p, debug);
+            Directory.CreateDirectory(p.Cache);
+            arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
+            if (p.EhZip)
+            {
+                var (jarPacote, trabalho) = runner.PrepararZip(p.Nome, p, build, null);
+                proc = runner.LancarJavaDesacoplado(p.Nome, p, jarPacote, debug, trabalho, arquivoLog);
+            }
+            else
+            {
+                var jar = await runner.PrepararJava(p.Nome, p, build, semCompilar || !p.CompilarAntes, console: true);
+                proc = runner.LancarJavaDesacoplado(p.Nome, p, jar, debug, null, arquivoLog);
+            }
+        }
+        else if (p.EhNpm)
+        {
+            if (build) await runner.Build(p.Nome, console: true);
+            await Runner.ValidarNpm(p, debug);
+            arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
+            proc = runner.LancarNpmDesacoplado(p.Nome, p, arquivoLog);
+        }
+        else
+        {
+            _ = Tomcat.ValidarProntoUrl(p);
+            if (build) await runner.Build(p.Nome, console: true);
+            await Runner.ChecarLivre(p, debug);
+            if (p.EhWar) runner.PrepararWar(p.Nome, p, false, null);
+            foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
+            arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
+            proc = Tomcat.CatalinaDesacoplado(p, debug ? "jpda run" : "run", debug, arquivoLog);
+            PidArquivo.Gravar(p, proc);
+        }
+
+        var manterScript = false;
+        try
+        {
+            if (proc.AguardarSaida(500, out var codigo))
+            {
+                if (codigo != 0)
+                {
+                    EncerrarDescendentesELimpar(p, proc.Pid);
+                    var resumo = LerResumoLog(arquivoLog);
+                    var detalhe = resumo != "" ? Environment.NewLine + resumo : "";
+                    throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){detalhe}");
+                }
+                PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
+                var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { proc.Pid });
+                if (sobreviventes.Count > 0)
+                {
+                    PidArquivo.AtualizarPrincipal(p, sobreviventes);
+                    var principal = PidArquivo.EscolherPrincipal(sobreviventes);
+                    manterScript = true;
+                    ImprimirInicioDesacoplado(p, principal.Pid, arquivoLog);
+                    return 0;
+                }
+                PidArquivo.Limpar(p);
+                Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                return 0;
+            }
+
+            PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
+            var pidExibir = PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid;
+            manterScript = true;
+            ImprimirInicioDesacoplado(p, pidExibir, arquivoLog);
+            return 0;
+        }
+        finally
+        {
+            proc.Dispose();
             if (scriptComando != null && !manterScript) ComandoApp.ApagarScript(scriptComando);
         }
     }

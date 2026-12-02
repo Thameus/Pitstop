@@ -606,7 +606,7 @@ public sealed class Runner
         return child;
     }
 
-    public Process LancarComandoDesacoplado(Perfil p, out string script, out string arquivoLog)
+    public ProcessoDesacoplado LancarComandoDesacoplado(Perfil p, out string script, out string arquivoLog)
     {
         ComandoApp.Validar(p);
         var preparado = ComandoApp.Preparar(p, redirecionar: false, "");
@@ -614,9 +614,9 @@ public sealed class Runner
         arquivoLog = LogArquivoComando.ReservarArquivo(p);
         try
         {
-            var child = Proc.DispararDesacoplado(preparado.Info, arquivoLog);
-            PidArquivo.Gravar(p, child, monitorar: false);
-            return child;
+            var proc = Proc.DispararDesacoplado(preparado.Info, arquivoLog);
+            PidArquivo.Gravar(p, proc);
+            return proc;
         }
         catch
         {
@@ -1137,19 +1137,24 @@ public sealed class Runner
     /// Sobe o java. A saída do Java 8 no Windows sai na página de código do sistema, não em UTF-8.
     /// <paramref name="trabalho"/>: pasta de trabalho do pacote (tipo "zip"), que só se sabe depois da extração.
     /// </summary>
-    public Process LancarJava(string nome, Perfil p, string jar, bool debug, bool console, string? trabalho = null, bool desacoplado = false, string? arquivoLog = null)
+    ProcessStartInfo CriarPsiJava(string nome, Perfil p, string jar, bool debug, bool redirecionar, string? trabalho)
     {
         var exe = Path.Combine(p.JavaHome!, "bin", So.Exe("java"));
         var cwd = trabalho ?? p.Trabalho;
         Log(nome, "[pit] " + (p.EhZip ? "-jar " + jar : p.MainClass) + " | pasta de trabalho " + cwd + (debug ? " | debug " + p.PortaDebug : "") + " | " + exe);
         if (p.VmArgs != "" || p.Args != "")
             Log(nome, "[pit] args: " + string.Join(" | ", new[] { p.VmArgs, p.Args }.Where(s => s != "")));
-        var psi = Proc.Psi(exe, cwd, !console && !desacoplado, So.Windows ? Encoding.Latin1 : Encoding.UTF8);
+        var psi = Proc.Psi(exe, cwd, redirecionar, So.Windows ? Encoding.Latin1 : Encoding.UTF8);
         foreach (var a in JavaApp.ArgsJava(p, jar, debug)) psi.ArgumentList.Add(a);
         JavaApp.EnvJava(p, psi.Environment, p.EhZip ? cwd : p.Modulo);
-        var child = desacoplado ? Proc.DispararDesacoplado(psi, arquivoLog) : Proc.Disparar(psi);
-        PidArquivo.Gravar(p, child, monitorar: !desacoplado);
-        if (!console && !desacoplado)
+        return psi;
+    }
+
+    public Process LancarJava(string nome, Perfil p, string jar, bool debug, bool console, string? trabalho = null)
+    {
+        var child = Proc.Disparar(CriarPsiJava(nome, p, jar, debug, !console, trabalho));
+        PidArquivo.Gravar(p, child);
+        if (!console)
             _ = Acoplar(nome, new Execucao
             {
                 Child = child, Tipo = debug ? "debug" : "java", Debug = debug, SaidaZeroNormal = true,
@@ -1158,6 +1163,13 @@ public sealed class Runner
                 AutoPararAposSeg = p.AutoPararAposSeg,
             });
         return child;
+    }
+
+    public ProcessoDesacoplado LancarJavaDesacoplado(string nome, Perfil p, string jar, bool debug, string? trabalho, string? arquivoLog)
+    {
+        var proc = Proc.DispararDesacoplado(CriarPsiJava(nome, p, jar, debug, redirecionar: false, trabalho), arquivoLog);
+        PidArquivo.Gravar(p, proc);
+        return proc;
     }
 
     /// <summary>
@@ -1263,16 +1275,14 @@ public sealed class Runner
         p.EhJava ? "java" : p.EhComando ? ComandoApp.NomeProcessoShell(p) : So.Shell;
 
     /// <summary>Sobe npm run &lt;script&gt;. Sem depurar: o código do dev server roda no navegador.</summary>
-    public Process LancarNpm(string nome, Perfil p, bool console, bool desacoplado = false, string? arquivoLog = null)
+    public Process LancarNpm(string nome, Perfil p, bool console)
     {
         var linha = NodeApp.LinhaStart(p);
         Log(nome, "[pit] " + linha + " | pasta " + p.Pasta + " | http " + p.Porta +
                   (string.IsNullOrEmpty(p.NodeHome) ? " | Node do PATH" : " | Node " + p.NodeHome));
-        var child = desacoplado
-            ? Proc.DispararDesacoplado(NodeApp.Psi(p, linha, false), arquivoLog)
-            : Proc.Disparar(NodeApp.Psi(p, linha, !console));
-        PidArquivo.Gravar(p, child, monitorar: !desacoplado);
-        if (!console && !desacoplado)
+        var child = Proc.Disparar(NodeApp.Psi(p, linha, !console));
+        PidArquivo.Gravar(p, child);
+        if (!console)
             _ = Acoplar(nome, new Execucao
             {
                 Child = child, Tipo = "npm",
@@ -1281,6 +1291,16 @@ public sealed class Runner
                 AutoPararAposSeg = p.AutoPararAposSeg,
             });
         return child;
+    }
+
+    public ProcessoDesacoplado LancarNpmDesacoplado(string nome, Perfil p, string? arquivoLog)
+    {
+        var linha = NodeApp.LinhaStart(p);
+        Log(nome, "[pit] " + linha + " | pasta " + p.Pasta + " | http " + p.Porta +
+                  (string.IsNullOrEmpty(p.NodeHome) ? " | Node do PATH" : " | Node " + p.NodeHome));
+        var proc = Proc.DispararDesacoplado(NodeApp.Psi(p, linha, false), arquivoLog);
+        PidArquivo.Gravar(p, proc);
+        return proc;
     }
 
     /// <summary>Validação (package.json, script, node_modules, portas) e subida; o mesmo para a tela, a tray e o pit up.</summary>

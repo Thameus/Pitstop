@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Pitstop;
 
@@ -51,7 +52,7 @@ public static class Proc
     /// Object e sem herdar pipes do chamador); no Linux cria nova sessão via setsid com SIGHUP ignorado e redireciona
     /// stdin/stdout/stderr antes do exec, preservando o PID real.
     /// </summary>
-    public static Process DispararDesacoplado(ProcessStartInfo psi, string? arquivoLog = null)
+    public static ProcessoDesacoplado DispararDesacoplado(ProcessStartInfo psi, string? arquivoLog = null)
     {
         if (!string.IsNullOrWhiteSpace(arquivoLog))
         {
@@ -62,7 +63,7 @@ public static class Proc
         return DispararDesacopladoUnix(psi, arquivoLog);
     }
 
-    static Process DispararDesacopladoUnix(ProcessStartInfo psi, string? arquivoLog)
+    static ProcessoDesacoplado DispararDesacopladoUnix(ProcessStartInfo psi, string? arquivoLog)
     {
         var log = string.IsNullOrWhiteSpace(arquivoLog) ? "/dev/null" : Path.GetFullPath(arquivoLog);
         var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
@@ -102,7 +103,11 @@ public static class Proc
             if (kv.Value != null) wrapper.Environment[kv.Key] = kv.Value;
         }
 
-        try { return Process.Start(wrapper) ?? throw new ErroRunner("não consegui iniciar " + psi.FileName); }
+        try
+        {
+            var proc = Process.Start(wrapper) ?? throw new ErroRunner("não consegui iniciar " + psi.FileName);
+            return ProcessoDesacoplado.DeUnix(proc);
+        }
         catch (Win32Exception e) { throw new ErroRunner("não consegui iniciar " + psi.FileName + ": " + e.Message); }
     }
 
@@ -184,7 +189,7 @@ public static class PidArquivo
         : p.EhTomcat ? [So.Shell, "java", "javaw"]
         : [So.Shell, "node"];
 
-    public static void Gravar(Perfil p, Process child, bool monitorar = true)
+    public static void Gravar(Perfil p, Process child)
     {
         var pidPai = child.Id;
         long? inicio = null;
@@ -197,8 +202,6 @@ public static class PidArquivo
             GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
         }
         catch { /* sem arquivo só perde o stop de outra instância */ }
-
-        if (!monitorar) return;
 
         var rastreamento = new List<EntradaArvore>();
         if (inicio is long ini) rastreamento.Add(new EntradaArvore(pidPai, ini, nomePai));
@@ -288,19 +291,32 @@ public static class PidArquivo
         };
     }
 
-    /// <summary>
-    /// Captura sincronamente os descendentes já nascidos de <paramref name="child"/> (e eventuais JVMs Tomcat da base)
-    /// e persiste em pit.arvore antes da saída da CLI no modo --detach.
-    /// </summary>
-    public static void CapturarDescendentesAgora(Perfil p, Process child)
+    /// <summary>Grava pit.pid e pit.arvore inicial para um processo lançado no modo --detach.</summary>
+    public static void Gravar(Perfil p, ProcessoDesacoplado proc)
     {
         try
         {
-            var pidPai = child.Id;
+            var inicio = proc.Inicio();
+            var nomePai = proc.NomeProcesso();
+            Directory.CreateDirectory(p.Base);
+            File.WriteAllText(Caminho(p), proc.Pid + "|" + inicio);
+            GravarArvore(p, [new EntradaArvore(proc.Pid, inicio, nomePai)]);
+        }
+        catch { /* sem arquivo só perde o stop de outra instância */ }
+    }
+
+    /// <summary>
+    /// Captura sincronamente os descendentes já nascidos de <paramref name="pidPai"/> (e eventuais JVMs Tomcat da base)
+    /// e persiste em pit.arvore antes da saída da CLI no modo --detach.
+    /// </summary>
+    public static void CapturarDescendentesAgora(Perfil p, int pidPai, string? nomeFallback = null)
+    {
+        try
+        {
             var arvore = ArvoreProcessos.Capturar();
             var entradas = new List<EntradaArvore>();
             if (So.ProcessoVivo(pidPai))
-                entradas.Add(new EntradaArvore(pidPai, So.TentarInicio(pidPai), So.NomeProcesso(pidPai) ?? NomeProcessoSeguro(child)));
+                entradas.Add(new EntradaArvore(pidPai, So.TentarInicio(pidPai), So.NomeProcesso(pidPai) ?? nomeFallback ?? ""));
             foreach (var item in DescendentesVivos(pidPai, arvore))
                 if (entradas.All(x => x.Pid != item.Pid))
                     entradas.Add(item);
@@ -591,6 +607,68 @@ static class Job
 }
 
 /// <summary>
+/// Representa um processo lançado em modo desacoplado (<c>pit up --detach</c>).
+/// No Windows guarda o handle nativo de CreateProcessW (SafeProcessHandle) para consultar saída, ExitCode e
+/// hora de início sem depender de Process.GetProcessById (que não expõe ExitCode no .NET).
+/// </summary>
+public sealed class ProcessoDesacoplado : IDisposable
+{
+    readonly Process? processoUnix;
+    readonly SafeProcessHandle? handleWindows;
+    readonly string nomePadrao;
+
+    public int Pid { get; }
+
+    ProcessoDesacoplado(int pid, Process? processoUnix, SafeProcessHandle? handleWindows, string nomePadrao)
+    {
+        Pid = pid;
+        this.processoUnix = processoUnix;
+        this.handleWindows = handleWindows;
+        this.nomePadrao = nomePadrao;
+    }
+
+    internal static ProcessoDesacoplado DeUnix(Process proc) =>
+        new(proc.Id, proc, null, PidArquivo.NomeProcessoSeguro(proc));
+
+    internal static ProcessoDesacoplado DeWindows(int pid, SafeProcessHandle handle, string nomeExe) =>
+        new(pid, null, handle, nomeExe);
+
+    public long? Inicio()
+    {
+        try
+        {
+            if (handleWindows != null && !handleWindows.IsInvalid)
+                return DesacopladoWindows.Inicio(handleWindows);
+            if (processoUnix != null)
+                return So.Inicio(processoUnix);
+        }
+        catch { }
+        return So.TentarInicio(Pid);
+    }
+
+    public string NomeProcesso() => So.NomeProcesso(Pid) ?? nomePadrao;
+
+    public bool AguardarSaida(int timeoutMs, out int codigoSaida)
+    {
+        if (handleWindows != null && !handleWindows.IsInvalid)
+            return DesacopladoWindows.AguardarSaida(handleWindows, timeoutMs, out codigoSaida);
+        if (processoUnix != null && processoUnix.WaitForExit(timeoutMs))
+        {
+            codigoSaida = processoUnix.ExitCode;
+            return true;
+        }
+        codigoSaida = 0;
+        return false;
+    }
+
+    public void Dispose()
+    {
+        processoUnix?.Dispose();
+        handleWindows?.Dispose();
+    }
+}
+
+/// <summary>
 /// Lançamento desacoplado no Windows via CreateProcessW + STARTUPINFOEX/PROC_THREAD_ATTRIBUTE_HANDLE_LIST:
 /// herda apenas NUL (stdin) e o arquivo de log (stdout/stderr), sem herdar pipes do processo chamador e sem
 /// anexar ao Job Object do Pitstop.
@@ -612,9 +690,10 @@ static class DesacopladoWindows
     const uint CreateNewProcessGroup = 0x00000200;
     const uint CreateUnicodeEnvironment = 0x00000400;
     const uint ExtendedStartupInfoPresent = 0x00080000;
+    const uint WaitObject0 = 0;
     static readonly IntPtr ProcThreadAttributeHandleList = new(0x00020002);
 
-    public static Process Iniciar(ProcessStartInfo psi, string? arquivoLog)
+    public static ProcessoDesacoplado Iniciar(ProcessStartInfo psi, string? arquivoLog)
     {
         var sa = new SECURITY_ATTRIBUTES
         {
@@ -630,6 +709,7 @@ static class DesacopladoWindows
         var handlesPtr = IntPtr.Zero;
         var envPtr = IntPtr.Zero;
         var pi = new PROCESS_INFORMATION();
+        var transferiuHandle = false;
 
         try
         {
@@ -690,19 +770,15 @@ static class DesacopladoWindows
             if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envPtr, cwd, ref siEx, out pi))
                 throw ErroWin32("iniciar " + psi.FileName, Marshal.GetLastWin32Error());
 
-            try
-            {
-                return Process.GetProcessById((int)pi.dwProcessId);
-            }
-            catch (Exception ex)
-            {
-                throw new ErroRunner("não consegui anexar ao processo iniciado " + psi.FileName + " (pid " + pi.dwProcessId + "): " + ex.Message);
-            }
+            var nomeExe = Path.GetFileNameWithoutExtension(psi.FileName.Trim().Trim('"'));
+            var safeHandle = new SafeProcessHandle(pi.hProcess, ownsHandle: true);
+            transferiuHandle = true;
+            return ProcessoDesacoplado.DeWindows((int)pi.dwProcessId, safeHandle, nomeExe);
         }
         finally
         {
             if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
-            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            if (!transferiuHandle && pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
             if (attrInicializada) DeleteProcThreadAttributeList(attrList);
             if (attrList != IntPtr.Zero) Marshal.FreeHGlobal(attrList);
             if (handlesPtr != IntPtr.Zero) Marshal.FreeHGlobal(handlesPtr);
@@ -710,6 +786,44 @@ static class DesacopladoWindows
             if (hOut != InvalidHandleValue && hOut != IntPtr.Zero) CloseHandle(hOut);
             if (hIn != InvalidHandleValue && hIn != IntPtr.Zero) CloseHandle(hIn);
         }
+    }
+
+    public static long? Inicio(SafeProcessHandle handle)
+    {
+        var adquirido = false;
+        try
+        {
+            handle.DangerousAddRef(ref adquirido);
+            if (GetProcessTimes(handle.DangerousGetHandle(), out var criacao, out _, out _, out _))
+                return DateTime.FromFileTime(criacao).ToUniversalTime().Ticks;
+        }
+        catch { }
+        finally
+        {
+            if (adquirido) handle.DangerousRelease();
+        }
+        return null;
+    }
+
+    public static bool AguardarSaida(SafeProcessHandle handle, int timeoutMs, out int codigoSaida)
+    {
+        var adquirido = false;
+        try
+        {
+            handle.DangerousAddRef(ref adquirido);
+            var raw = handle.DangerousGetHandle();
+            if (WaitForSingleObject(raw, (uint)Math.Max(0, timeoutMs)) == WaitObject0)
+            {
+                codigoSaida = GetExitCodeProcess(raw, out var code) ? unchecked((int)code) : 1;
+                return true;
+            }
+        }
+        finally
+        {
+            if (adquirido) handle.DangerousRelease();
+        }
+        codigoSaida = 0;
+        return false;
     }
 
     static ErroRunner ErroWin32(string acao, int codigo) =>
@@ -726,9 +840,9 @@ static class DesacopladoWindows
         }
         if (sb.Length == 0) sb.Append('\0');
         sb.Append('\0');
-        var chars = sb.ToString().ToCharArray();
-        var ptr = Marshal.AllocHGlobal(chars.Length * sizeof(char));
-        Marshal.Copy(chars, 0, ptr, chars.Length);
+        var bytes = Encoding.Unicode.GetBytes(sb.ToString());
+        var ptr = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, ptr, bytes.Length);
         return ptr;
     }
 
@@ -883,6 +997,22 @@ static class DesacopladoWindows
         string? lpCurrentDirectory,
         ref STARTUPINFOEX lpStartupInfo,
         out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetProcessTimes(
+        IntPtr hProcess,
+        out long lpCreationTime,
+        out long lpExitTime,
+        out long lpKernelTime,
+        out long lpUserTime);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -180,13 +180,12 @@ public static class Tomcat
         }).ToList();
     }
 
-    /// <summary>catalina &lt;args&gt; pelo shell, com CATALINA_HOME/BASE, JAVA_HOME e CATALINA_OPTS do perfil.</summary>
-    public static Process Catalina(Perfil p, string args, bool debug, bool redirecionar, bool desacoplado = false, string? arquivoLog = null)
+    static ProcessStartInfo CriarPsiCatalina(Perfil p, string args, bool debug, bool redirecionar)
     {
         var script = Path.Combine(p.Home!, "bin", So.Catalina);
         So.GarantirExecutavel(script);
         // console do Tomcat sai em UTF-8 (logging.properties)
-        var psi = So.Linha("\"" + script + "\" " + args, p.Base, redirecionar && !desacoplado, Encoding.UTF8);
+        var psi = So.Linha("\"" + script + "\" " + args, p.Base, redirecionar, Encoding.UTF8);
         var env = psi.Environment;
         env["CATALINA_HOME"] = p.Home;
         env["CATALINA_BASE"] = p.Base;
@@ -200,8 +199,16 @@ public static class Tomcat
             env["JPDA_TRANSPORT"] = "dt_socket";
             env["JPDA_SUSPEND"] = "n";
         }
-        return desacoplado ? Proc.DispararDesacoplado(psi, arquivoLog) : Proc.Disparar(psi);
+        return psi;
     }
+
+    /// <summary>catalina &lt;args&gt; pelo shell, com CATALINA_HOME/BASE, JAVA_HOME e CATALINA_OPTS do perfil.</summary>
+    public static Process Catalina(Perfil p, string args, bool debug, bool redirecionar) =>
+        Proc.Disparar(CriarPsiCatalina(p, args, debug, redirecionar));
+
+    /// <summary>Versão desacoplada de <see cref="Catalina"/> usada por <c>pit up --detach</c>.</summary>
+    public static ProcessoDesacoplado CatalinaDesacoplado(Perfil p, string args, bool debug, string? arquivoLog = null) =>
+        Proc.DispararDesacoplado(CriarPsiCatalina(p, args, debug, redirecionar: false), arquivoLog);
 
     /// <summary>JMX como o IntelliJ liga para conversar com o Tomcat; só localhost e sem senha.</summary>
     static IEnumerable<string> OpcoesJmx(Perfil p)
