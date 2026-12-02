@@ -765,6 +765,8 @@ const camposComando = ['comando', 'pasta', 'shell', 'shellPersonalizado', 'envAr
 const camposWar = campos.filter(c => c !== 'projetosDir');
 // Registro único de tipos de perfil, vindo do Core (GET /api/tipos): nomes, abas, ações aceitas e padrões (portas, script)
 let TIPOS = {};
+// Catálogo de ações do Core (GET /api/capacidades): quem aceita cada ação, rótulos, textos de resultado, regras de visibilidade e a regra do nome de perfil
+let ACOES = {}, NOME = null;
 const tipoDe = p => {
   const id = p && p.tipo ? p.tipo : 'tomcat';
   if (!TIPOS[id]) throw new Error('tipo de perfil desconhecido: "' + id + '" (válidos: ' + Object.keys(TIPOS).join(', ') + ')');
@@ -789,7 +791,10 @@ async function carregarTipos() {
   // o que só aparece em certos tipos (abas, painéis, botões de ação): quem aceita vem do registro
   $$('.aba').forEach(b => b.dataset.tipo = por('abas', b.dataset.aba));
   $$('.painel').forEach(x => { if (x.id !== 'p-log') x.dataset.tipo = por('abas', x.id.slice(2)); });
-  ['debug', 'build', 'sync', 'abrir', 'terminal'].forEach(a => { const b = $('[data-a=' + a + ']'); if (b) b.dataset.tipo = por('acoes', a); });
+  const cap = await api('GET', '/api/capacidades');
+  ACOES = Object.fromEntries(cap.acoes.map(a => [a.id, a]));
+  NOME = { ...cap.nome, padrao: new RegExp(cap.nome.padrao, 'u'), reservado: new RegExp(cap.nome.reservado, 'iu') };
+  cap.acoes.filter(a => a.botao).forEach(a => { const b = $('[data-a=' + a.id + ']'); if (b) b.dataset.tipo = a.tipos.join(' '); });
   $$('[data-novo]').forEach(b => {
     const t = TIPOS[b.dataset.novo];
     b.querySelector('b').textContent = t.nome;
@@ -887,33 +892,10 @@ $('.abas').addEventListener('keydown', e => {
 });
 
 // ------------------------------------------------ perfis (lateral) e estado
-function estadoDe(st) {
-  if (!st) return { k: 'parado', txt: 'parado', pill: 'Parado' };
-  if (st.erro) return { k: 'erro', txt: 'inválido', pill: 'Perfil inválido · ' + st.erro };
-  const e = st.execucao;
-  if (e) {
-    if (e.falha) return { k: 'erro', txt: 'falha', pill: 'Falha · ' + e.linhaFalha, rodando: true };
-    if (e.tipo === 'externo') return e.pronto === null || e.pronto === undefined
-      ? { k: 'ocupado', txt: 'subindo', pill: 'Iniciando externamente…', rodando: true, fora: true }
-      : { k: 'externo', txt: 'no ar', pill: 'No ar · iniciado pelo terminal ou outra instância', rodando: true, fora: true };
-    if (e.tipo === 'reinicio') return { k: 'ocupado', txt: 'reiniciando', pill: 'Reiniciando…', rodando: true, reinicio: true };
-    if (e.tipo === 'build') return { k: 'ocupado', txt: 'build', pill: 'Build em andamento · ' + dur(Date.now() - e.desde), build: true };
-    if (!e.pronto) return { k: 'ocupado', txt: 'subindo', pill: e.tipo === 'debug' ? 'Subindo em debug…' : 'Subindo…', rodando: true };
-    return e.tipo === 'debug'
-      ? { k: 'debug', txt: 'debug', pill: 'Debug · porta ' + st.portaDebug, rodando: true }
-      : { k: 'noar', txt: 'no ar', pill: 'No ar · subiu em ' + dur(e.pronto - e.desde), rodando: true };
-  }
-  if (st.emUso) {
-    if (st.tipo === 'java' || st.tipo === 'comando')
-      return { k: 'externo', txt: 'externo', pill: 'Executando externamente', rodando: true, fora: true };
-    return { k: 'portaocupada', txt: 'porta ocupada', pill: 'Porta ' + st.porta + ' ocupada por outro processo', rodando: true, fora: true };
-  }
-  const u = st.ultimo;
-  if (u && u.falha) return { k: 'erro', txt: 'falha', pill: 'Falha · ' + u.linhaFalha };
-  if (u && u.tipo !== 'build' && u.parado === false) return { k: 'erro', txt: 'caiu', pill: 'Caiu · código ' + u.codigo };
-  const motivo = u && u.motivo === 'auto-duracao' ? 'auto-parado após duração' : '';
-  return { k: 'parado', txt: 'parado', pill: u && u.tipo === 'build' && !u.ok && !u.cancelado ? 'Parado · último build falhou' : 'Parado' + (motivo ? ' · ' + motivo : '') };
-}
+// Estado do perfil: a regra é uma só, no Core (Estados.EstadoDe); /api/status entrega pronto em `estado` (k, rotulo, texto, rodando, build, reinicio, livre).
+// Só o perfil que ainda não tem status (lista recém-carregada) usa o parado abaixo.
+const ESTADO_PARADO = { k: 'parado', rotulo: 'parado', texto: 'Parado', rodando: false, build: false, reinicio: false, livre: true };
+const estadoDe = st => (st && st.estado) || ESTADO_PARADO;
 function pintarPerfis() {
   const nav = $('#perfis');
   nav.textContent = '';
@@ -938,7 +920,7 @@ function pintarPerfis() {
       : t === 'zip' ? 'pacote · ' + (versaoDe(p.pacote) || 'Java')
       : t === 'comando' ? 'comando' + (p.porta ? ' · :' + p.porta : '')
       : (t === 'war' ? 'war' : 'Tomcat') + ' · :' + portaDe(p);
-     b.innerHTML = `<i class="dot k-${est.k}"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc(meta)}</span></span><span class="est">${esc(est.txt + comRam(memoriaTexto(statusTodos.find(s => s.nome === n))))}</span>`;
+     b.innerHTML = `<i class="dot k-${est.k}"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc(meta)}</span></span><span class="est">${esc(est.rotulo + comRam(memoriaTexto(statusTodos.find(s => s.nome === n))))}</span>`;
     b.onclick = () => selecionar(n);
     nav.appendChild(b);
   });
@@ -969,30 +951,25 @@ function pintarCabecalho() {
   const est = estadoDe(st);
   const tipo = tipoDe(p), info = TIPOS[tipo], java = tipo === 'java';
   $('#pillDot').className = 'dot k-' + est.k;
-  $('#pillTxt').textContent = est.pill + comRam(memoriaTexto(st));
+  $('#pillTxt').textContent = est.texto + comRam(memoriaTexto(st));
   $('#alvo').textContent = java ? (p.mainClass || 'sem classe main')
     : tipo === 'zip' ? (p.pacote ? base(p.pacote) + (versaoDe(p.pacote) ? ' · ' + versaoDe(p.pacote) : '') : 'sem pacote')
     : tipo === 'npm' ? 'npm run ' + (p.script || info.script) + (p.pasta ? ' · ' + base(p.pasta) : '')
     : tipo === 'comando' ? ((p.comando || '').replace(/\r/g, '').split('\n').find(x => x.trim()) || 'sem comando').trim()
     : (p.url || (st && st.url) || '');
-  // ações conforme o estado (design visual do Pitstop § Componentes): uma primária por vez
-  const livre = !est.rodando && !est.build;
-  $('#buildMenu').hidden = !info.acoes.includes('build');
-  $('#buildMenu').disabled = !livre || (tipo === 'npm' && !p.build);
-  $('#syncMenu').hidden = !info.acoes.includes('sync');
-  $('#syncMenu').disabled = !!est.build;
-  $('[data-a=start]').classList.toggle('oculto', !livre);
-  $('[data-a=debug]').classList.toggle('oculto', !livre);
-  $('[data-a=stop]').classList.toggle('oculto', livre);
-  $('[data-a=reiniciar]').classList.toggle('oculto', !est.rodando || !!est.reinicio);
-  $('#txtStop').textContent = est.build ? 'Cancelar build' : 'Parar';
-  if (!ocupado) {
-    $('[data-a=build]').disabled = !livre || (tipo === 'npm' && !p.build);
-    $('[data-a=sync]').disabled = !!est.build;
-    $('[data-a=abrir]').disabled = !est.rodando;
-    $('[data-a=terminal]').disabled = false;
-  }
-  $('[data-a=abrir]').classList.toggle('oculto', info.abrirSoComUrl && !p.url);
+  // ações conforme o estado (catálogo de ações do Core; design visual do Pitstop § Componentes): uma primária por vez
+  const livre = est.livre;
+  const semBuildNpm = tipo === 'npm' && !p.build;
+  const atende = q => ({ sempre: true, livre: est.livre, ocupado: !est.livre, reiniciavel: est.rodando && !est.reinicio, rodando: est.rodando, semBuild: !est.build })[q];
+  Object.values(ACOES).filter(a => a.botao).forEach(a => {
+    const b = $('[data-a=' + a.id + ']');
+    b.classList.toggle('oculto', !atende(a.mostrar) || (a.id === 'abrir' && info.abrirSoComUrl && !p.url));
+    const pode = atende(a.habilitar) && !(a.id === 'build' && semBuildNpm);
+    if (!ocupado) b.disabled = !pode;
+    const menu = $('#' + a.id + 'Menu');   // buildMenu e syncMenu (menu ⋯) seguem o mesmo botão
+    if (menu) { menu.hidden = !a.tipos.includes(tipo); menu.disabled = !pode; }
+  });
+  $('#txtStop').textContent = est.build ? 'Cancelar build' : ACOES.stop.rotulo;
   $('#ren').disabled = !livre;
   $('#ren').title = livre ? '' : 'Pare o perfil antes de renomear';
   $('[data-a=build]').title = est.build ? 'Build em andamento'
@@ -1343,25 +1320,18 @@ async function atualizarStatus() {
 }
 
 // ------------------------------------------------ eventos
+// aviso de sucesso de uma ação: a primeira regra do catálogo que casa com o tipo; {copiados} vira o número de arquivos
+const mensagemAcao = (def, tipo, r) => ((def.resultados.find(x => x.tipos.includes(tipo)) || {}).texto || def.resultado).replace('{copiados}', r.copiados ?? 0);
 $$('[data-a]').forEach(b => b.onclick = async () => {
   if (ocupado) return;
   ocupado = true; b.disabled = true;
-  const a = b.dataset.a;
-  const nomes = { start: 'iniciar', debug: 'depurar', stop: 'parar', reiniciar: 'reiniciar', build: 'build', sync: 'sync', abrir: 'abrir', terminal: 'abrir terminal' };
-  msg(nomes[a] + '…', 'busy');
+  const def = ACOES[b.dataset.a];
+  msg(def.verbo + '…', 'busy');
   try {
-    if (a !== 'abrir' && a !== 'stop') await salvar();
-    const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + a);
-    const pacote = TIPOS[tipoDe(cfg.perfis[atual])].pacotePronto;
-    msg(a === 'sync' ? r.copiados + ' arquivo(s) copiado(s)'
-      : a === 'build' ? (pacote ? 'extraindo o pacote de novo — acompanhe no log' : 'build iniciado — acompanhe no log')
-      : (a === 'start' || a === 'debug') && pacote ? 'subindo — extrai o pacote se preciso (acompanhe no log)'
-      : a === 'reiniciar' ? 'reiniciando — para e sobe no mesmo modo (acompanhe no log)'
-      : (a === 'start' || a === 'debug') && tipoDe(cfg.perfis[atual]) === 'java' ? 'pedido: compila o que mudou e sobe — acompanhe no log'
-      : a === 'start' && tipoDe(cfg.perfis[atual]) === 'npm' ? 'npm subindo — fica no ar quando compilar (acompanhe no log)'
-      : a === 'start' && tipoDe(cfg.perfis[atual]) === 'comando' ? 'comando iniciado — acompanhe no log'
-      : nomes[a] + ': ok', 'on');
-    if (a === 'build' || a === 'start' || a === 'debug' || a === 'reiniciar') escolherAba('log');
+    if (def.salvaAntes) await salvar();
+    const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + def.id);
+    msg(mensagemAcao(def, tipoDe(cfg.perfis[atual]), r), 'on');
+    if (def.abreLog) escolherAba('log');
   } catch (e) { msg(e.message, 'err'); }
   ocupado = false; b.disabled = false;
   atualizarStatus();
@@ -1676,10 +1646,8 @@ function dialogo({ titulo, texto, icone, rotulo, valor = '', botao, perigo = fal
 const icoTipo = t => $('[data-novo=' + t + '] .ic').innerHTML;
 const ICO_LIXO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg>';
 // nome vira chave do json, pasta (base/cache) e argumento do pit
-const nomeReservadoWindows = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
-const validarNome = n => n.length < 1 || n.length > 64 || n.startsWith('.') || n.endsWith('.')
-  || !/^[\p{L}\p{N}_.-]+$/u.test(n) || nomeReservadoWindows.test(n)
-  ? 'Use até 64 letras/números e - . _; não comece/termine com ponto'
+// a regra (tamanho, caracteres, ponto no início/fim, nomes reservados do Windows) vem do servidor (NOME, de /api/capacidades): vale o que Config.NomeValido decide
+const validarNome = n => n.length < 1 || n.length > NOME.max || !NOME.padrao.test(n) || NOME.reservado.test(n) ? NOME.mensagem
   : cfg.perfis[n] ? 'Já existe um perfil ' + n : '';
 
 $('#dup').onclick = () => {

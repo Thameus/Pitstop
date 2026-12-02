@@ -114,6 +114,8 @@ public sealed class StatusPerfil
     public StatusExecucao? Execucao { get; init; }
     public Ultimo? Ultimo { get; init; }
     public List<StatusArtefato> Artefatos { get; init; } = [];
+    /// <summary>Estado como as telas mostram (rótulo, texto, cor): a tela web lê daqui em vez de refazer a regra.</summary>
+    public EstadoVisual Estado => Estados.EstadoDe(this);
 }
 
 public sealed class ResultadoAcao

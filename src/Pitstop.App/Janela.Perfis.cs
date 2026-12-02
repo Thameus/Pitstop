@@ -141,7 +141,7 @@ sealed partial class Janela
                 continue;
             }
             var t = TipoDe(p);
-            var est = EstadoDe(status.FirstOrDefault(s => s.Nome == n));
+            var est = Estados.EstadoDe(status.FirstOrDefault(s => s.Nome == n));
             Ui.PintarPonto(ponto, est.K);
             meta.Text = t switch
             {
@@ -151,7 +151,7 @@ sealed partial class Janela
                 TipoPerfil.Zip => "pacote · " + (VersaoDe(JsonAux.Txt(p, "pacote")) is { Length: > 0 } v ? v : "Java"),
                 _ => (t == TipoPerfil.War ? "war" : "Tomcat") + " · :" + t.Info().PortaOu(JsonAux.Num(p, "porta")),
             };
-            estTxt.Text = est.Txt + ComRam(MemoriaTexto(status.FirstOrDefault(s => s.Nome == n)?.Execucao));
+            estTxt.Text = est.Rotulo + ComRam(MemoriaTexto(status.FirstOrDefault(s => s.Nome == n)?.Execucao));
             b.Classes.Set("sel", n == atual);
         }
     }
@@ -163,13 +163,13 @@ sealed partial class Janela
         var p = PerfilCfg(atual);
         if (p == null || ErroAtual != null) return;
         var st = StatusAtual;
-        var est = EstadoDe(st);
+        var est = Estados.EstadoDe(st);
         var tipo = TipoAtual;
         var info = tipo.Info();
         nomeTxt.Text = atual;
         tipoTxt.Text = info.NomeCurto;
         Ui.PintarPonto(pillPonto, est.K);
-        pillTxt.Text = est.Pill + ComRam(MemoriaTexto(st?.Execucao));
+        pillTxt.Text = est.Texto + ComRam(MemoriaTexto(st?.Execucao));
         var pacote = JsonAux.Txt(p, "pacote");
         alvoTxt.Text = tipo switch
         {
@@ -180,24 +180,18 @@ sealed partial class Janela
             _ => JsonAux.Txt(p, "url") ?? st?.Url ?? "",
         };
 
-        // uma primária por estado (design visual do Pitstop § Componentes)
-        var livre = !est.Rodando && !est.Build;
-        Ui.Mostrar(iniciarBtn, livre);
-        Ui.Mostrar(depurarBtn, livre && info.TemDebug);
-        Ui.Mostrar(pararBtn, !livre);
-        Ui.Mostrar(reiniciarBtn, est.Rodando && !est.Reinicio);
-        Ui.Mostrar(buildBtn, info.TemBuild);
-        Ui.Mostrar(syncBtn, info.TemSync);
-        Ui.Mostrar(abrirBtn, info.TemAbrir && (!info.AbrirSoComUrl || JsonAux.Txt(p, "url") != null));
-        Ui.Mostrar(terminalBtn, info.TemTerminal);
-        pararTxt.Text = est.Build ? "Cancelar build" : "Parar";
+        // uma primária por estado (design visual do Pitstop § Componentes); o catálogo de ações (Core) diz quem aceita cada botão,
+        // quando aparece e quando habilita
+        var livre = est.Livre;
+        var url = JsonAux.Txt(p, "url");
         var buildNpm = JsonAux.Txt(p, "build");
-        if (!ocupado)
+        foreach (var a in CatalogoAcoes.Todas.Where(a => a.Botao && botoes.ContainsKey(a.Id)))
         {
-            buildBtn.IsEnabled = livre && !(tipo == TipoPerfil.Npm && buildNpm == null);
-            syncBtn.IsEnabled = !est.Build;
-            abrirBtn.IsEnabled = est.Rodando;
+            var b = botoes[a.Id];
+            Ui.Mostrar(b, a.Aceita(info) && est.Atende(a.Mostrar) && !(a.Id == AcaoPerfil.Abrir && info.AbrirSoComUrl && url == null));
+            if (!ocupado) b.IsEnabled = est.Atende(a.Habilitar) && !(a.Id == AcaoPerfil.Build && tipo == TipoPerfil.Npm && buildNpm == null);
         }
+        pararTxt.Text = est.Build ? "Cancelar build" : CatalogoAcoes.Obter(AcaoPerfil.Stop)!.Rotulo;
         ToolTip.SetTip(buildBtn, est.Build ? "Build em andamento"
             : !livre ? "Pare o perfil antes do build (os arquivos estão em uso)"
             : tipo == TipoPerfil.Java ? "Regera o classpath e compila a cadeia inteira"
@@ -263,35 +257,20 @@ sealed partial class Janela
 
     // ---------------------------------------------------------------- ações
 
-    static readonly Dictionary<string, string> NomeAcao = new()
-    {
-        ["start"] = "iniciar", ["debug"] = "depurar", ["stop"] = "parar", ["reiniciar"] = "reiniciar",
-        ["build"] = "build", ["sync"] = "sync", ["abrir"] = "abrir", ["terminal"] = "abrir terminal",
-    };
-
     async void Executar(string a)
     {
         if (ocupado || atual == "" || ErroAtual != null) return;
+        var def = CatalogoAcoes.Obter(a) ?? throw new ArgumentException("ação desconhecida: " + a);
         ocupado = true;
-        Aviso(NomeAcao[a] + "…", "busy");
+        Aviso(def.Verbo + "…", "busy");
         var nome = atual;
         var tipo = TipoAtual;
         try
         {
-            if (a is not ("abrir" or "stop")) Salvar();
+            if (def.SalvaAntes) Salvar();
             var r = await Task.Run(() => runner.Acao(nome, a));
-            var pacote = tipo.Info().PacotePronto;
-            Aviso(a switch
-            {
-                "sync" => r.Copiados + " arquivo(s) copiado(s)",
-                "build" => pacote ? "extraindo o pacote de novo — acompanhe no log" : "build iniciado — acompanhe no log",
-                "reiniciar" => "reiniciando — para e sobe no mesmo modo (acompanhe no log)",
-                "start" or "debug" when pacote => "subindo — extrai o pacote se preciso (acompanhe no log)",
-                "start" or "debug" when tipo == TipoPerfil.Java => "pedido: compila o que mudou e sobe — acompanhe no log",
-                "start" when tipo == TipoPerfil.Npm => "npm subindo — fica no ar quando compilar (acompanhe no log)",
-                _ => NomeAcao[a] + ": ok",
-            }, "on");
-            if (a is "build" or "start" or "debug" or "reiniciar") EscolherAba("log");
+            Aviso(def.Mensagem(tipo.Info(), r.Copiados), "on");
+            if (def.AbreLog) EscolherAba("log");
         }
         catch (Exception e) { Aviso(e.Message, "err"); }
         ocupado = false;
@@ -344,7 +323,7 @@ sealed partial class Janela
     // ---------------------------------------------------------------- criar, renomear, duplicar, excluir
 
     string ValidarNome(string n) =>
-        !Config.NomeValido(n) ? "Use até 64 letras/números e - . _; não comece/termine com ponto"
+        !Config.NomeValido(n) ? NomePerfil.Mensagem
         : PerfilCfg(n) != null ? "Já existe um perfil " + n : "";
 
     static string IconeDe(TipoPerfil tipo) => tipo.Info().Icone;
@@ -461,7 +440,7 @@ sealed partial class Janela
     async Task Renomear()
     {
         if (atual == "") return;
-        if (!(!EstadoDe(StatusAtual).Rodando && !EstadoDe(StatusAtual).Build)) { Aviso("pare o " + atual + " antes de renomear", "err"); return; }
+        if (!Estados.EstadoDe(StatusAtual).Livre) { Aviso("pare o " + atual + " antes de renomear", "err"); return; }
         if (sujo)
         {
             try { Salvar(); }
@@ -514,8 +493,8 @@ sealed partial class Janela
 
     void MenuMais()
     {
-        var est = EstadoDe(StatusAtual);
-        var livre = !est.Rodando && !est.Build;
+        var est = Estados.EstadoDe(StatusAtual);
+        var livre = est.Livre;
         var m = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         void Item(string texto, Action a, bool ativo = true, bool perigo = false)
         {

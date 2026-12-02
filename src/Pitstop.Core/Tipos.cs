@@ -9,8 +9,8 @@ public static class AcaoPerfil
     public const string Start = "start", Debug = "debug", Stop = "stop", Reiniciar = "reiniciar", Build = "build",
         Sync = "sync", Preparar = "preparar", Abrir = "abrir", Terminal = "terminal", Limpar = "limpar";
 
-    /// <summary>Todas as ações da API, na ordem do catálogo MCP.</summary>
-    public static readonly string[] Todas = [Start, Debug, Stop, Reiniciar, Build, Sync, Preparar, Abrir, Terminal, Limpar];
+    /// <summary>Todas as ações da API, na ordem do catálogo (<see cref="CatalogoAcoes"/>: quem aceita, rótulo, textos, anotações).</summary>
+    public static IReadOnlyList<string> Todas => CatalogoAcoes.Ids;
 }
 
 /// <summary>
@@ -57,8 +57,8 @@ public sealed record InfoTipo
     /// <summary>Chaves fixas de um perfil novo, além de tipo/porta/script/build (JSON de um objeto).</summary>
     public string NovoExtras { get; init; } = "{}";
 
-    public bool Aceita(string acao) =>
-        acao is AcaoPerfil.Start or AcaoPerfil.Stop or AcaoPerfil.Reiniciar or AcaoPerfil.Limpar || Acoes.Contains(acao);
+    /// <summary>O tipo aceita a ação (<see cref="CatalogoAcoes"/>: as universais e as listadas em <see cref="Acoes"/>).</summary>
+    public bool Aceita(string acao) => CatalogoAcoes.Obter(acao)?.Aceita(this) ?? false;
     public bool EhTomcat => Tipo is TipoPerfil.Tomcat or TipoPerfil.War;
     public bool EhJava => Tipo is TipoPerfil.Java or TipoPerfil.Zip;
     /// <summary>War e zip: o pacote já vem pronto (o Build só extrai de novo).</summary>

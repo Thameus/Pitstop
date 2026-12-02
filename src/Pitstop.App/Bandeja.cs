@@ -116,34 +116,10 @@ sealed class Bandeja
 
     // ---------------------------------------------------------------- estado
 
-    public static string EstadoPerfil(StatusPerfil p)
-    {
-        if (p.Erro != null) return "erro";
-        if (p.Execucao is { } e)
-        {
-            if (e.Falha) return "erro";
-            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null ? "ocupado" : "externo";
-            if (e.Tipo == TipoExecucao.Build || e.Pronto == null) return "ocupado";
-            return e.Tipo == TipoExecucao.Debug ? "debug" : "noar";
-        }
-        return p.Ultimo?.Falha == true ? "erro" : p.EmUso ? (p.EhJava || p.EhComando ? "externo" : "portaocupada") : "parado";
-    }
+    /// <summary>Tipo do estado (cor do ponto e do ícone): a regra é a de <see cref="Estados.EstadoDe"/>, a mesma da janela e da tela web.</summary>
+    public static string EstadoPerfil(StatusPerfil p) => Estados.EstadoDe(p).K;
 
-    static string TextoEstado(StatusPerfil p)
-    {
-        if (p.Erro != null) return "inválido: " + p.Erro;
-        if (p.Execucao is { } e)
-        {
-            if (e.Falha) return "falha: " + e.LinhaFalha;
-            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null ? "iniciando externamente" : "no ar (iniciado externamente)";
-            if (e.Tipo == TipoExecucao.Build) return "build " + Agora.Duracao(Agora.Ms - e.Desde);
-            if (e.Tipo == TipoExecucao.Reinicio) return "reiniciando";
-            if (e.Pronto == null) return e.Tipo == TipoExecucao.Debug ? "subindo (debug)" : "subindo";
-            return e.Tipo == TipoExecucao.Debug ? "debug :" + p.PortaDebug : "no ar";
-        }
-        if (p.EmUso) return p.EhJava || p.EhComando ? "executando externamente" : "porta " + p.Porta + " ocupada";
-        return p.Ultimo?.Falha == true ? "falha: " + p.Ultimo.LinhaFalha : "parado";
-    }
+    static string TextoEstado(StatusPerfil p) => Estados.EstadoDe(p).Bandeja;
 
     async void Poll()
     {
@@ -287,20 +263,25 @@ sealed class Bandeja
         var info = p.Info;
         var item = new NativeMenuItem(nome + "  —  " + TextoEstado(p)) { Icon = Ponto(EstadoPerfil(p)) };
         var sub = new NativeMenu();
-        sub.Items.Add(Item("Iniciar", livre, () => Acao(nome, "start")));
-        if (info.TemDebug) sub.Items.Add(Item("Depurar", livre, () => Acao(nome, "debug")));
-        sub.Items.Add(Item(build ? "Cancelar build" : "Parar", e != null || p.EmUso, () => Acao(nome, "stop")));
-        var reiniciavel = (e != null && e.Tipo is not (TipoExecucao.Build or TipoExecucao.Reinicio)) || (e == null && p.EmUso);
-        sub.Items.Add(Item("Reiniciar", reiniciavel, () => Acao(nome, "reiniciar")));
-        sub.Items.Add(new NativeMenuItemSeparator());
-        if (info.TemBuild)
-            sub.Items.Add(Item(build ? "Build (em andamento)" : livre ? "Build" : "Build (pare antes)", livre, () => Acao(nome, "build")));
-        if (info.TemSync) sub.Items.Add(Item("Sync (estáticos + classes)", !build, () => Acao(nome, "sync")));
         var url = p.Url;
-        if (info.TemAbrir && (!info.AbrirSoComUrl || url != null))
-            sub.Items.Add(Item("Abrir no navegador", p.EmUso && url != null, () => Proc.AbrirUrl(url!)));
-        if (info.TemTerminal)
-            sub.Items.Add(Item("Abrir terminal", true, () => Acao(nome, "terminal")));
+        var reiniciavel = (e != null && e.Tipo is not (TipoExecucao.Build or TipoExecucao.Reinicio)) || (e == null && p.EmUso);
+        // os itens são as ações com botão do catálogo (CatalogoAcoes) que o tipo aceita; aqui só o texto e o habilitado de cada estado
+        var grupo = 0;
+        foreach (var a in CatalogoAcoes.Todas.Where(a => a.Botao && a.Aceita(info)))
+        {
+            if (a.Id == AcaoPerfil.Abrir && info.AbrirSoComUrl && url == null) continue;
+            if (a.Grupo != grupo) { sub.Items.Add(new NativeMenuItemSeparator()); grupo = a.Grupo; }
+            sub.Items.Add(a.Id switch
+            {
+                AcaoPerfil.Stop => Item(build ? "Cancelar build" : a.Rotulo, e != null || p.EmUso, () => Acao(nome, a.Id)),
+                AcaoPerfil.Reiniciar => Item(a.Rotulo, reiniciavel, () => Acao(nome, a.Id)),
+                AcaoPerfil.Build => Item(build ? a.Rotulo + " (em andamento)" : livre ? a.Rotulo : a.Rotulo + " (pare antes)", livre, () => Acao(nome, a.Id)),
+                AcaoPerfil.Sync => Item(a.Rotulo + " (estáticos + classes)", !build, () => Acao(nome, a.Id)),
+                AcaoPerfil.Abrir => Item(a.Rotulo, p.EmUso && url != null, () => Proc.AbrirUrl(url!)),
+                AcaoPerfil.Terminal => Item(a.Rotulo, true, () => Acao(nome, a.Id)),
+                _ => Item(a.Rotulo, livre, () => Acao(nome, a.Id)),   // iniciar, depurar
+            });
+        }
         item.Menu = sub;
         return item;
     }
