@@ -277,14 +277,17 @@ public sealed class LogArquivoComando : IDisposable
         writer = new StreamWriter(fs, new UTF8Encoding(false)) { AutoFlush = true };
     }
 
-    public static LogArquivoComando Abrir(Perfil p)
+    /// <summary>Cria a pasta de logs, rotaciona antigos e devolve o caminho de um novo arquivo de log.</summary>
+    public static string ReservarArquivo(Perfil p)
     {
         var dir = Diretorio(p);
         Directory.CreateDirectory(dir);
         Rotacionar(dir, MaxArquivos - 1);
         var nome = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6] + ".log";
-        return new LogArquivoComando(Path.Combine(dir, nome));
+        return Path.Combine(dir, nome);
     }
+
+    public static LogArquivoComando Abrir(Perfil p) => new(ReservarArquivo(p));
 
     public void Escrever(string texto)
     {
@@ -331,7 +334,25 @@ public sealed class LogArquivoComando : IDisposable
     {
         var arq = Arquivos(p).FirstOrDefault();
         if (arq == null) return [];
-        try { return File.ReadLines(arq).TakeLast(maxLinhas).ToArray(); }
+        return LerUltimasLinhas(arq, maxLinhas);
+    }
+
+    /// <summary>Lê as últimas linhas de um arquivo de log mesmo enquanto outro processo grava nele (Windows/Linux).</summary>
+    public static string[] LerUltimasLinhas(string caminho, int maxLinhas = 1500)
+    {
+        try
+        {
+            if (!File.Exists(caminho)) return [];
+            using var fs = new FileStream(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var fila = new Queue<string>(Math.Min(maxLinhas, 1024));
+            while (sr.ReadLine() is { } linha)
+            {
+                if (fila.Count >= maxLinhas) fila.Dequeue();
+                fila.Enqueue(linha);
+            }
+            return fila.ToArray();
+        }
         catch { return []; }
     }
 

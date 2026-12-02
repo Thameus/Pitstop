@@ -115,15 +115,16 @@ Fechar a janela não encerra os processos. Para encerrar o Pitstop de verdade, u
 
 ```text
 pit status
-pit up <perfil>
+pit up <perfil> [--detach|-d]
 pit down <perfil>
+pit restart <perfil> [--detach|-d]
 pit logs <perfil>
 pit build <perfil>
 pit ui
 pit ajustes
 ```
 
-Ações como Build, Debug e Sync aparecem apenas em tipos que suportam essas operações.
+Use `--detach` (`-d`) em `pit up`, `pit start` ou `pit restart` para subir em segundo plano sem prender o terminal (`pit status`, `pit logs` e `pit down` continuam funcionando normalmente). Ações como Build, Debug e Sync aparecem apenas em tipos que suportam essas operações.
 
 ## Uso com assistentes de IA
 

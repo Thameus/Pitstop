@@ -1141,6 +1141,202 @@ try
         }
     }
 
+    // #37: pit up|start|restart --detach / -d sobe em segundo plano sem travar pipes, mantém pit.pid/status/logs e para via pit down.
+    {
+        static int PortaLivre37()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static void MatarSeVivo37(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+        async Task<(int Codigo, string Stdout, string Stderr)> ExecutarCli37(params string[] argumentos)
+        {
+            var tarefa = ExecutarCli(argumentos);
+            var concluida = await Task.WhenAny(tarefa, Task.Delay(25000));
+            Checar(concluida == tarefa,
+                $"#37 CLI travou (provável vazamento de pipe de stdout/stderr em --detach): pit {string.Join(' ', argumentos)}");
+            return await tarefa;
+        }
+        static System.Text.Json.Nodes.JsonObject ItemStatus37(string json, string nomePerfil) =>
+            System.Text.Json.Nodes.JsonNode.Parse(json)!.AsArray()
+                .OfType<System.Text.Json.Nodes.JsonObject>()
+                .Single(x => x["nome"]?.ToString() == nomePerfil);
+
+        var pastaCmd37 = Path.Combine(raiz, "cmd-37");
+        Directory.CreateDirectory(pastaCmd37);
+        var tomcatFake37 = Path.Combine(raiz, "tomcat-37");
+        Directory.CreateDirectory(Path.Combine(tomcatFake37, "bin"));
+        Directory.CreateDirectory(Path.Combine(tomcatFake37, "conf"));
+        var exeTeste37 = Environment.ProcessPath ?? throw new Exception("executável do teste não encontrado");
+        var portaTc37 = PortaLivre37();
+        var arqPidTc37 = Path.Combine(raiz, "tc37.pid");
+
+        if (So.Windows)
+        {
+            File.WriteAllText(Path.Combine(tomcatFake37, "bin", "catalina.bat"),
+                $"@echo off\r\nif \"%1\"==\"stop\" exit /b 0\r\n\"{exeTeste37}\" --fake-tomcat-jvm \"-Dcatalina.base=%CATALINA_BASE%\" --porta {portaTc37} --pid-out \"{arqPidTc37}\"\r\n");
+        }
+        else
+        {
+            File.WriteAllText(Path.Combine(tomcatFake37, "bin", "catalina.sh"),
+                $"#!/bin/sh\nif [ \"$1\" = \"stop\" ]; then exit 0; fi\nexec \"{exeTeste37}\" --fake-tomcat-jvm \"-Dcatalina.base=$CATALINA_BASE\" --porta {portaTc37} --pid-out \"{arqPidTc37}\"\n");
+        }
+        File.WriteAllText(Path.Combine(tomcatFake37, "conf", "server.xml"),
+            "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
+
+        var cmdLongo37 = So.Windows
+            ? "echo detach-ativo-37\nping 127.0.0.1 -t >nul"
+            : "echo detach-ativo-37\nsleep 60";
+        var cmdFalha37 = So.Windows
+            ? "echo falha-imediata-37 1>&2\nexit /b 7"
+            : "echo falha-imediata-37 1>&2\nexit 7";
+
+        var cfg37 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["tomcatHome"] = tomcatFake37,
+            ["javaHome"] = tomcatFake37,
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["cmd-detach-37"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdLongo37,
+                    ["shell"] = "auto",
+                    ["pasta"] = pastaCmd37,
+                },
+                ["cmd-falha-37"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdFalha37,
+                    ["shell"] = "auto",
+                    ["pasta"] = pastaCmd37,
+                },
+                ["tc-detach-37"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = portaTc37,
+                    ["portaShutdown"] = PortaLivre37(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+            },
+        };
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), cfg37.ToJsonString());
+        var envAnterior37 = File.Exists(Env.Arquivo) ? File.ReadAllText(Env.Arquivo) : null;
+        File.WriteAllText(Env.Arquivo, "STOP_TIMEOUT_SEG=2\n");
+
+        var pids37 = new List<int>();
+        try
+        {
+            // Cenário 1: pit up <comando> --detach devolve o terminal sem travar pipes, mantém processo vivo, status, logs e down.
+            var up1 = await ExecutarCli37("up", "cmd-detach-37", "--detach");
+            Checar(up1.Codigo == 0 && up1.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal),
+                $"#37 pit up --detach deve retornar 0 e informar início em segundo plano (code={up1.Codigo}, out='{up1.Stdout}', err='{up1.Stderr}')");
+
+            var pCmd37 = Config.LerPerfil(Config.Ler(), "cmd-detach-37");
+            var reg1 = PidArquivo.Ler(pCmd37);
+            Checar(reg1 is { Pid: > 0 }, "#37 pit.pid deve existir após pit up --detach");
+            pids37.Add(reg1!.Value.Pid);
+            Checar(So.ProcessoVivo(reg1.Value.Pid), $"#37 processo desacoplado (pid={reg1.Value.Pid}) deve permanecer vivo após saída da CLI");
+
+            var st1 = await ExecutarCli37("status", "--json");
+            Checar(st1.Codigo == 0, "#37 pit status --json deve retornar 0");
+            var item1 = ItemStatus37(st1.Stdout, "cmd-detach-37");
+            Checar(item1["emUso"]?.GetValue<bool>() == true && item1["pid"]?.GetValue<int>() == reg1.Value.Pid,
+                $"#37 pit status deve mostrar cmd-detach-37 emUso com pid {reg1.Value.Pid}; obtido: {item1.ToJsonString()}");
+
+            // Aguarda a linha de saída aparecer em pit logs (flush inicial do shell)
+            var logOk = await EsperarAsync(async () =>
+            {
+                var l = await ExecutarCli37("logs", "cmd-detach-37");
+                return l.Codigo == 0 && l.Stdout.Contains("detach-ativo-37", StringComparison.Ordinal);
+            }, 8000);
+            Checar(logOk, "#37 pit logs deve ler a saída do perfil Comando iniciado com --detach");
+
+            // Cenário 4a: subir novamente com --detach quando já está no ar deve recusar preservando a instância ativa.
+            var duplicado = await ExecutarCli37("up", "cmd-detach-37", "--detach");
+            Checar(duplicado.Codigo != 0 && So.ProcessoVivo(reg1.Value.Pid),
+                $"#37 pit up --detach com perfil já no ar deve falhar preservando pid {reg1.Value.Pid} (code={duplicado.Codigo}, err='{duplicado.Stderr}')");
+
+            var down1 = await ExecutarCli37("down", "cmd-detach-37");
+            Checar(down1.Codigo == 0 && !So.ProcessoVivo(reg1.Value.Pid),
+                $"#37 pit down deve encerrar processo desacoplado (code={down1.Codigo}, vivo={So.ProcessoVivo(reg1.Value.Pid)}, out='{down1.Stdout}', err='{down1.Stderr}')");
+            var st1Depois = await ExecutarCli37("status", "--json");
+            Checar(ItemStatus37(st1Depois.Stdout, "cmd-detach-37")["emUso"]?.GetValue<bool>() == false,
+                "#37 pit status deve mostrar emUso=false após pit down");
+
+            // Cenário 2: alias -d em pit start, reinício com pit restart --detach (novo PID) e parada via pit down --todos.
+            var startCurto = await ExecutarCli37("start", "cmd-detach-37", "-d");
+            Checar(startCurto.Codigo == 0, $"#37 pit start -d deve subir em segundo plano (code={startCurto.Codigo}, err='{startCurto.Stderr}')");
+            var reg2 = PidArquivo.Ler(pCmd37);
+            Checar(reg2 is { Pid: > 0 } && So.ProcessoVivo(reg2.Value.Pid), "#37 processo de pit start -d deve permanecer vivo");
+            pids37.Add(reg2!.Value.Pid);
+
+            var restartDetach = await ExecutarCli37("restart", "cmd-detach-37", "--detach");
+            Checar(restartDetach.Codigo == 0, $"#37 pit restart --detach deve reiniciar em segundo plano (code={restartDetach.Codigo}, err='{restartDetach.Stderr}')");
+            var reg3 = PidArquivo.Ler(pCmd37);
+            Checar(reg3 is { Pid: > 0 } && reg3.Value.Pid != reg2.Value.Pid && !So.ProcessoVivo(reg2.Value.Pid) && So.ProcessoVivo(reg3.Value.Pid),
+                $"#37 pit restart --detach deve encerrar pid anterior ({reg2.Value.Pid}) e manter novo pid ({reg3?.Pid}) vivo");
+            pids37.Add(reg3!.Value.Pid);
+
+            var downTodos37 = await ExecutarCli37("down", "--todos");
+            Checar(downTodos37.Codigo == 0 && !So.ProcessoVivo(reg3.Value.Pid),
+                $"#37 pit down --todos deve encerrar perfil subido com --detach (code={downTodos37.Codigo}, vivo={So.ProcessoVivo(reg3.Value.Pid)})");
+
+            // Cenário 3: perfil Tomcat simulado com --detach (sobe, abre porta, status NO AR e pit down encerra tudo).
+            var upTc = await ExecutarCli37("up", "tc-detach-37", "--detach");
+            Checar(upTc.Codigo == 0 && upTc.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal),
+                $"#37 pit up <tomcat> --detach deve retornar 0 (code={upTc.Codigo}, out='{upTc.Stdout}', err='{upTc.Stderr}')");
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(arqPidTc37) && !string.IsNullOrWhiteSpace(File.ReadAllText(arqPidTc37))), 10000),
+                "#37 Tomcat simulado em --detach deve iniciar e gravar seu PID");
+            var pidTc37 = int.Parse(File.ReadAllText(arqPidTc37).Trim());
+            pids37.Add(pidTc37);
+            Checar(await EsperarAsync(() => Proc.PortaOcupada(portaTc37), 10000), "#37 Tomcat simulado em --detach deve abrir sua porta HTTP");
+            var stTc = await ExecutarCli37("status", "--json");
+            var itemTc = ItemStatus37(stTc.Stdout, "tc-detach-37");
+            Checar(itemTc["emUso"]?.GetValue<bool>() == true && itemTc["pid"]?.GetValue<int>() > 0,
+                $"#37 pit status deve reconhecer Tomcat desacoplado como emUso; obtido: {itemTc.ToJsonString()}");
+            var downTc = await ExecutarCli37("down", "tc-detach-37");
+            Checar(downTc.Codigo == 0 && !So.ProcessoVivo(pidTc37) && !await Proc.PortaOcupada(portaTc37),
+                $"#37 pit down deve encerrar Tomcat desacoplado e liberar porta (code={downTc.Codigo}, vivo={So.ProcessoVivo(pidTc37)}, out='{downTc.Stdout}', err='{downTc.Stderr}')");
+
+            // Cenário 4b e 4c: falha imediata na inicialização (sem órfão nem pit.pid sujo) e flag desconhecida.
+            var falha37 = await ExecutarCli37("up", "cmd-falha-37", "--detach");
+            var pFalha37 = Config.LerPerfil(Config.Ler(), "cmd-falha-37");
+            Checar(falha37.Codigo != 0 &&
+                falha37.Stderr.Contains("falhou logo ao iniciar", StringComparison.Ordinal) &&
+                falha37.Stderr.Contains("falha-imediata-37", StringComparison.Ordinal) &&
+                PidArquivo.Ler(pFalha37) == null && PidArquivo.ResolverAtivos(pFalha37).Count == 0,
+                $"#37 falha imediata em --detach deve retornar erro com resumo do log e limpar pit.pid (code={falha37.Codigo}, err='{falha37.Stderr}')");
+
+            var flagInv37 = await ExecutarCli37("up", "cmd-detach-37", "--flag-invalida");
+            Checar(flagInv37.Codigo != 0 && flagInv37.Stderr.Contains("--flag-invalida", StringComparison.Ordinal) &&
+                PidArquivo.ResolverAtivos(pCmd37).Count == 0,
+                $"#37 flag desconhecida em pit up deve falhar antes de subir (code={flagInv37.Codigo}, err='{flagInv37.Stderr}')");
+
+            var ajuda37 = await ExecutarCli37("--help");
+            Checar(ajuda37.Codigo == 0 && ajuda37.Stdout.Contains("--detach|-d", StringComparison.Ordinal),
+                "#37 pit --help deve documentar --detach|-d");
+
+            Console.WriteLine("OK #37 pit up|start|restart --detach/-d sobe sem travar pipes, mantém status/logs e encerra com pit down");
+        }
+        finally
+        {
+            foreach (var pid in pids37) MatarSeVivo37(pid);
+            if (envAnterior37 != null) File.WriteAllText(Env.Arquivo, envAnterior37);
+            else try { File.Delete(Env.Arquivo); } catch { }
+        }
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

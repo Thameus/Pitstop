@@ -268,8 +268,9 @@ Exemplos:
 
 ```text
 pit status
-pit up <perfil>
+pit up <perfil> [--detach|-d]
 pit down <perfil>
+pit restart <perfil> [--detach|-d]
 pit build <perfil>
 pit logs <perfil>
 pit ui
@@ -278,7 +279,7 @@ pit capabilities
 pit mcp
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync.
+Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos. As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync.
 
 ## Segurança
 

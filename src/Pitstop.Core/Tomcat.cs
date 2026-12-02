@@ -27,8 +27,7 @@ public static class Tomcat
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault();
         if (arq == null) return [];
-        try { return File.ReadLines(arq).TakeLast(maxLinhas).ToArray(); }
-        catch { return []; }
+        return LogArquivoComando.LerUltimasLinhas(arq, maxLinhas);
     }
 
     /// <summary>Pasta explodida mais recente em &lt;repo&gt;\&lt;modulo&gt;\target que tenha WEB-INF.</summary>
@@ -182,12 +181,12 @@ public static class Tomcat
     }
 
     /// <summary>catalina &lt;args&gt; pelo shell, com CATALINA_HOME/BASE, JAVA_HOME e CATALINA_OPTS do perfil.</summary>
-    public static Process Catalina(Perfil p, string args, bool debug, bool redirecionar)
+    public static Process Catalina(Perfil p, string args, bool debug, bool redirecionar, bool desacoplado = false, string? arquivoLog = null)
     {
         var script = Path.Combine(p.Home!, "bin", So.Catalina);
         So.GarantirExecutavel(script);
         // console do Tomcat sai em UTF-8 (logging.properties)
-        var psi = So.Linha("\"" + script + "\" " + args, p.Base, redirecionar, Encoding.UTF8);
+        var psi = So.Linha("\"" + script + "\" " + args, p.Base, redirecionar && !desacoplado, Encoding.UTF8);
         var env = psi.Environment;
         env["CATALINA_HOME"] = p.Home;
         env["CATALINA_BASE"] = p.Base;
@@ -201,7 +200,7 @@ public static class Tomcat
             env["JPDA_TRANSPORT"] = "dt_socket";
             env["JPDA_SUSPEND"] = "n";
         }
-        return Proc.Disparar(psi);
+        return desacoplado ? Proc.DispararDesacoplado(psi, arquivoLog) : Proc.Disparar(psi);
     }
 
     /// <summary>JMX como o IntelliJ liga para conversar com o Tomcat; só localhost e sem senha.</summary>

@@ -5,7 +5,7 @@ using Pitstop.Cli;
 
 // pit — linha de comando do Pitstop (pit.cmd no Windows, ./pit no Linux, na raiz):
 //   pit ui [porta]                      tela web em http://localhost:9999 (fechar o console para tudo)
-//   pit up <perfil> [--debug] [--build] sobe no terminal atual (Ctrl+C para parar)
+//   pit up <perfil> [--debug] [--build] [--detach|-d] sobe no terminal (ou em segundo plano com --detach)
 //        [--sem-compilar]              app Java: não compila antes (roda o target/classes como está)
 //   pit down <perfil>                   mesmo Stop da tela
 //   pit build <perfil> [--forcar|-f] [--reiniciar|-r] build dos artefatos ativos (recusa se no ar)
@@ -171,12 +171,14 @@ static class Cli
                 await runner.Parar(nome);
                 return 0;
             case "restart":
+                ValidarFlagsUp(cmd, argv);
                 await runner.Parar(nome);
                 p = Config.LerPerfil(Config.Ler(), nome);
-                return await Up(runner, p, Flag("--debug"), Flag("--build"), Flag("--sem-compilar"));
+                return await Up(runner, p, Flag("--debug"), Flag("--build"), Flag("--sem-compilar"), Flag("--detach") || Flag("-d"));
             case "up":
             case "start":
-                return await Up(runner, p, Flag("--debug"), Flag("--build"), Flag("--sem-compilar"));
+                ValidarFlagsUp(cmd, argv);
+                return await Up(runner, p, Flag("--debug"), Flag("--build"), Flag("--sem-compilar"), Flag("--detach") || Flag("-d"));
             default:
                 throw new ErroRunner($"comando desconhecido: {cmd}. Use 'pit --help' para ver os comandos disponíveis.");
         }
@@ -190,24 +192,67 @@ static class Cli
         ? "RAM: " + (bytes < 1024 * 1024 ? bytes + " B" : (bytes / 1024d / 1024d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB")
         : "RAM: indisponível";
 
-    static async Task<int> Up(Runner runner, Perfil p, bool debug, bool build, bool semCompilar)
+    static void ValidarFlagsUp(string cmd, string[] argv)
+    {
+        var flagDesconhecida = argv.Skip(1).FirstOrDefault(a =>
+            a.StartsWith('-') && a is not ("--debug" or "--build" or "--sem-compilar" or "--detach" or "-d"));
+        if (flagDesconhecida != null)
+            throw new ErroRunner($"opção desconhecida para {cmd}: {flagDesconhecida}. Use 'pit --help' para ver as opções disponíveis.");
+    }
+
+    static void EncerrarDescendentesELimpar(Perfil p, int pidPai)
+    {
+        try
+        {
+            var ativos = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { pidPai });
+            foreach (var item in ativos) So.Encerrar(item.Pid, forcar: true);
+            So.Encerrar(pidPai, forcar: true);
+        }
+        catch { }
+        PidArquivo.Limpar(p);
+    }
+
+    static string LerResumoLog(string? arquivoLog)
+    {
+        if (string.IsNullOrWhiteSpace(arquivoLog)) return "";
+        var linhas = LogArquivoComando.LerUltimasLinhas(arquivoLog, 10)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToArray();
+        return linhas.Length == 0 ? "" : string.Join(Environment.NewLine, linhas);
+    }
+
+    static void ImprimirInicioDesacoplado(Perfil p, int pid, string? arquivoLog)
+    {
+        var partes = new List<string> { $"[pit] {p.Nome} iniciado em segundo plano (pid {pid})" };
+        if (!string.IsNullOrWhiteSpace(p.Url)) partes.Add(p.Url);
+        if (!string.IsNullOrWhiteSpace(arquivoLog)) partes.Add("log: " + arquivoLog);
+        Console.WriteLine(string.Join(" | ", partes));
+    }
+
+    static async Task<int> Up(Runner runner, Perfil p, bool debug, bool build, bool semCompilar, bool detach = false)
     {
         // Ctrl+C chega também ao Tomcat/java (mesmo console): aqui só espera ele sair. Sem isso o pit.exe
         // morreria antes e (no Windows) o Job Object derrubaria o filho sem o shutdown dele.
         using var cancelamento = new CancellationTokenSource();
-        using var sinal = PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
-        {
-            c.Cancel = true;
-            cancelamento.Cancel();
-        });
+        using var sinal = detach
+            ? null
+            : PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
+            {
+                c.Cancel = true;
+                cancelamento.Cancel();
+            });
         System.Diagnostics.Process child;
         string? scriptComando = null;
+        string? arquivoLog = null;
+        Uri? prontidao = null;
         if (p.EhComando)
         {
             if (debug) throw new ErroRunner("perfil Comando não tem modo Depurar");
             if (build) throw new ErroRunner("perfil Comando não tem Build");
             await Runner.ChecarLivre(p, false);
-            child = runner.LancarComandoConsole(p, out scriptComando);
+            child = detach
+                ? runner.LancarComandoDesacoplado(p, out scriptComando, out arquivoLog)
+                : runner.LancarComandoConsole(p, out scriptComando);
         }
         else if (p.EhJava)
         {
@@ -215,16 +260,17 @@ static class Cli
             Runner.ValidarJava(p);
             await Runner.ChecarLivre(p, debug);   // mesma checagem da tela: porta de debug e java.exe do pit.pid
             Directory.CreateDirectory(p.Cache);
+            if (detach) arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
             if (p.EhZip)
             {
                 // pacote pronto: extrai se preciso (--build extrai de novo), sem Maven
                 var (jarPacote, trabalho) = runner.PrepararZip(p.Nome, p, build, null);
-                child = runner.LancarJava(p.Nome, p, jarPacote, debug, console: true, trabalho);
+                child = runner.LancarJava(p.Nome, p, jarPacote, debug, console: !detach, trabalho, desacoplado: detach, arquivoLog: arquivoLog);
             }
             else
             {
                 var jar = await runner.PrepararJava(p.Nome, p, build, semCompilar || !p.CompilarAntes, console: true);
-                child = runner.LancarJava(p.Nome, p, jar, debug, console: true);
+                child = runner.LancarJava(p.Nome, p, jar, debug, console: !detach, desacoplado: detach, arquivoLog: arquivoLog);
             }
         }
         else if (p.EhNpm)
@@ -232,20 +278,60 @@ static class Cli
             // npm no terminal: --build roda o comando de build do perfil antes
             if (build) await runner.Build(p.Nome, console: true);
             await Runner.ValidarNpm(p, debug);   // mesma checagem da tela: package.json, script, node_modules, porta
-            child = runner.LancarNpm(p.Nome, p, console: true);
+            if (detach) arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
+            child = runner.LancarNpm(p.Nome, p, console: !detach, desacoplado: detach, arquivoLog: arquivoLog);
         }
         else
         {
-            var prontidao = Tomcat.ValidarProntoUrl(p);
+            prontidao = Tomcat.ValidarProntoUrl(p);
             if (build) await runner.Build(p.Nome, console: true);
             await Runner.ChecarLivre(p, debug);   // mesma checagem da tela: HTTP, shutdown, debug, JMX, AJP
             if (p.EhWar) runner.PrepararWar(p.Nome, p, false, null);   // war ainda não extraído
             foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
-            child = Tomcat.Catalina(p, debug ? "jpda run" : "run", debug, redirecionar: false);
-            PidArquivo.Gravar(p, child);
-            var pronto = prontidao == null ? null : Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
-            if (pronto != null)
+            if (detach) arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
+            child = Tomcat.Catalina(p, debug ? "jpda run" : "run", debug, redirecionar: false, desacoplado: detach, arquivoLog: arquivoLog);
+            PidArquivo.Gravar(p, child, monitorar: !detach);
+        }
+        var manterScript = false;
+        try
+        {
+            if (detach)
             {
+                if (child.WaitForExit(500))
+                {
+                    var codigo = child.ExitCode;
+                    if (codigo != 0)
+                    {
+                        EncerrarDescendentesELimpar(p, child.Id);
+                        var resumo = LerResumoLog(arquivoLog);
+                        var detalhe = resumo != "" ? Environment.NewLine + resumo : "";
+                        throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){detalhe}");
+                    }
+                    PidArquivo.CapturarDescendentesAgora(p, child);
+                    var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { child.Id });
+                    if (sobreviventes.Count > 0)
+                    {
+                        PidArquivo.AtualizarPrincipal(p, sobreviventes);
+                        var principal = PidArquivo.EscolherPrincipal(sobreviventes);
+                        manterScript = true;
+                        ImprimirInicioDesacoplado(p, principal.Pid, arquivoLog);
+                        return 0;
+                    }
+                    PidArquivo.Limpar(p);
+                    Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                    return 0;
+                }
+
+                PidArquivo.CapturarDescendentesAgora(p, child);
+                var pidExibir = PidArquivo.ResolverPrincipal(p)?.Pid ?? child.Id;
+                manterScript = true;
+                ImprimirInicioDesacoplado(p, pidExibir, arquivoLog);
+                return 0;
+            }
+
+            if (prontidao != null)
+            {
+                var pronto = Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
                 var saida = child.WaitForExitAsync();
                 if (await Task.WhenAny(pronto, saida) == pronto)
                 {
@@ -259,17 +345,16 @@ static class Cli
                     await pronto;
                 }
             }
-            else await child.WaitForExitAsync();
-            return child.ExitCode;
-        }
-        try
-        {
-            await child.WaitForExitAsync();
+            else
+            {
+                await child.WaitForExitAsync();
+            }
             return child.ExitCode;
         }
         finally
         {
-            if (scriptComando != null) ComandoApp.ApagarScript(scriptComando);
+            child.Dispose();
+            if (scriptComando != null && !manterScript) ComandoApp.ApagarScript(scriptComando);
         }
     }
 
@@ -313,23 +398,23 @@ static class Cli
 
     static void Ajuda() => Console.WriteLine("""
         uso: pit <comando> [perfil] [flags]
-          ui [porta]                         tela web (padrão 9999 / RUNNER_PORTA)
-          up <perfil> [--debug] [--build]    sobe no terminal atual (Ctrl+C para parar)
-          up <app> [--sem-compilar]          app Java: não compila antes
-          down|stop <perfil>                 para o perfil
-          down|stop --todos                  para todos os perfis com ownership confirmado
-          remover|remove <perfil>             remove só a configuração (não apaga base/cache/dados)
-          start|up <perfil>                  inicia no terminal atual
-          restart <perfil>                   para e inicia novamente no terminal
-          logs <perfil>                      último log persistido de Comando ou Tomcat
+          ui [porta]                                     tela web (padrão 9999 / RUNNER_PORTA)
+          up <perfil> [--debug] [--build] [--detach|-d]  sobe no terminal (ou em segundo plano com --detach)
+          up <app> [--sem-compilar]                      app Java: não compila antes
+          down|stop <perfil>                             para o perfil
+          down|stop --todos                              para todos os perfis com ownership confirmado
+          remover|remove <perfil>                        remove só a configuração (não apaga base/cache/dados)
+          start|up <perfil> [--detach|-d]                inicia no terminal atual (ou em segundo plano)
+          restart <perfil> [--detach|-d]                 para e inicia novamente (ou em segundo plano)
+          logs <perfil>                                  último log persistido de Comando ou Tomcat
           build <perfil> [--forcar|-f] [--reiniciar|-r]  build dos artefatos ativos (recusa se no ar)
-          sync <perfil>                      copia estáticos/classes para a pasta explodida
-          status                             perfis, NO AR/parado, docBase resolvido
-          projetos                           repositórios e módulos war encontrados
-          ajustes                            ajustes globais (.env) e onde ficam os arquivos
-          capabilities                       catálogo JSON de ferramentas para agentes de IA
-          mcp                                servidor MCP stdio para agentes locais (requer UI rodando)
-          version|-v|--version               exibe a versão instalada do Pitstop
-          -h|--help                          exibe esta ajuda
+          sync <perfil>                                  copia estáticos/classes para a pasta explodida
+          status                                         perfis, NO AR/parado, docBase resolvido
+          projetos                                       repositórios e módulos war encontrados
+          ajustes                                        ajustes globais (.env) e onde ficam os arquivos
+          capabilities                                   catálogo JSON de ferramentas para agentes de IA
+          mcp                                            servidor MCP stdio para agentes locais (requer UI rodando)
+          version|-v|--version                           exibe a versão instalada do Pitstop
+          -h|--help                                      exibe esta ajuda
         """);
 }

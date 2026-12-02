@@ -45,6 +45,67 @@ public static class Proc
         return p;
     }
 
+    /// <summary>
+    /// Inicia o processo de forma desacoplada do terminal/processo chamador (usado em <c>pit up --detach</c>):
+    /// no Windows cria o processo via CreateProcessW com STARTUPINFOEX/PROC_THREAD_ATTRIBUTE_HANDLE_LIST (fora do Job
+    /// Object e sem herdar pipes do chamador); no Linux cria nova sessão via setsid com SIGHUP ignorado e redireciona
+    /// stdin/stdout/stderr antes do exec, preservando o PID real.
+    /// </summary>
+    public static Process DispararDesacoplado(ProcessStartInfo psi, string? arquivoLog = null)
+    {
+        if (!string.IsNullOrWhiteSpace(arquivoLog))
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(arquivoLog));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        }
+        if (So.Windows) return DesacopladoWindows.Iniciar(psi, arquivoLog);
+        return DispararDesacopladoUnix(psi, arquivoLog);
+    }
+
+    static Process DispararDesacopladoUnix(ProcessStartInfo psi, string? arquivoLog)
+    {
+        var log = string.IsNullOrWhiteSpace(arquivoLog) ? "/dev/null" : Path.GetFullPath(arquivoLog);
+        var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
+            : File.Exists("/bin/setsid") ? "/bin/setsid"
+            : null;
+        var wrapper = new ProcessStartInfo(setsid ?? "/bin/sh")
+        {
+            WorkingDirectory = psi.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = false,
+            RedirectStandardOutput = false,
+            RedirectStandardError = false,
+        };
+        if (setsid != null)
+        {
+            wrapper.ArgumentList.Add("--");
+            wrapper.ArgumentList.Add("/bin/sh");
+        }
+        wrapper.ArgumentList.Add("-c");
+        wrapper.ArgumentList.Add("log=\"$1\"; shift; trap '' HUP; exec \"$@\" </dev/null >>\"$log\" 2>&1");
+        wrapper.ArgumentList.Add("pit-detach");
+        wrapper.ArgumentList.Add(log);
+        wrapper.ArgumentList.Add(psi.FileName);
+        if (psi.ArgumentList.Count > 0)
+        {
+            foreach (var a in psi.ArgumentList) wrapper.ArgumentList.Add(a);
+        }
+        else if (!string.IsNullOrWhiteSpace(psi.Arguments))
+        {
+            foreach (var a in So.DividirArgumentos(psi.Arguments)) wrapper.ArgumentList.Add(a);
+        }
+
+        wrapper.Environment.Clear();
+        foreach (var kv in psi.Environment)
+        {
+            if (kv.Value != null) wrapper.Environment[kv.Key] = kv.Value;
+        }
+
+        try { return Process.Start(wrapper) ?? throw new ErroRunner("não consegui iniciar " + psi.FileName); }
+        catch (Win32Exception e) { throw new ErroRunner("não consegui iniciar " + psi.FileName + ": " + e.Message); }
+    }
+
     public static async Task<bool> PortaOcupada(int porta, int ms = 700)
     {
         if (porta <= 0) return false;
@@ -123,7 +184,7 @@ public static class PidArquivo
         : p.EhTomcat ? [So.Shell, "java", "javaw"]
         : [So.Shell, "node"];
 
-    public static void Gravar(Perfil p, Process child)
+    public static void Gravar(Perfil p, Process child, bool monitorar = true)
     {
         var pidPai = child.Id;
         long? inicio = null;
@@ -136,6 +197,8 @@ public static class PidArquivo
             GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
         }
         catch { /* sem arquivo só perde o stop de outra instância */ }
+
+        if (!monitorar) return;
 
         var rastreamento = new List<EntradaArvore>();
         if (inicio is long ini) rastreamento.Add(new EntradaArvore(pidPai, ini, nomePai));
@@ -223,6 +286,38 @@ public static class PidArquivo
             }
             catch { }
         };
+    }
+
+    /// <summary>
+    /// Captura sincronamente os descendentes já nascidos de <paramref name="child"/> (e eventuais JVMs Tomcat da base)
+    /// e persiste em pit.arvore antes da saída da CLI no modo --detach.
+    /// </summary>
+    public static void CapturarDescendentesAgora(Perfil p, Process child)
+    {
+        try
+        {
+            var pidPai = child.Id;
+            var arvore = ArvoreProcessos.Capturar();
+            var entradas = new List<EntradaArvore>();
+            if (So.ProcessoVivo(pidPai))
+                entradas.Add(new EntradaArvore(pidPai, So.TentarInicio(pidPai), So.NomeProcesso(pidPai) ?? NomeProcessoSeguro(child)));
+            foreach (var item in DescendentesVivos(pidPai, arvore))
+                if (entradas.All(x => x.Pid != item.Pid))
+                    entradas.Add(item);
+            if (p.EhTomcat)
+            {
+                foreach (var jvm in So.EncontrarProcessosTomcat(p.Base))
+                    if (entradas.All(x => x.Pid != jvm.Pid))
+                        entradas.Add(new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome));
+            }
+            if (entradas.Count > 0)
+            {
+                var atual = Ler(p);
+                if (atual == null || atual.Value.Pid == pidPai)
+                    GravarArvore(p, entradas);
+            }
+        }
+        catch { }
     }
 
     public static Registro? Ler(Perfil p)
@@ -493,4 +588,303 @@ static class Job
         public UIntPtr PeakProcessMemoryUsed;
         public UIntPtr PeakJobMemoryUsed;
     }
+}
+
+/// <summary>
+/// Lançamento desacoplado no Windows via CreateProcessW + STARTUPINFOEX/PROC_THREAD_ATTRIBUTE_HANDLE_LIST:
+/// herda apenas NUL (stdin) e o arquivo de log (stdout/stderr), sem herdar pipes do processo chamador e sem
+/// anexar ao Job Object do Pitstop.
+/// </summary>
+static class DesacopladoWindows
+{
+    static readonly IntPtr InvalidHandleValue = new(-1);
+    const uint GenericRead = 0x80000000;
+    const uint GenericWrite = 0x40000000;
+    const uint FileAppendData = 0x00000004;
+    const uint FileReadAttributes = 0x00000080;
+    const uint Synchronize = 0x00100000;
+    const uint FileShareAll = 0x00000001 | 0x00000002 | 0x00000004; // READ | WRITE | DELETE
+    const uint OpenExisting = 3;
+    const uint OpenAlways = 4;
+    const uint FileAttributeNormal = 0x00000080;
+    const int StartfUseStdHandles = 0x00000100;
+    const uint CreateNoWindow = 0x08000000;
+    const uint CreateNewProcessGroup = 0x00000200;
+    const uint CreateUnicodeEnvironment = 0x00000400;
+    const uint ExtendedStartupInfoPresent = 0x00080000;
+    static readonly IntPtr ProcThreadAttributeHandleList = new(0x00020002);
+
+    public static Process Iniciar(ProcessStartInfo psi, string? arquivoLog)
+    {
+        var sa = new SECURITY_ATTRIBUTES
+        {
+            nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(),
+            lpSecurityDescriptor = IntPtr.Zero,
+            bInheritHandle = true,
+        };
+
+        var hIn = InvalidHandleValue;
+        var hOut = InvalidHandleValue;
+        var attrList = IntPtr.Zero;
+        var attrInicializada = false;
+        var handlesPtr = IntPtr.Zero;
+        var envPtr = IntPtr.Zero;
+        var pi = new PROCESS_INFORMATION();
+
+        try
+        {
+            hIn = CreateFileW("NUL", GenericRead, FileShareAll, ref sa, OpenExisting, FileAttributeNormal, IntPtr.Zero);
+            if (hIn == InvalidHandleValue)
+                throw ErroWin32("abrir NUL para entrada", Marshal.GetLastWin32Error());
+
+            if (string.IsNullOrWhiteSpace(arquivoLog))
+            {
+                hOut = CreateFileW("NUL", GenericWrite, FileShareAll, ref sa, OpenExisting, FileAttributeNormal, IntPtr.Zero);
+                if (hOut == InvalidHandleValue)
+                    throw ErroWin32("abrir NUL para saída", Marshal.GetLastWin32Error());
+            }
+            else
+            {
+                hOut = CreateFileW(Path.GetFullPath(arquivoLog), FileAppendData | Synchronize | FileReadAttributes,
+                    FileShareAll, ref sa, OpenAlways, FileAttributeNormal, IntPtr.Zero);
+                if (hOut == InvalidHandleValue)
+                    throw ErroWin32("abrir arquivo de log " + arquivoLog, Marshal.GetLastWin32Error());
+            }
+
+            var handles = hIn == hOut ? new[] { hIn } : new[] { hIn, hOut };
+            handlesPtr = Marshal.AllocHGlobal(IntPtr.Size * handles.Length);
+            for (var i = 0; i < handles.Length; i++)
+                Marshal.WriteIntPtr(handlesPtr, i * IntPtr.Size, handles[i]);
+
+            var tamAttr = IntPtr.Zero;
+            _ = InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref tamAttr);
+            if (tamAttr == IntPtr.Zero)
+                throw ErroWin32("calcular atributos do processo", Marshal.GetLastWin32Error());
+            attrList = Marshal.AllocHGlobal(tamAttr);
+            if (!InitializeProcThreadAttributeList(attrList, 1, 0, ref tamAttr))
+                throw ErroWin32("inicializar atributos do processo", Marshal.GetLastWin32Error());
+            attrInicializada = true;
+
+            if (!UpdateProcThreadAttribute(attrList, 0, ProcThreadAttributeHandleList,
+                    handlesPtr, (IntPtr)(IntPtr.Size * handles.Length), IntPtr.Zero, IntPtr.Zero))
+                throw ErroWin32("configurar handles herdados", Marshal.GetLastWin32Error());
+
+            envPtr = AlocarBlocoAmbiente(psi.Environment);
+            var cmdLine = new StringBuilder(MontarLinhaComando(psi));
+            var cwd = string.IsNullOrWhiteSpace(psi.WorkingDirectory) ? null : psi.WorkingDirectory;
+
+            var siEx = new STARTUPINFOEX
+            {
+                StartupInfo = new STARTUPINFO
+                {
+                    cb = Marshal.SizeOf<STARTUPINFOEX>(),
+                    dwFlags = StartfUseStdHandles,
+                    hStdInput = hIn,
+                    hStdOutput = hOut,
+                    hStdError = hOut,
+                },
+                lpAttributeList = attrList,
+            };
+
+            const uint flags = CreateNoWindow | CreateNewProcessGroup | CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
+            if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envPtr, cwd, ref siEx, out pi))
+                throw ErroWin32("iniciar " + psi.FileName, Marshal.GetLastWin32Error());
+
+            try
+            {
+                return Process.GetProcessById((int)pi.dwProcessId);
+            }
+            catch (Exception ex)
+            {
+                throw new ErroRunner("não consegui anexar ao processo iniciado " + psi.FileName + " (pid " + pi.dwProcessId + "): " + ex.Message);
+            }
+        }
+        finally
+        {
+            if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            if (attrInicializada) DeleteProcThreadAttributeList(attrList);
+            if (attrList != IntPtr.Zero) Marshal.FreeHGlobal(attrList);
+            if (handlesPtr != IntPtr.Zero) Marshal.FreeHGlobal(handlesPtr);
+            if (envPtr != IntPtr.Zero) Marshal.FreeHGlobal(envPtr);
+            if (hOut != InvalidHandleValue && hOut != IntPtr.Zero) CloseHandle(hOut);
+            if (hIn != InvalidHandleValue && hIn != IntPtr.Zero) CloseHandle(hIn);
+        }
+    }
+
+    static ErroRunner ErroWin32(string acao, int codigo) =>
+        new("não consegui " + acao + ": " + new Win32Exception(codigo).Message);
+
+    static IntPtr AlocarBlocoAmbiente(IDictionary<string, string?> env)
+    {
+        var sb = new StringBuilder();
+        foreach (var kv in env
+                     .Where(kv => !string.IsNullOrEmpty(kv.Key) && kv.Value != null)
+                     .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\0');
+        }
+        if (sb.Length == 0) sb.Append('\0');
+        sb.Append('\0');
+        var chars = sb.ToString().ToCharArray();
+        var ptr = Marshal.AllocHGlobal(chars.Length * sizeof(char));
+        Marshal.Copy(chars, 0, ptr, chars.Length);
+        return ptr;
+    }
+
+    static string MontarLinhaComando(ProcessStartInfo psi)
+    {
+        var exe = psi.FileName.Trim();
+        if (exe.Length >= 2 && exe[0] == '"' && exe[^1] == '"') exe = exe[1..^1];
+        var sb = new StringBuilder();
+        sb.Append(EscaparArg(exe));
+        if (psi.ArgumentList.Count > 0)
+        {
+            foreach (var arg in psi.ArgumentList)
+            {
+                sb.Append(' ');
+                sb.Append(EscaparArg(arg));
+            }
+        }
+        else if (!string.IsNullOrEmpty(psi.Arguments))
+        {
+            sb.Append(' ');
+            sb.Append(psi.Arguments);
+        }
+        return sb.ToString();
+    }
+
+    static string EscaparArg(string arg)
+    {
+        if (arg.Length > 0 && !arg.Any(c => char.IsWhiteSpace(c) || c == '"'))
+            return arg;
+        var sb = new StringBuilder(arg.Length + 2);
+        sb.Append('"');
+        var i = 0;
+        while (i < arg.Length)
+        {
+            var barras = 0;
+            while (i < arg.Length && arg[i] == '\\')
+            {
+                barras++;
+                i++;
+            }
+            if (i == arg.Length)
+            {
+                sb.Append('\\', barras * 2);
+            }
+            else if (arg[i] == '"')
+            {
+                sb.Append('\\', barras * 2 + 1);
+                sb.Append('"');
+                i++;
+            }
+            else
+            {
+                sb.Append('\\', barras);
+                sb.Append(arg[i]);
+                i++;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SECURITY_ATTRIBUTES
+    {
+        public int nLength;
+        public IntPtr lpSecurityDescriptor;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool bInheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct STARTUPINFOEX
+    {
+        public STARTUPINFO StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public uint dwProcessId;
+        public uint dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        ref SECURITY_ATTRIBUTES lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool InitializeProcThreadAttributeList(
+        IntPtr lpAttributeList,
+        int dwAttributeCount,
+        int dwFlags,
+        ref IntPtr lpSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool UpdateProcThreadAttribute(
+        IntPtr lpAttributeList,
+        uint dwFlags,
+        IntPtr attribute,
+        IntPtr lpValue,
+        IntPtr cbSize,
+        IntPtr lpPreviousValue,
+        IntPtr lpReturnSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern void DeleteProcThreadAttributeList(IntPtr lpAttributeList);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CreateProcessW(
+        string? lpApplicationName,
+        StringBuilder lpCommandLine,
+        IntPtr lpProcessAttributes,
+        IntPtr lpThreadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandles,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string? lpCurrentDirectory,
+        ref STARTUPINFOEX lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CloseHandle(IntPtr hObject);
 }
