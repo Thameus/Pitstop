@@ -1466,6 +1466,66 @@ try
         Console.WriteLine("OK #83 registro único de tipos de perfil: padrões, capacidades, tipo desconhecido e pasta de ferramenta");
     }
 
+    // #82: X-PIT checado num ponto central (inclui GET /api/versoes) e separação 400 / 500.
+    {
+        var l82 = new TcpListener(IPAddress.Loopback, 0); l82.Start(); var porta82 = ((IPEndPoint)l82.LocalEndpoint).Port; l82.Stop();
+        var srv82 = new Servidor(new Runner(), porta82);
+        Checar(await srv82.Iniciar(), "#82 servidor HTTP isolado deveria iniciar");
+        try
+        {
+            using var http82 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + porta82) };
+            async Task<(int Codigo, string Corpo)> Pedir82(HttpMethod metodo, string rota, bool xpit, string? corpo = null)
+            {
+                using var rq = new HttpRequestMessage(metodo, rota);
+                if (xpit) rq.Headers.Add("X-PIT", "1");
+                if (corpo != null) rq.Content = new StringContent(corpo, Encoding.UTF8, "application/json");
+                using var rs = await http82.SendAsync(rq);
+                return ((int)rs.StatusCode, await rs.Content.ReadAsStringAsync());
+            }
+
+            // todo GET que recebe caminho local recusa sem X-PIT (versoes era o furo)
+            var arq82 = Uri.EscapeDataString(Path.Combine(raiz, "pasta82", "v1", "app.war"));
+            foreach (var rota in new[] { "/api/versoes?arq=" + arq82, "/api/pastas", "/api/inspecionar?dir=x", "/api/projetos", "/api/mains?modulo=x", "/api/scripts?perfil=x" })
+            {
+                var (cod, _) = await Pedir82(HttpMethod.Get, rota, xpit: false);
+                Checar(cod == 403, $"#82 GET {rota} sem X-PIT deveria ser 403, veio {cod}");
+            }
+            var (codPost, _) = await Pedir82(HttpMethod.Post, "/api/p/qualquer/stop", xpit: false, "{}");
+            Checar(codPost == 403, $"#82 POST sem X-PIT deveria ser 403, veio {codPost}");
+            var (codStatus, _) = await Pedir82(HttpMethod.Get, "/api/status", xpit: false);
+            Checar(codStatus == 200, $"#82 GET /api/status continua livre, veio {codStatus}");
+
+            // com X-PIT funciona e lista a mesma versão nas pastas irmãs
+            Directory.CreateDirectory(Path.Combine(raiz, "pasta82", "v1"));
+            Directory.CreateDirectory(Path.Combine(raiz, "pasta82", "v2"));
+            File.WriteAllText(Path.Combine(raiz, "pasta82", "v1", "app.war"), "x");
+            File.WriteAllText(Path.Combine(raiz, "pasta82", "v2", "app.war"), "y");
+            var (codVer, corpoVer) = await Pedir82(HttpMethod.Get, "/api/versoes?arq=" + arq82, xpit: true);
+            Checar(codVer == 200 && corpoVer.Contains("v2", StringComparison.Ordinal), $"#82 GET /api/versoes com X-PIT falhou: {codVer} {corpoVer}");
+
+            // erro de validação (ErroRunner) = 400; JSON inválido também
+            var (codVal, _) = await Pedir82(HttpMethod.Get, "/api/scripts?perfil=..%2Fruim", xpit: true);
+            Checar(codVal == 400, $"#82 erro de validação deveria ser 400, veio {codVal}");
+            var (codJson, _) = await Pedir82(HttpMethod.Put, "/api/ajustes", xpit: true, "{ não é json");
+            Checar(codJson == 400, $"#82 JSON inválido deveria ser 400, veio {codJson}");
+
+            // erro interno (exceção que não é ErroRunner: caminho com NUL estoura em Path.GetFullPath) = 500
+            var (codInt, corpoInt) = await Pedir82(HttpMethod.Get, "/api/pastas?dir=a%00b", xpit: true);
+            Checar(codInt == 500 && corpoInt.Contains("erro", StringComparison.Ordinal), $"#82 erro interno deveria ser 500, veio {codInt} {corpoInt}");
+
+            // rota inexistente continua 404
+            var (cod404, _) = await Pedir82(HttpMethod.Get, "/api/nao-existe", xpit: true);
+            Checar(cod404 == 404, $"#82 rota inexistente deveria ser 404, veio {cod404}");
+        }
+        finally
+        {
+            await srv82.Parar();
+        }
+        Console.WriteLine("OK #82 X-PIT central (inclui /api/versoes) e erros 400/404/500");
+    }
+
+    InstalacaoTestes.Executar(Checar);
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

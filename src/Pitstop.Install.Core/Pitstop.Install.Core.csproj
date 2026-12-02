@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Código de instalação/atualização compartilhado por Pitstop.Setup.Windows e Pitstop.Updater.
+       Sem Windows Forms; só o registro do Windows é marcado como específico de plataforma. -->
+  <PropertyGroup>
+    <RootNamespace>Pitstop.Install</RootNamespace>
+    <AssemblyName>Pitstop.Install.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Mesmo arquivo lido pelo empacotar.ps1 e pelo smoke-package.ps1. -->
+    <EmbeddedResource Include="..\..\scripts\release\pacote-layout.json" LogicalName="Pitstop.PacoteLayout.json" />
+  </ItemGroup>
+</Project>

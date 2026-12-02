@@ -10,6 +10,8 @@ Pitstop/
 │  ├─ Pitstop.Core/
 │  ├─ Pitstop.App/
 │  ├─ Pitstop.Cli/
+│  ├─ Pitstop.Install.Core/
+│  ├─ Pitstop.Updater/
 │  └─ Pitstop.Setup.Windows/
 ├─ web/
 ├─ scripts/
@@ -64,6 +66,10 @@ Aplicativo Avalonia:
 
 CLI `pit` e modo `pit ui`.
 
+### `Pitstop.Install.Core`
+
+Código de instalação/atualização compartilhado por `Pitstop.Setup.Windows` e `Pitstop.Updater`: extração segura do zip, regra do destino, espera de bloqueadores, retry de IO, troca transacional das pastas do programa (`app`, `web`, `third-party`, `docs`) com rollback, mutex por instalação, registro em "Aplicativos instalados" e o layout do pacote (`scripts/release/pacote-layout.json`, embutido).
+
 ### `Pitstop.Updater`
 
 Helper self-contained do atualizador integrado no Windows. É empacotado em `app/updater/`, copiado para `%TEMP%` antes de o Pitstop fechar e aplica o ZIP oficial com segunda validação de SHA-256, lock por instalação, detecção de bloqueadores, retry, rollback e reinício.
@@ -95,6 +101,7 @@ No pacote final esses arquivos são copiados para a raiz para manter compatibili
 ### `scripts/release/`
 
 - `empacotar.ps1` — empacotamento real;
+- `pacote-layout.json` — definição única do layout do pacote (empacotador, smoke e `Pitstop.Install.Core`);
 - `pitstop-linux.run.sh` — stub do instalador Linux self-extracting.
 
 A raiz mantém `empacotar.ps1` apenas como wrapper compatível.
