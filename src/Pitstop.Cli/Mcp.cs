@@ -186,10 +186,11 @@ public static class Mcp
     {
         var cfg = await LerConfig(http);
         var perfis = cfg["perfis"]?.AsObject() ?? new JsonObject();
-        return JsonSerializer.Serialize(perfis.Select(p => new
+        // perfil de tipo inválido aparece com o erro; os outros listam normalmente
+        return JsonSerializer.Serialize(perfis.Select(p =>
         {
-            nome = p.Key,
-            tipo = Tipos.De(p.Value as JsonObject, p.Key).Id()
+            try { return new JsonObject { ["nome"] = p.Key, ["tipo"] = Tipos.De(p.Value as JsonObject, p.Key).Id() }; }
+            catch (ErroRunner ex) { return new JsonObject { ["nome"] = p.Key, ["tipo"] = null, ["invalido"] = true, ["erro"] = ex.Message }; }
         }));
     }
 

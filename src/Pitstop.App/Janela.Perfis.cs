@@ -15,7 +15,19 @@ sealed partial class Janela
     JsonObject? PerfilCfg(string n) => (cfg["perfis"] as JsonObject)?[n] as JsonObject;
     /// <summary>Tipo do perfil; desconhecido é erro (Carregar recusa o perfis.json antes de chegar aqui).</summary>
     static TipoPerfil TipoDe(JsonObject? p) => Tipos.De(p);
-    TipoPerfil TipoAtual => TipoDe(PerfilCfg(atual));
+    TipoPerfil TipoAtual => ErroAtual == null ? TipoDe(PerfilCfg(atual)) : TipoPerfil.Tomcat;
+    /// <summary>Mensagem de tipo inválido do perfil atual (nulo = perfil normal). Perfil inválido nunca chega aos editores.</summary>
+    string? ErroAtual => atual == "" ? null : Config.ErroTipo(cfg, atual);
+
+    /// <summary>Mostra o aviso de perfil inválido no lugar do editor. true = o perfil atual é inválido.</summary>
+    bool MostrarInvalido()
+    {
+        var erro = ErroAtual;
+        corpo.IsVisible = erro == null;
+        invalido.IsVisible = erro != null;
+        if (erro != null) invalidoTxt.Text = erro;
+        return erro != null;
+    }
 
     static string Base(string? p) => (p ?? "").Split('\\', '/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
     /// <summary>.../v1.2.0/app.war -> v1.2.0</summary>
@@ -29,12 +41,7 @@ sealed partial class Janela
 
     void Carregar(string? sel)
     {
-        try
-        {
-            var lida = Config.Ler();
-            Config.ValidarTiposPerfis(lida);
-            cfg = lida;
-        }
+        try { cfg = Config.Ler(); }
         catch (Exception e) { Aviso("não li o perfis.json: " + e.Message, "err"); return; }
         var nomes = Config.NomesPerfis(cfg).ToList();
         sujo = false;
@@ -54,6 +61,7 @@ sealed partial class Janela
         prefs.Perfil = atual;
         Prefs.Gravar();
         PintarPerfis();
+        if (MostrarInvalido()) { AtualizarStatus(); return; }
         Preencher();
         ConectarLog();
         AtualizarStatus();
@@ -79,6 +87,7 @@ sealed partial class Janela
         sujo = false;
         PintarSujo();
         PintarPerfis();
+        if (MostrarInvalido()) { AtualizarStatus(); return; }
         Preencher();
         ConectarLog();
         AtualizarStatus();
@@ -123,6 +132,14 @@ sealed partial class Janela
         foreach (var (n, (b, ponto, meta, estTxt)) in itensPerfil)
         {
             var p = PerfilCfg(n);
+            if (Config.ErroTipo(cfg, n) != null)
+            {
+                Ui.PintarPonto(ponto, "erro");
+                meta.Text = "inválido · tipo desconhecido: " + (JsonAux.Txt(p, "tipo") ?? "");
+                estTxt.Text = "inválido";
+                b.Classes.Set("sel", n == atual);
+                continue;
+            }
             var t = TipoDe(p);
             var est = EstadoDe(status.FirstOrDefault(s => s.Nome == n));
             Ui.PintarPonto(ponto, est.K);
@@ -144,7 +161,7 @@ sealed partial class Janela
     void PintarCabecalho()
     {
         var p = PerfilCfg(atual);
-        if (p == null) return;
+        if (p == null || ErroAtual != null) return;
         var st = StatusAtual;
         var est = EstadoDe(st);
         var tipo = TipoAtual;
@@ -254,7 +271,7 @@ sealed partial class Janela
 
     async void Executar(string a)
     {
-        if (ocupado || atual == "") return;
+        if (ocupado || atual == "" || ErroAtual != null) return;
         ocupado = true;
         Aviso(NomeAcao[a] + "…", "busy");
         var nome = atual;
@@ -285,7 +302,7 @@ sealed partial class Janela
 
     void MarcarSujo()
     {
-        if (preenchendo || atual == "") return;
+        if (preenchendo || atual == "" || ErroAtual != null) return;
         var alterado = true;
         try { alterado = !JsonNode.DeepEquals(Coletar(), PerfilCfg(atual)); }
         catch { /* enquanto o usuário digita um valor incompleto, continua pendente */ }
@@ -299,7 +316,7 @@ sealed partial class Janela
     /// <summary>Grava o perfil atual (validação + conferência de versão do perfis.json). Erro = exceção.</summary>
     void Salvar()
     {
-        if (atual == "") return;
+        if (atual == "" || ErroAtual != null) return;
         var p = Coletar();
         Validar(p);
         var anterior = Perfis[atual];
@@ -507,11 +524,12 @@ sealed partial class Janela
             mi.Click += (_, _) => a();
             m.Items.Add(mi);
         }
+        var invalidoAtual = ErroAtual != null;
         Item("Salvar agora", SalvarComAviso, atual != "" && sujo);
-        if (TipoAtual.Info().TemBuild) Item("Build completo", () => Executar("build"), livre);
-        if (TipoAtual.Info().TemSync) Item("Sincronizar agora", () => Executar("sync"), !est.Build);
+        if (!invalidoAtual && TipoAtual.Info().TemBuild) Item("Build completo", () => Executar("build"), livre);
+        if (!invalidoAtual && TipoAtual.Info().TemSync) Item("Sincronizar agora", () => Executar("sync"), !est.Build);
         Item(livre ? "Renomear perfil" : "Renomear perfil (pare antes)", () => _ = Renomear(), livre && atual != "");
-        Item("Duplicar perfil", () => _ = Duplicar(), atual != "");
+        Item("Duplicar perfil", () => _ = Duplicar(), atual != "" && !invalidoAtual);
         Item("Recarregar do disco (F5)", Recarregar);
         m.Items.Add(new Separator());
         Item("Abrir a tela web", () => Proc.AbrirUrl("http://localhost:" + Instancia.Porta + "/"));

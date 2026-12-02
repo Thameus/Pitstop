@@ -86,6 +86,7 @@ static class Cli
                 {
                     nome = s.Nome,
                     tipo = s.Tipo,
+                    erro = s.Erro,
                     porta = s.Porta,
                     portaDebug = s.PortaDebug,
                     emUso = s.EmUso,
@@ -101,6 +102,7 @@ static class Cli
             }
             foreach (var s in status)
             {
+                if (s.Erro != null) { Console.WriteLine("INVÁLIDO  " + s.Nome + "  " + s.Erro); continue; }
                 var motivo = s.Execucao?.Motivo ?? s.Ultimo?.Motivo;
                 Console.WriteLine((s.EmUso ? "NO AR " : "parado") + "  " + s.Nome +
                     s.Info.Tipo switch

@@ -196,6 +196,11 @@ details summary{cursor:pointer;font-size:12px;color:var(--mut);width:max-content
 /* aviso */
 #msg{position:fixed;right:24px;bottom:24px;z-index:9;max-width:520px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surf);box-shadow:var(--sombra);font-size:14px;display:flex;align-items:center;gap:10px}
 #msg:empty{display:none}
+body.invalido .corpo{display:none}
+#invalidoBox[hidden]{display:none}
+#invalidoBox{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:680px;margin:0 auto;padding:40px;gap:12px}
+#invalidoBox h1{font-size:28px;letter-spacing:-.02em;margin:0}
+#invalidoBox p{color:var(--mut);line-height:1.6;margin:0}
 #vazio{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:680px;margin:0 auto;padding:40px}
 #vazio h1{font-size:28px;letter-spacing:-.02em;margin:0 0 10px}
 #vazio p{color:var(--mut);line-height:1.6;margin:0}
@@ -524,6 +529,12 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
   </main>
+  <section id="invalidoBox" hidden>
+    <h1>Perfil inválido</h1>
+    <p id="invalidoTxt"></p>
+    <p>Corrija o tipo no perfis.json ou exclua o perfil aqui (a versão anterior fica em perfis.json.bak).</p>
+    <div><button class="btn perigo" id="delInvalido" type="button">Excluir perfil</button></div>
+  </section>
   <section id="vazio" hidden>
     <h1>Crie seu primeiro perfil</h1>
     <p>Um perfil é uma coisa que o Pitstop sobe e para: um Tomcat com os wars dos seus projetos, uma aplicação Java com main,
@@ -702,13 +713,10 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pintarTema
 
 // ------------------------------------------------ carga
 async function carregar(sel) {
-  const lida = await api('GET', '/api/cfg');
-  Object.entries(lida.perfis).forEach(([n, p]) => {
-    if (p.tipo && !TIPOS[p.tipo]) throw new Error('perfil ' + n + ': tipo de perfil desconhecido: "' + p.tipo + '" (válidos: ' + Object.keys(TIPOS).join(', ') + ')');
-  });
-  cfg = lida;
+  cfg = await api('GET', '/api/cfg');
   const nomes = Object.keys(cfg.perfis);
   document.body.classList.toggle('semPerfis', !nomes.length);
+  document.body.classList.remove('invalido'); $('#invalidoBox').hidden = true;
   $('#vazio').hidden = nomes.length > 0;
   if (!nomes.length) {
     atual = null; sujo = false; pintarSujo();
@@ -720,6 +728,7 @@ async function carregar(sel) {
   atual = pref && cfg.perfis[pref] ? pref : nomes[0];
   sujo = false; pintarSujo();
   pintarPerfis();
+  if (mostrarInvalido()) { atualizarStatus(); return; }
   preencher();
   conectarLog();
   atualizarStatus();
@@ -764,6 +773,16 @@ const tipoDe = p => {
 const portaDe = p => p.porta || TIPOS[tipoDe(p)].porta;
 const portaDebugDe = p => p.portaDebug || TIPOS[tipoDe(p)].portaDebug;
 const shutdownDe = p => p.portaShutdown || portaDe(p) - TIPOS[tipoDe(p)].shutdownDelta;
+// perfil de tipo desconhecido (perfis.json editado à mão): vira "inválido" só ele, sem abrir o editor de tipo nenhum
+const erroTipo = p => p && p.tipo && !TIPOS[p.tipo]
+  ? 'tipo de perfil desconhecido: "' + p.tipo + '" (válidos: ' + Object.keys(TIPOS).join(', ') + ')' : null;
+function mostrarInvalido() {
+  const erro = atual ? erroTipo(cfg.perfis[atual]) : null;
+  document.body.classList.toggle('invalido', !!erro);
+  $('#invalidoBox').hidden = !erro;
+  if (erro) { $('#invalidoTxt').textContent = 'perfil ' + atual + ': ' + erro; if (fonte) { fonte.close(); fonte = null; } }
+  return !!erro;
+}
 async function carregarTipos() {
   TIPOS = Object.fromEntries((await api('GET', '/api/tipos')).tipos.map(t => [t.id, t]));
   const por = (lista, chave) => Object.values(TIPOS).filter(t => t[lista].includes(chave)).map(t => t.id).join(' ');
@@ -870,6 +889,7 @@ $('.abas').addEventListener('keydown', e => {
 // ------------------------------------------------ perfis (lateral) e estado
 function estadoDe(st) {
   if (!st) return { k: 'parado', txt: 'parado', pill: 'Parado' };
+  if (st.erro) return { k: 'erro', txt: 'inválido', pill: 'Perfil inválido · ' + st.erro };
   const e = st.execucao;
   if (e) {
     if (e.falha) return { k: 'erro', txt: 'falha', pill: 'Falha · ' + e.linhaFalha, rodando: true };
@@ -904,6 +924,15 @@ function pintarPerfis() {
     b.className = 'perfil';
     b.type = 'button';
     if (n === atual) b.setAttribute('aria-current', 'page');
+    if (erroTipo(p)) {
+      const bi = document.createElement('button');
+      bi.className = 'perfil'; bi.type = 'button';
+      if (n === atual) bi.setAttribute('aria-current', 'page');
+      bi.innerHTML = `<i class="dot k-erro"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc('inválido · tipo desconhecido: ' + p.tipo)}</span></span><span class="est">inválido</span>`;
+      bi.onclick = () => selecionar(n);
+      nav.appendChild(bi);
+      return;
+    }
     const t = tipoDe(p);
     const meta = t === 'java' ? 'app Java' : t === 'npm' ? 'npm · :' + portaDe(p)
       : t === 'zip' ? 'pacote · ' + (versaoDe(p.pacote) || 'Java')
@@ -921,7 +950,9 @@ async function selecionar(n) {
   }
   atual = n; lsSet('pit.perfil', atual);
   sujo = false; pintarSujo();
-  pintarPerfis(); preencher(); conectarLog(); atualizarStatus();
+  pintarPerfis();
+  if (mostrarInvalido()) { atualizarStatus(); return; }
+  preencher(); conectarLog(); atualizarStatus();
 }
 function memoriaTexto(st) {
   const e = st && st.execucao;
@@ -932,7 +963,7 @@ function memoriaTexto(st) {
 }
 function comRam(t) { return t ? ' · ' + t : ''; }
 function pintarCabecalho() {
-  if (!atual || !cfg.perfis[atual]) return;
+  if (!atual || !cfg.perfis[atual] || erroTipo(cfg.perfis[atual])) return;
   const p = cfg.perfis[atual];
   const st = statusTodos.find(s => s.nome === atual);
   const est = estadoDe(st);
@@ -1181,7 +1212,7 @@ function validar(p) {
   if (new Set(ctx.map(c => c.replace(/^\/+|\/+$/g, '').replace(/\//g, '#').toLowerCase())).size !== ctx.length) throw new Error('dois artefatos marcados com o mesmo contexto');
 }
 async function salvar() {
-  if (!atual) return;
+  if (!atual || erroTipo(cfg.perfis[atual])) return;
   const p = coletar();
   validar(p);
   cfg.perfis[atual] = p;
@@ -1194,7 +1225,7 @@ async function salvar() {
 }
 
 // edição pendente: "Salvar" aparece no cabeçalho; trocar de perfil salva antes
-function marcarSujo() { if (!sujo) { sujo = true; pintarSujo(); } }
+function marcarSujo() { if (!sujo && !(atual && erroTipo(cfg.perfis[atual]))) { sujo = true; pintarSujo(); } }
 function pintarSujo() { $('#salvar').classList.toggle('oculto', !sujo); }
 const editou = e => { if (e.target.id !== 'todos') marcarSujo(); };   // "mostrar sem war" é só filtro de tela
 $$('.painel:not(#p-log)').forEach(p => { p.addEventListener('input', editou); p.addEventListener('change', editou); });
@@ -1717,6 +1748,7 @@ async function renomear() {
 }
 $('#ren').onclick = renomear;
 $('#nome').ondblclick = renomear;
+$('#delInvalido').onclick = () => $('#del').onclick();
 $('#del').onclick = async () => {
   fecharMais();
   const alvo = atual;
@@ -1762,10 +1794,16 @@ $('#vazioAjustes').onclick = abrirAjustes;
 (async () => {
   $('#endereco').textContent = 'v3 · ' + location.host;
   pintarTema();
-  await carregarTipos();
+  const tiposOk = await carregarTipos().then(() => true, e => {
+    msg('não consegui o catálogo de tipos (/api/tipos): ' + e.message + ' — tentando de novo', 'err');
+    return false;
+  });
   api('GET', '/api/tomcats').then(l => $('#tomcats').innerHTML = l.map(t => `<option value="${esc(t)}">`).join('')).catch(() => {});
   // A descoberta dos projetos acontece ao abrir um perfil Tomcat, sem bloquear os demais tipos.
-  await carregar();
+  if (tiposOk) await carregar();
+  else {
+    const tentar = setInterval(() => carregarTipos().then(() => { clearInterval(tentar); msg('catálogo de tipos carregado', 'on'); return carregar(); }, () => {}), 3000);
+  }
   api('GET', '/api/ajustes').then(a => { if (a.primeiraVez) abrirAjustes(); }).catch(() => {});
   setInterval(atualizarStatus, 3000);
 })().catch(e => msg(e.message, 'err'));

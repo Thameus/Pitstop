@@ -56,6 +56,8 @@ sealed partial class Janela : Window
     string abaAtual = "log";
     Control corpo = null!;
     Control vazio = null!;
+    Control invalido = null!;
+    TextBlock invalidoTxt = null!;
 
     // avisos e véu do diálogo
     readonly Border toast = new()
@@ -132,7 +134,8 @@ sealed partial class Janela : Window
         principal.Children.Add(MontarLado());
         corpo = MontarCorpo();
         vazio = MontarVazio();
-        var direita = new Grid { Children = { corpo, vazio } };
+        invalido = MontarInvalido();
+        var direita = new Grid { Children = { corpo, vazio, invalido } };
         Grid.SetColumn(direita, 1);
         principal.Children.Add(direita);
         raiz.Children.Add(principal);
@@ -247,6 +250,23 @@ sealed partial class Janela : Window
         dock.Children.Add(topo);
         dock.Children.Add(paineis);
         return dock;
+    }
+
+    /// <summary>Perfil de tipo inválido: só a mensagem e a exclusão, sem abrir o editor de nenhum tipo.</summary>
+    Control MontarInvalido()
+    {
+        invalidoTxt = Ui.Paragrafo("", 14);
+        var excluir = new Button { Content = "Excluir perfil", HorizontalAlignment = HorizontalAlignment.Left };
+        excluir.Classes.Add("b");
+        excluir.Click += (_, _) => _ = Excluir();
+        var sp = new StackPanel { MaxWidth = 720, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(40) };
+        sp.Children.Add(new TextBlock { Text = "Perfil inválido", FontSize = 28, FontWeight = FontWeight.SemiBold }.Res(TextBlock.ForegroundProperty, "Fg"));
+        sp.Children.Add(invalidoTxt);
+        sp.Children.Add(Ui.Paragrafo("Corrija o tipo no perfis.json ou exclua o perfil aqui (a versão anterior fica em perfis.json.bak).", 12));
+        sp.Children.Add(excluir);
+        var host = new Grid { IsVisible = false };
+        host.Children.Add(sp);
+        return host;
     }
 
     /// <summary>Sem perfis (primeira vez): cartões grandes com os tipos, no lugar do corpo.</summary>
@@ -425,6 +445,7 @@ sealed partial class Janela : Window
     static Estado EstadoDe(StatusPerfil? st)
     {
         if (st == null) return new("parado", "parado", "Parado");
+        if (st.Erro != null) return new("erro", "inválido", "Perfil inválido · " + st.Erro);
         if (st.Execucao is { } e)
         {
             if (e.Falha) return new("erro", "falha", "Falha · " + e.LinhaFalha, Rodando: true);

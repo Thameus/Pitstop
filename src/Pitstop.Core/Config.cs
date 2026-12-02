@@ -267,6 +267,17 @@ public static class Config
             if (node is JsonObject p) _ = Tipos.De(p, nome);
     }
 
+    /// <summary>Erro do tipo do perfil (nomeia o perfil e o tipo), ou nulo se o tipo vale. Não lê o resto do perfil.</summary>
+    public static string? ErroTipo(JsonObject cfg, string nome)
+    {
+        if ((cfg["perfis"] as JsonObject)?[nome] is not JsonObject p) return null;
+        try { _ = Tipos.De(p, nome); return null; }
+        catch (ErroRunner e) { return e.Message; }
+    }
+
+    /// <summary>Como <see cref="LerPerfil"/>, mas nulo quando o tipo é inválido (remover/renomear não dependem dele).</summary>
+    public static Perfil? LerPerfilOuNulo(JsonObject cfg, string nome) => ErroTipo(cfg, nome) == null ? LerPerfil(cfg, nome) : null;
+
     static void ValidarPerfisComando(JsonObject cfg)
     {
         if (cfg["perfis"] is not JsonObject perfis) return;

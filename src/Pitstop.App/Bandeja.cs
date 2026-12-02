@@ -118,6 +118,7 @@ sealed class Bandeja
 
     public static string EstadoPerfil(StatusPerfil p)
     {
+        if (p.Erro != null) return "erro";
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "erro";
@@ -130,6 +131,7 @@ sealed class Bandeja
 
     static string TextoEstado(StatusPerfil p)
     {
+        if (p.Erro != null) return "inválido: " + p.Erro;
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "falha: " + e.LinhaFalha;
@@ -276,6 +278,8 @@ sealed class Bandeja
     /// <summary>Perfil com o estado no texto; as ações ficam no submenu, habilitadas conforme o estado.</summary>
     NativeMenuItem ItemPerfil(StatusPerfil p)
     {
+        if (p.Erro != null)
+            return new NativeMenuItem(p.Nome + "  —  perfil inválido") { Icon = Ponto("erro"), IsEnabled = false };
         var e = p.Execucao;
         var livre = e == null && !p.EmUso;
         var build = e is { Tipo: "build" };

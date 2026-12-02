@@ -79,6 +79,8 @@ public sealed class StatusPerfil
     /// <summary>Registro do tipo do perfil (só em memória: a API HTTP continua com <see cref="Tipo"/>).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public InfoTipo Info { get; init; } = TipoPerfil.Tomcat.Info();
+    /// <summary>Perfil inválido (ex.: tipo desconhecido no perfis.json): a mensagem; nulo = perfil normal.</summary>
+    public string? Erro { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool EhJava => Info.EhJava;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -623,7 +625,14 @@ public sealed class Runner
         var cfg = Config.Ler();
         foreach (var nome in Config.NomesPerfis(cfg))
         {
-            var p = Config.LerPerfil(cfg, nome);
+            Perfil p;
+            try { p = Config.LerPerfil(cfg, nome); }
+            catch (ErroRunner ex)
+            {
+                Log(nome, "[pit] ERRO perfil inválido, início automático ignorado: " + ex.Message);
+                Console.Error.WriteLine("[pit] perfil " + nome + " inválido, início automático ignorado: " + ex.Message);
+                continue;
+            }
             if (!p.EhComando || !p.AutoIniciar) continue;
             try { await Iniciar(nome, false).ConfigureAwait(false); }
             catch (Exception ex) { Log(nome, "[pit] ERRO início automático: " + ex.Message); }
@@ -1648,7 +1657,10 @@ public sealed class Runner
         var tomcats = new Lazy<IReadOnlyList<So.ProcessoTomcat>>(So.ListarProcessosTomcat);
         var itens = await Task.WhenAll(Config.NomesPerfis(cfg).Select(async nome =>
         {
-            var p = Config.LerPerfil(cfg, nome);
+            Perfil p;
+            // um perfil inválido (ex.: tipo desconhecido) aparece como inválido, sem derrubar a lista dos outros
+            try { p = Config.LerPerfil(cfg, nome); }
+            catch (ErroRunner ex) { return new StatusPerfil { Nome = nome, Tipo = "invalido", Erro = ex.Message }; }
             var e = Em(nome);
             StatusExecucao? exec;
             Ultimo? u;
@@ -1787,17 +1799,17 @@ public sealed class Runner
         novo = novo.Trim();
         if (!Config.NomeValido(novo)) throw new ErroRunner("nome inválido: use até 64 letras/números e - . _, sem ponto no início/fim");
         if (novo == nome) return new ResultadoAcao();
-        var p = Config.LerPerfil(Config.Ler(), nome);
+        var p = Config.LerPerfilOuNulo(Config.Ler(), nome);   // perfil de tipo inválido também pode ser renomeado
         var res = Reservar(nome, "renomear", "pare o " + nome + " antes de renomear");
         try
         {
-            if (PidArquivo.ResolverPrincipal(p) is { } r)
+            if (p != null && PidArquivo.ResolverPrincipal(p) is { } r)
                 throw new ErroRunner("pare o " + nome + " antes de renomear (rodando fora desta tela, pid " + r.Pid + ")");
             if (string.IsNullOrWhiteSpace(versao))
                 throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
             Config.Renomear(nome, novo, versao);
-            var q = Config.LerPerfil(Config.Ler(), novo);
-            foreach (var (de, para) in new[] { (p.Base, q.Base), (p.Cache, q.Cache) }.Distinct())
+            var q = Config.LerPerfilOuNulo(Config.Ler(), novo);
+            foreach (var (de, para) in p == null || q == null ? [] : new[] { (p.Base, q.Base), (p.Cache, q.Cache) }.Distinct())
             {
                 if (de == "" || de == para || !Directory.Exists(de)) continue;
                 if (Directory.Exists(para)) { Log(nome, "[pit] renomear: " + para + " já existe, " + de + " ficou onde estava"); continue; }
@@ -1848,11 +1860,12 @@ public sealed class Runner
     public ResultadoAcao Remover(string nome, string? versao = null, bool apagarBase = false)
     {
         var cfg = Config.Ler();
-        var p = Config.LerPerfil(cfg, nome);
+        if ((cfg["perfis"] as System.Text.Json.Nodes.JsonObject)?[nome] == null) throw new ErroRunner("perfil não existe: " + nome);
+        var p = Config.LerPerfilOuNulo(cfg, nome);   // perfil de tipo inválido também pode ser removido
         var res = Reservar(nome, "remover", "pare o " + nome + " antes de removê-lo");
         try
         {
-            if (PidArquivo.ResolverPrincipal(p) is { } r)
+            if (p != null && PidArquivo.ResolverPrincipal(p) is { } r)
                 throw new ErroRunner("pare o " + nome + " antes de removê-lo (rodando fora desta tela, pid " + r.Pid + ")");
 
             string? pastaBase = null;

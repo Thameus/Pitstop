@@ -867,7 +867,7 @@ sealed partial class Janela
     void PintarStatusPaineis()
     {
         var st = StatusAtual;
-        if (st == null || !st.Info.EhTomcat) return;
+        if (st == null || st.Erro != null || !st.Info.EhTomcat) return;
         if (TipoAtual == TipoPerfil.War)
         {
             foreach (var c in cartoesWar)

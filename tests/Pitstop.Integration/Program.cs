@@ -1361,6 +1361,42 @@ try
         }
 
         Console.WriteLine("OK #36 CLI pit remover/remove, opção --apagar-base/-b, recusa no ar, proteção contra traversal/symlink, API HTTP e schema MCP");
+
+        // #83: perfil de tipo desconhecido no meio de dois bons não derruba status, início automático nem remoção
+        {
+            var autoAntes = Environment.GetEnvironmentVariable("PIT_SEM_AUTOSTART");
+            Environment.SetEnvironmentVariable("PIT_SEM_AUTOSTART", null);
+            File.WriteAllText(Config.Arquivo, """{"perfis":{"bom-a":{"tipo":"comando","comando":"echo a","autoIniciar":true},"ruim":{"tipo":"Tomcat"},"bom-b":{"tipo":"npm","pasta":"x"}}}""");
+            try
+            {
+                var runner83 = new Runner();
+                var st83 = await runner83.Status();
+                var ruim83 = st83.Single(s => s.Nome == "ruim");
+                Checar(st83.Count == 3 && ruim83.Erro!.Contains("Tomcat", StringComparison.Ordinal) && ruim83.Erro.Contains("ruim", StringComparison.Ordinal)
+                    && st83.Where(s => s.Nome != "ruim").All(s => s.Erro == null && s.Info != null), "#83 Status: bons normais, ruim com erro");
+                var json83 = JsonAux.Serializar(st83);
+                Checar(json83.Contains("\"erro\":", StringComparison.Ordinal) && json83.Contains("\"nome\":\"bom-b\",\"tipo\":\"npm\"", StringComparison.Ordinal), "#83 JSON do status mantém os campos e acrescenta erro: " + json83);
+                var cli83 = await ExecutarCli("status");
+                Checar(cli83.Codigo == 0 && cli83.Stdout.Contains("INVÁLIDO  ruim", StringComparison.Ordinal) && cli83.Stdout.Contains("bom-a", StringComparison.Ordinal)
+                    && cli83.Stdout.Contains("bom-b", StringComparison.Ordinal), "#83 pit status lista os bons e marca o ruim: " + cli83.Stdout + cli83.Stderr);
+                await runner83.IniciarAutomaticos();
+                var subiu83 = await EsperarAsync(async () =>
+                {
+                    var a = (await runner83.Status()).Single(s => s.Nome == "bom-a");
+                    return a.Execucao != null || a.Ultimo != null;
+                }, timeoutMs: 15000);
+                Checar(subiu83, "#83 IniciarAutomaticos deve subir o bom mesmo com um perfil ruim");
+                await runner83.Parar("bom-a");
+                var erroGravar83 = "";
+                try { var c83 = Config.Ler(); Config.Gravar(c83); } catch (ErroRunner e) { erroGravar83 = e.Message; }
+                Checar(erroGravar83.Contains("ruim", StringComparison.Ordinal) && erroGravar83.Contains("Tomcat", StringComparison.Ordinal), "#83 Gravar nomeia perfil e tipo");
+                var rem83 = await ExecutarCli("remover", "ruim");
+                Checar(rem83.Codigo == 0 && !Config.NomesPerfis(Config.Ler()).Contains("ruim") && Config.NomesPerfis(Config.Ler()).Count() == 2,
+                    "#83 pit remover remove o perfil de tipo inválido: " + rem83.Stdout + rem83.Stderr);
+                Console.WriteLine("OK #83 perfil de tipo inválido isolado: status, pit status, início automático, Gravar e pit remover");
+            }
+            finally { Environment.SetEnvironmentVariable("PIT_SEM_AUTOSTART", autoAntes); }
+        }
     }
 
     // #83: registro único de tipos de perfil (padrões, capacidades, pasta de ferramenta, tipo desconhecido)
