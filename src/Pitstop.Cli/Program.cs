@@ -12,7 +12,7 @@ using Pitstop.Cli;
 //   pit logs <perfil>                               último log persistido de Comando ou Tomcat
 //   pit build <perfil> [--forcar|-f] [--reiniciar|-r] build dos artefatos ativos (recusa se no ar)
 //   pit sync <perfil>                               copia estáticos/classes para a pasta explodida
-//   pit remover|remove <perfil>                     remove só a configuração em perfis.json (recusa se no ar)
+//   pit remover|remove <perfil> [--apagar-base|-b]  remove o perfil (recusa se no ar; por padrão mantém bases/<perfil>)
 //   pit status [--json]                             perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
 //   pit projetos                                    repositórios e módulos war encontrados
 //   pit ajustes                                     ajustes globais (.env) e caminhos
@@ -132,7 +132,17 @@ static class Cli
         if (nome == null) throw new ErroRunner($"informe o perfil. Ex.: pit {cmd} meu-tomcat");
         if (cmd is "remover" or "remove")
         {
-            await Task.Run(() => runner.Remover(nome, Config.Versao()));
+            var flagDesconhecida = argv.Skip(1).FirstOrDefault(a =>
+                a.StartsWith('-') && a is not ("--apagar-base" or "--com-base" or "-b"));
+            if (flagDesconhecida != null)
+                throw new ErroRunner($"opção desconhecida para {cmd}: {flagDesconhecida}. Use 'pit --help' para ver as opções disponíveis.");
+            var apagarBase = Flag("--apagar-base") || Flag("--com-base") || Flag("-b");
+            var resultado = await Task.Run(() => runner.Remover(nome, Config.Versao(), apagarBase));
+            Console.WriteLine($"[pit] perfil '{nome}' removido com sucesso.");
+            if (resultado.BaseApagada != null)
+                Console.WriteLine($"[pit] pasta da base apagada: {resultado.BaseApagada}");
+            else if (apagarBase)
+                Console.WriteLine("[pit] pasta da base não existia no disco.");
             return 0;
         }
         var p = Config.LerPerfil(Config.Ler(), nome);
@@ -329,7 +339,7 @@ static class Cli
           logs <perfil>                                  último log persistido de Comando ou Tomcat
           build <perfil> [--forcar|-f] [--reiniciar|-r]  build dos artefatos ativos (recusa se no ar)
           sync <perfil>                                  copia estáticos/classes para a pasta explodida
-          remover|remove <perfil>                        remove só a configuração (não apaga base/cache/dados)
+          remover|remove <perfil> [--apagar-base|-b]     remove o perfil (por padrão mantém bases/<perfil>; com a opção apaga a base)
           status [--json]                                perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
           projetos                                       repositórios e módulos war encontrados
           ajustes                                        ajustes globais (.env) e onde ficam os arquivos

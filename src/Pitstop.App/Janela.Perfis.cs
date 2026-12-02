@@ -500,9 +500,12 @@ sealed partial class Janela
         var alvo = atual;
         if (alvo == "") return;
         var ok = await ComVeu(() => Dialogo.Confirmar(this, "Excluir " + alvo + "?",
-            "Sai do perfis.json (a versão anterior fica em perfis.json.bak). A pasta da base não é apagada.", "Excluir perfil", () =>
+            "Sai do perfis.json (a versão anterior fica em perfis.json.bak). Por padrão a pasta da base é mantida.",
+            "Excluir perfil",
+            "Apagar também a pasta da base (bases/" + alvo + ")",
+            apagarBase =>
             {
-                runner.Remover(alvo, JsonAux.Txt(cfg, "_versao"));
+                runner.Remover(alvo, JsonAux.Txt(cfg, "_versao"), apagarBase);
             }));
         if (!ok) return;
         sujo = false;

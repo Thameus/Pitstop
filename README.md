@@ -286,7 +286,8 @@ pit logs <perfil>                              último log persistido de Comando
 pit build <perfil> [--forcar|-f] [--reiniciar|-r]
                                                build dos artefatos ativos (recusa se no ar)
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida
-pit remover|remove <perfil>                    remove só a configuração em perfis.json (recusa se no ar)
+pit remover|remove <perfil> [--apagar-base|-b]
+                                               remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
 pit status [--json]                            perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
 pit projetos                                   repositórios Maven e módulos WAR encontrados
 pit ajustes                                    caminhos e ajustes globais (.env)
@@ -296,7 +297,7 @@ pit version|-v|--version                       versão instalada do Pitstop
 pit -h|--help                                  ajuda completa
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove apenas a entrada em `config/perfis.json` sem apagar `bases/` ou `cache/`.
+As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
 
 ## Segurança
 

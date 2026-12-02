@@ -125,7 +125,8 @@ pit logs <perfil>                              exibe o último log persistido (C
 pit build <perfil> [--forcar|-f] [--reiniciar|-r]
                                                executa o build dos artefatos ativos (recusa se no ar)
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida (Tomcat)
-pit remover|remove <perfil>                    remove só a configuração em perfis.json (recusa se no ar)
+pit remover|remove <perfil> [--apagar-base|-b]
+                                               remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
 pit status [--json]                            lista perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
 pit projetos                                   lista repositórios Maven e módulos WAR encontrados
 pit ajustes                                    exibe caminhos e ajustes globais (.env)
@@ -139,7 +140,7 @@ Notas rápidas:
 
 - `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
 - No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
-- `pit remover <perfil>` remove apenas a entrada em `config/perfis.json` e **não apaga** `bases/`, `cache/` nem dados locais.
+- `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
 - Ações como Build, Debug e Sync aparecem apenas em tipos de perfil que suportam essas operações.
 
 ## Qual pasta `conf` vale em cada perfil

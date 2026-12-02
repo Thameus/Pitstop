@@ -38,7 +38,7 @@ try {
     }
     foreach ($esperado in @(
         'ui', 'up|start', 'down|stop --todos', 'restart', 'logs',
-        'build', '--forcar|-f', '--reiniciar|-r', 'sync', 'remover',
+        'build', '--forcar|-f', '--reiniciar|-r', 'sync', 'remover', '--apagar-base|-b',
         'status [--json]', 'projetos', 'ajustes', 'capabilities', 'mcp', '--version'
     )) {
         if ($helpOut.IndexOf($esperado, [StringComparison]::Ordinal) -lt 0) {
