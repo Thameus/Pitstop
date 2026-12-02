@@ -16,7 +16,7 @@ static class Program
     {
         var auto = args.Any(a => a.Equals("--auto", StringComparison.OrdinalIgnoreCase));
         var i = Array.FindIndex(args, a => a.Equals("--porta", StringComparison.OrdinalIgnoreCase));
-        var porta = i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var n) ? n : Env.Num("RUNNER_PORTA", 9999);
+        var porta = i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var n) ? n : Ajustes.Porta;
 
         // instância única por porta (Mutex com nome vale entre processos no Windows e no Linux)
         using var mutex = new Mutex(true, "PitstopApp-" + porta, out var novo);

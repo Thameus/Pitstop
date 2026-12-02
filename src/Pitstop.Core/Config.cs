@@ -30,13 +30,15 @@ public sealed class Artefato
 public sealed class Perfil
 {
     public string Nome { get; init; } = "";
-    public string Tipo { get; init; } = "tomcat";
-    public bool EhTomcat => Tipo is "tomcat" or "war";
-    public bool EhJava => Tipo is "java" or "zip";
-    public bool EhNpm => Tipo == "npm";
-    public bool EhComando => Tipo == "comando";
-    public bool EhWar => Tipo == "war";
-    public bool EhZip => Tipo == "zip";
+    public TipoPerfil Tipo { get; init; } = TipoPerfil.Tomcat;
+    /// <summary>Registro do tipo (nomes, padrões, ações aceitas).</summary>
+    public InfoTipo Info => Tipo.Info();
+    public bool EhTomcat => Info.EhTomcat;
+    public bool EhJava => Info.EhJava;
+    public bool EhNpm => Tipo == TipoPerfil.Npm;
+    public bool EhComando => Tipo == TipoPerfil.Comando;
+    public bool EhWar => Tipo == TipoPerfil.War;
+    public bool EhZip => Tipo == TipoPerfil.Zip;
 
     // Tomcat
     public string? Home { get; init; }
@@ -120,8 +122,8 @@ public static class Config
     public static readonly string Arquivo =
         Path.GetFullPath(Path.Combine(Raiz.Dir, Env.Txt("PERFIS_ARQUIVO", "config/perfis.json")));
     public static readonly int LogMax = Env.Num("LOG_MAX_LINHAS", 5000);
-    public static readonly int StopTimeout = Env.Num("STOP_TIMEOUT_SEG", 20);
-    public static readonly string MavenArgs = Env.Txt("MAVEN_ARGS", "-B -ntp package -DskipTests");
+    public static readonly int StopTimeout = Env.Num("STOP_TIMEOUT_SEG", Ajustes.StopTimeoutPadrao);
+    public static readonly string MavenArgs = Env.Txt("MAVEN_ARGS", Ajustes.MavenArgsPadrao);
     public static readonly int ReplayMax = Env.Num("LOG_REPLAY_LINHAS", 1500);
 
     static readonly (string Chave, string Env)[] GlobaisEnv =
@@ -208,6 +210,7 @@ public static class Config
     {
         if (cfg is not JsonObject obj || obj["perfis"] is null) throw new ErroRunner("config inválida: falta \"perfis\"");
         ValidarNomesPerfis(obj);
+        ValidarTiposPerfis(obj);
         ValidarPerfisComando(obj);
         ValidarAutoParada(obj);
         var lida = JsonAux.Txt(obj, "_versao")
@@ -256,11 +259,30 @@ public static class Config
                 throw new ErroRunner("nome de perfil inválido: " + nome + " (use até 64 letras/números e - . _, sem ponto no início/fim)");
     }
 
+    /// <summary>Tipo desconhecido no perfil é erro claro (antes virava Tomcat em silêncio).</summary>
+    public static void ValidarTiposPerfis(JsonObject cfg)
+    {
+        if (cfg["perfis"] is not JsonObject perfis) return;
+        foreach (var (nome, node) in perfis)
+            if (node is JsonObject p) _ = Tipos.De(p, nome);
+    }
+
+    /// <summary>Erro do tipo do perfil (nomeia o perfil e o tipo), ou nulo se o tipo vale. Não lê o resto do perfil.</summary>
+    public static string? ErroTipo(JsonObject cfg, string nome)
+    {
+        if ((cfg["perfis"] as JsonObject)?[nome] is not JsonObject p) return null;
+        try { _ = Tipos.De(p, nome); return null; }
+        catch (ErroRunner e) { return e.Message; }
+    }
+
+    /// <summary>Como <see cref="LerPerfil"/>, mas nulo quando o tipo é inválido (remover/renomear não dependem dele).</summary>
+    public static Perfil? LerPerfilOuNulo(JsonObject cfg, string nome) => ErroTipo(cfg, nome) == null ? LerPerfil(cfg, nome) : null;
+
     static void ValidarPerfisComando(JsonObject cfg)
     {
         if (cfg["perfis"] is not JsonObject perfis) return;
         foreach (var (nome, node) in perfis)
-            if (node is JsonObject p && JsonAux.Txt(p, "tipo") == "comando")
+            if (node is JsonObject p && Tipos.De(p, nome) == TipoPerfil.Comando)
                 ComandoApp.Validar(PerfilComando(cfg, nome, p));
     }
 
@@ -379,33 +401,34 @@ public static class Config
     public static Perfil LerPerfil(JsonObject cfg, string nome)
     {
         if ((cfg["perfis"] as JsonObject)?[nome] is not JsonObject p) throw new ErroRunner("perfil não existe: " + nome);
-        var tipo = JsonAux.Txt(p, "tipo");
+        var tipo = Tipos.De(p, nome);
         switch (tipo)
         {
-            case "java": return PerfilJava(cfg, nome, p);
-            case "zip": return PerfilZip(cfg, nome, p);
-            case "npm": return PerfilNpm(cfg, nome, p);
-            case "comando": return PerfilComando(cfg, nome, p);
+            case TipoPerfil.Java: return PerfilJava(cfg, nome, p);
+            case TipoPerfil.Zip: return PerfilZip(cfg, nome, p);
+            case TipoPerfil.Npm: return PerfilNpm(cfg, nome, p);
+            case TipoPerfil.Comando: return PerfilComando(cfg, nome, p);
         }
-        var war = tipo == "war";
+        var info = tipo.Info();
+        var war = tipo == TipoPerfil.War;
         var cache = Path.Combine(Raiz.Dir, "cache", nome);
-        var porta = JsonAux.Num(p, "porta") ?? 8080;
-        var home = JsonAux.Txt(p, "tomcatHome") ?? JsonAux.Txt(cfg, "tomcatHome");
+        var porta = info.PortaOu(JsonAux.Num(p, "porta"));
+        var home = TomcatHome(cfg, p);
         var todos = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
             .Select(a => war ? LerWar(a, cache) : LerArtefato(a)).ToList();
         return new Perfil
         {
             Nome = nome,
-            Tipo = war ? "war" : "tomcat",
+            Tipo = tipo,
             Cache = cache,
             Home = home,
-            JavaHome = JsonAux.Txt(p, "javaHome") ?? JsonAux.Txt(cfg, "javaHome") ?? Environment.GetEnvironmentVariable("JAVA_HOME"),
-            MavenHome = JsonAux.Txt(p, "mavenHome") ?? JsonAux.Txt(cfg, "mavenHome"),
+            JavaHome = JavaHome(cfg, p),
+            MavenHome = MavenHome(cfg, p),
             Base = Path.Combine(JsonAux.Txt(cfg, "basesDir") ?? BasesPadrao, nome),
             ConfOrigem = JsonAux.Txt(p, "confOrigem") ?? (home != null ? Path.Combine(home, "conf") : null),
             Porta = porta,
-            PortaShutdown = JsonAux.Num(p, "portaShutdown") ?? porta - 75,
-            PortaDebug = JsonAux.Num(p, "portaDebug") ?? 5005,
+            PortaShutdown = info.ShutdownOu(JsonAux.Num(p, "portaShutdown"), porta),
+            PortaDebug = info.PortaDebugOu(JsonAux.Num(p, "portaDebug")),
             PortaJmx = JsonAux.Num(p, "portaJmx"),
             PortaAjp = JsonAux.Num(p, "portaAjp"),
             VmArgs = JsonAux.Txt(p, "vmArgs") ?? "",
@@ -420,6 +443,15 @@ public static class Config
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
         };
     }
+
+    // ---- cascata das pastas de ferramenta: perfil, depois global (.env / bloco global), depois o ambiente do sistema
+
+    /// <summary>JDK padrão global: JDK_HOME/javaHome do bloco global ou JAVA_HOME do sistema.</summary>
+    public static string? JavaPadrao(JsonObject cfg) => JsonAux.Txt(cfg, "javaHome") ?? Environment.GetEnvironmentVariable("JAVA_HOME");
+    public static string? JavaHome(JsonObject cfg, JsonObject p) => JsonAux.Txt(p, "javaHome") ?? JavaPadrao(cfg);
+    public static string? MavenHome(JsonObject cfg, JsonObject p) => JsonAux.Txt(p, "mavenHome") ?? JsonAux.Txt(cfg, "mavenHome");
+    public static string? NodeHome(JsonObject cfg, JsonObject p) => JsonAux.Txt(p, "nodeHome") ?? JsonAux.Txt(cfg, "nodeHome");
+    public static string? TomcatHome(JsonObject cfg, JsonObject p) => JsonAux.Txt(p, "tomcatHome") ?? JsonAux.Txt(cfg, "tomcatHome");
 
     static Artefato LerArtefato(JsonObject a) => new()
     {
@@ -471,22 +503,22 @@ public static class Config
         // relativo = à raiz do runner, não à pasta atual do processo (a tray do autostart sobe em qualquer uma)
         var modulo = JsonAux.Txt(p, "modulo") is { } m ? Path.GetFullPath(m, Raiz.Dir) : "";
         var cache = Path.Combine(Raiz.Dir, "cache", nome);
-        var javaPadrao = JsonAux.Txt(cfg, "javaHome") ?? Environment.GetEnvironmentVariable("JAVA_HOME");
+        var javaPadrao = JavaPadrao(cfg);
         var trabalho = JsonAux.Txt(p, "trabalho");
         return new Perfil
         {
             Nome = nome,
-            Tipo = "java",
+            Tipo = TipoPerfil.Java,
             MainClass = JsonAux.Txt(p, "mainClass") ?? "",
             Modulo = modulo,
             Trabalho = trabalho != null ? Path.GetFullPath(Path.Combine(modulo, Barra(trabalho))) : modulo,
-            JavaHome = JsonAux.Txt(p, "javaHome") ?? javaPadrao,
+            JavaHome = JavaHome(cfg, p),
             JavaHomeBuild = JsonAux.Txt(p, "javaHomeBuild") ?? javaPadrao,
-            MavenHome = JsonAux.Txt(p, "mavenHome") ?? JsonAux.Txt(cfg, "mavenHome"),
+            MavenHome = MavenHome(cfg, p),
             VmArgs = JsonAux.Txt(p, "vmArgs") ?? "",
             Args = JsonAux.Txt(p, "args") ?? "",
             PathExtra = JsonAux.Txt(p, "pathExtra") ?? "",
-            PortaDebug = JsonAux.Num(p, "portaDebug") ?? 5006,
+            PortaDebug = TipoPerfil.Java.Info().PortaDebugOu(JsonAux.Num(p, "portaDebug")),
             CompilarAntes = JsonAux.NaoFalso(p, "compilarAntes"),
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
@@ -509,18 +541,18 @@ public static class Config
         return new Perfil
         {
             Nome = nome,
-            Tipo = "zip",
+            Tipo = TipoPerfil.Zip,
             Pacote = pacote,
             Extracao = ehJar ? "" : Pitstop.Pacote.Destino(Path.Combine(cache, "pacote"), "pacote", pacote),
             Jar = Barra(JsonAux.Txt(p, "jar")),
             Trabalho = Barra(JsonAux.Txt(p, "trabalho")),
             ConfApp = JsonAux.Txt(p, "conf") is { } c ? Path.GetFullPath(c, Raiz.Dir) : "",
             ConfDestino = JsonAux.Txt(p, "confDestino") is { } cd ? Barra(cd) : ".",
-            JavaHome = JsonAux.Txt(p, "javaHome") ?? JsonAux.Txt(cfg, "javaHome") ?? Environment.GetEnvironmentVariable("JAVA_HOME"),
+            JavaHome = JavaHome(cfg, p),
             VmArgs = JsonAux.Txt(p, "vmArgs") ?? "",
             Args = JsonAux.Txt(p, "args") ?? "",
             PathExtra = JsonAux.Txt(p, "pathExtra") ?? "",
-            PortaDebug = JsonAux.Num(p, "portaDebug") ?? 5006,
+            PortaDebug = TipoPerfil.Zip.Info().PortaDebugOu(JsonAux.Num(p, "portaDebug")),
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
@@ -561,7 +593,7 @@ public static class Config
         return new Perfil
         {
             Nome = nome,
-            Tipo = "comando",
+            Tipo = TipoPerfil.Comando,
             Pasta = pasta,
             Comando = JsonAux.Txt(p, "comando") ?? "",
             ShellComando = JsonAux.Txt(p, "shell") ?? "auto",
@@ -586,15 +618,16 @@ public static class Config
     {
         var pasta = JsonAux.Txt(p, "pasta") is { } d ? Path.GetFullPath(d, Raiz.Dir) : "";
         var cache = Path.Combine(Raiz.Dir, "cache", nome);
-        var porta = JsonAux.Num(p, "porta") ?? 4200;
+        var info = TipoPerfil.Npm.Info();
+        var porta = info.PortaOu(JsonAux.Num(p, "porta"));
         return new Perfil
         {
             Nome = nome,
-            Tipo = "npm",
+            Tipo = TipoPerfil.Npm,
             Pasta = pasta,
-            Script = JsonAux.Txt(p, "script") ?? "start",
+            Script = JsonAux.Txt(p, "script") ?? info.Script!,
             Args = JsonAux.Txt(p, "args") ?? "",
-            NodeHome = JsonAux.Txt(p, "nodeHome") ?? JsonAux.Txt(cfg, "nodeHome"),
+            NodeHome = NodeHome(cfg, p),
             Env = JsonAux.Txt(p, "env") ?? "",
             Build = JsonAux.Txt(p, "build") ?? "",
             Porta = porta,

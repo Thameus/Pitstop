@@ -54,7 +54,7 @@ static class Cli
         }
         var runner = new Runner();
 
-        if (cmd == "ui") return await Tela(runner, int.TryParse(nome, out var pt) ? pt : Env.Num("RUNNER_PORTA", 9999));
+        if (cmd == "ui") return await Tela(runner, int.TryParse(nome, out var pt) ? pt : Ajustes.Porta);
 
         // no terminal o log vai direto para o console
         runner.Logs.Direto = Console.WriteLine;
@@ -86,6 +86,7 @@ static class Cli
                 {
                     nome = s.Nome,
                     tipo = s.Tipo,
+                    erro = s.Erro,
                     porta = s.Porta,
                     portaDebug = s.PortaDebug,
                     emUso = s.EmUso,
@@ -101,13 +102,14 @@ static class Cli
             }
             foreach (var s in status)
             {
+                if (s.Erro != null) { Console.WriteLine("INVÁLIDO  " + s.Nome + "  " + s.Erro); continue; }
                 var motivo = s.Execucao?.Motivo ?? s.Ultimo?.Motivo;
                 Console.WriteLine((s.EmUso ? "NO AR " : "parado") + "  " + s.Nome +
-                    s.Tipo switch
+                    s.Info.Tipo switch
                     {
-                        "java" => "  [java] " + (s.MainClass ?? s.Pacote),
-                        "npm" => "  [npm] " + s.Script + "  :" + s.Porta + "  " + s.Url,
-                        "comando" => "  [comando] " + (s.Comando ?? "") + (s.Porta is int pc ? "  :" + pc : ""),
+                        TipoPerfil.Java or TipoPerfil.Zip => "  [" + TipoPerfil.Java.Id() + "] " + (s.MainClass ?? s.Pacote),
+                        TipoPerfil.Npm => "  [" + TipoPerfil.Npm.Id() + "] " + s.Script + "  :" + s.Porta + "  " + s.Url,
+                        TipoPerfil.Comando => "  [" + TipoPerfil.Comando.Id() + "] " + (s.Comando ?? "") + (s.Porta is int pc ? "  :" + pc : ""),
                          _ => "  :" + s.Porta + "  " + s.Url,
                       } + (s.Execucao is { Pid: > 0 } ? "  pid " + s.Execucao.Pid : "") +
                       (MemoriaTexto(s.Execucao) is { Length: > 0 } ram ? "  " + ram : "") + (motivo != null ? "  motivo: " + motivo : ""));

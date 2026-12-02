@@ -56,6 +56,8 @@ sealed partial class Janela : Window
     string abaAtual = "log";
     Control corpo = null!;
     Control vazio = null!;
+    Control invalido = null!;
+    TextBlock invalidoTxt = null!;
 
     // avisos e véu do diálogo
     readonly Border toast = new()
@@ -132,7 +134,8 @@ sealed partial class Janela : Window
         principal.Children.Add(MontarLado());
         corpo = MontarCorpo();
         vazio = MontarVazio();
-        var direita = new Grid { Children = { corpo, vazio } };
+        invalido = MontarInvalido();
+        var direita = new Grid { Children = { corpo, vazio, invalido } };
         Grid.SetColumn(direita, 1);
         principal.Children.Add(direita);
         raiz.Children.Add(principal);
@@ -249,6 +252,23 @@ sealed partial class Janela : Window
         return dock;
     }
 
+    /// <summary>Perfil de tipo inválido: só a mensagem e a exclusão, sem abrir o editor de nenhum tipo.</summary>
+    Control MontarInvalido()
+    {
+        invalidoTxt = Ui.Paragrafo("", 14);
+        var excluir = new Button { Content = "Excluir perfil", HorizontalAlignment = HorizontalAlignment.Left };
+        excluir.Classes.Add("b");
+        excluir.Click += (_, _) => _ = Excluir();
+        var sp = new StackPanel { MaxWidth = 720, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(40) };
+        sp.Children.Add(new TextBlock { Text = "Perfil inválido", FontSize = 28, FontWeight = FontWeight.SemiBold }.Res(TextBlock.ForegroundProperty, "Fg"));
+        sp.Children.Add(invalidoTxt);
+        sp.Children.Add(Ui.Paragrafo("Corrija o tipo no perfis.json ou exclua o perfil aqui (a versão anterior fica em perfis.json.bak).", 12));
+        sp.Children.Add(excluir);
+        var host = new Grid { IsVisible = false };
+        host.Children.Add(sp);
+        return host;
+    }
+
     /// <summary>Sem perfis (primeira vez): cartões grandes com os tipos, no lugar do corpo.</summary>
     Control MontarVazio()
     {
@@ -257,17 +277,17 @@ sealed partial class Janela : Window
         sp.Children.Add(Ui.Paragrafo("Um perfil é uma coisa que o Pitstop sobe e para: um Tomcat com os wars dos seus projetos, uma aplicação Java " +
                                      "com main, um pacote pronto, um script npm ou um comando personalizado. Cada tipo pede só os caminhos de que precisa.", 14));
         var grade = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
-        foreach (var (tipo, icone, nome, desc, _) in Tipos)
+        foreach (var info in Tipos.Todos)
         {
             var linha = new StackPanel { Spacing = 12 };
-            linha.Children.Add(Ui.IconeTipo(icone, false, 40).Also(b => b.HorizontalAlignment = HorizontalAlignment.Left));
-            linha.Children.Add(Ui.Txt(nome, 15, "Fg", FontWeight.SemiBold));
-            linha.Children.Add(Ui.Paragrafo(desc, 12));
+            linha.Children.Add(Ui.IconeTipo(info.Icone, false, 40).Also(b => b.HorizontalAlignment = HorizontalAlignment.Left));
+            linha.Children.Add(Ui.Txt(info.Nome, 15, "Fg", FontWeight.SemiBold));
+            linha.Children.Add(Ui.Paragrafo(info.Descricao, 12));
             var b = new Button { Content = linha, Width = 220, MinHeight = 156, Margin = new Thickness(0, 0, 12, 12), Padding = new Thickness(18),
                 HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top };
             b.Classes.Add("b");
             b.CornerRadius = new CornerRadius(14);
-            var t = tipo;
+            var t = info.Tipo;
             b.Click += (_, _) => _ = Criar(NovoPerfil(t));
             grade.Children.Add(b);
         }
@@ -301,26 +321,16 @@ sealed partial class Janela : Window
         paineis.Children.Add(painel);
     }
 
-    static readonly Dictionary<string, string[]> AbasDoTipo = new()
-    {
-        ["tomcat"] = ["log", "artefatos", "servidor"],
-        ["war"] = ["log", "wars", "servidor"],
-        ["java"] = ["log", "app"],
-        ["zip"] = ["log", "zip"],
-        ["npm"] = ["log", "npm"],
-        ["comando"] = ["log", "comando"],
-    };
-
     /// <summary>Abas do tipo do perfil atual, na ordem; a escolhida fica lembrada.</summary>
     void PintarAbas()
     {
         abas.Children.Clear();
-        foreach (var id in AbasDoTipo[TipoAtual]) abas.Children.Add(abasPorId[id].Aba);
+        foreach (var id in TipoAtual.Info().Abas) abas.Children.Add(abasPorId[id].Aba);
     }
 
     void EscolherAba(string id)
     {
-        if (!AbasDoTipo[TipoAtual].Contains(id)) id = "log";
+        if (!TipoAtual.Info().Abas.Contains(id)) id = "log";
         abaAtual = id;
         foreach (var (k, (aba, painel)) in abasPorId)
         {
@@ -435,6 +445,7 @@ sealed partial class Janela : Window
     static Estado EstadoDe(StatusPerfil? st)
     {
         if (st == null) return new("parado", "parado", "Parado");
+        if (st.Erro != null) return new("erro", "inválido", "Perfil inválido · " + st.Erro);
         if (st.Execucao is { } e)
         {
             if (e.Falha) return new("erro", "falha", "Falha · " + e.LinhaFalha, Rodando: true);
@@ -450,7 +461,7 @@ sealed partial class Janela : Window
         }
         if (st.EmUso)
         {
-            if (st.Tipo is "java" or "comando")
+            if (st.EhJava || st.EhComando)
                 return new("externo", "externo", "Executando externamente", Rodando: true);
             return new("portaocupada", "porta ocupada", "Porta " + st.Porta + " ocupada por outro processo", Rodando: true);
         }

@@ -36,7 +36,7 @@ try {
         } catch { }
         if ($proc.HasExited) { break }
     }
-    if (-not $ready) { throw 'Servidor isolado não iniciou' }
+    if (-not $ready) { throw 'Servidor isolado nÃ£o iniciou' }
 
     $reqs = @(
         (Rpc 1 'initialize' @{ protocolVersion = '2024-11-05'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }),
@@ -85,6 +85,26 @@ try {
     $depois = @($r[9].result.content[0].text | ConvertFrom-Json)
     if ($depois | Where-Object { $_.nome -eq 'mcp-teste' }) { throw 'Profile not removed' }
     Write-Host 'OK MCP: initialize, tools/list, status, create/list/delete profile, logs (isolated)'
+
+    # #83: perfil de tipo desconhecido no meio de dois bons: o MCP lista os bons e marca o ruim com o erro
+    $cfgBase = Join-Path $tmp 'config\perfis.json'
+    New-Item -ItemType Directory -Force (Split-Path $cfgBase) | Out-Null
+    Set-Content -LiteralPath $cfgBase -Encoding UTF8 -Value '{"perfis":{"bom-a":{"tipo":"comando","comando":"echo a"},"ruim":{"tipo":"Tomcat"},"bom-b":{"tipo":"npm","pasta":"x"}}}'
+    $psi.Arguments = '"' + $dll + '" mcp'
+    $mcp2 = [Diagnostics.Process]::Start($psi)
+    $stdin2 = New-Object IO.StreamWriter($mcp2.StandardInput.BaseStream, (New-Object Text.UTF8Encoding $false))
+    $stdin2.NewLine = "`n"
+    $stdin2.WriteLine((Rpc 1 'initialize' @{ protocolVersion = '2024-11-05'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }))
+    $stdin2.WriteLine((Rpc 2 'tools/call' @{ name = 'pitstop_profiles'; arguments = @{} }))
+    $stdin2.Flush(); $stdin2.Close()
+    $saida2 = @($mcp2.StandardOutput.ReadToEnd() -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+    $null = $mcp2.WaitForExit(30000)
+    if ($saida2[1].result.isError) { throw "MCP com perfil ruim falhou: $($saida2[1].result.content[0].text)" }
+    $lista2 = @($saida2[1].result.content[0].text | ConvertFrom-Json | ForEach-Object { $_ })
+    $bons = @($lista2 | Where-Object { (@('bom-a', 'bom-b') -contains $_.nome) -and -not $_.erro })
+    $ruim = @($lista2 | Where-Object { $_.nome -eq 'ruim' })
+    if ($bons.Count -ne 2 -or $ruim.Count -ne 1 -or $ruim[0].erro -notmatch 'Tomcat' -or -not $ruim[0].invalido) { throw ('MCP deveria listar os bons e marcar o ruim com o erro: ' + $saida2[1].result.content[0].text) }
+    Write-Host 'OK MCP: perfil de tipo invalido isolado na listagem'
 } finally {
     if ($proc -and -not $proc.HasExited) {
         $proc.Kill()

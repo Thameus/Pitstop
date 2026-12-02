@@ -16,17 +16,17 @@ public static class InspecaoProjeto
         {
             var scripts = NodeApp.Scripts(raiz).Select(s => s.Nome).ToList();
             var script = scripts.Contains("dev") ? "dev" : scripts.Contains("start") ? "start" : scripts.FirstOrDefault() ?? "";
-            return new InspecaoResultado("npm", nome, raiz, script, scripts, []);
+            return new InspecaoResultado(TipoPerfil.Npm.Id(), nome, raiz, script, scripts, []);
         }
         if (File.Exists(Path.Combine(raiz, "pom.xml")))
         {
             var projetos = Projetos.Listar(raiz);
-            return new InspecaoResultado(projetos.Any(p => p.Artefatos.Count > 0) ? "tomcat" : "java",
+            return new InspecaoResultado(projetos.Any(p => p.Artefatos.Count > 0) ? TipoPerfil.Tomcat.Id() : TipoPerfil.Java.Id(),
                 nome, raiz, "", [], projetos);
         }
         var repos = Projetos.Listar(raiz);
         if (repos.Count > 0)
-            return new InspecaoResultado("tomcat", nome, raiz, "", [], repos);
+            return new InspecaoResultado(TipoPerfil.Tomcat.Id(), nome, raiz, "", [], repos);
         throw new ErroRunner("não identifiquei package.json nem projeto Maven nessa pasta");
     }
 }

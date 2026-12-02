@@ -118,6 +118,7 @@ public sealed class Servidor(Runner runner, int porta)
             if (get && url == "/api/cfg") { await Responder(res, 200, Config.Ler()); return; }
             if (get && url == "/api/status") { await Responder(res, 200, await runner.Status()); return; }
             if (get && url == "/api/tomcats") { await Responder(res, 200, Tomcat.Instalados()); return; }
+            if (get && url == "/api/tipos") { await Responder(res, 200, Tipos.Catalogo()); return; }
             // Navegador local de diretórios. Apenas nomes de pastas, nunca conteúdo dos arquivos.
             // O cabeçalho personalizado impede consulta cross-origin direta pelo navegador.
             if (get && url == "/api/pastas")

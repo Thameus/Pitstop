@@ -117,7 +117,7 @@ try
     var names = Config.NomesPerfis(cfg).ToArray();
     Check(names.Length == 10, "configuração isolada com os seis tipos, foreign e quatro comandos (" + string.Join(",", names) + ")");
     var tom = Config.LerPerfil(cfg, "tomcat");
-    Check(tom.Tipo == "tomcat" && tom.PortaShutdown == 18026 && tom.Base.EndsWith(Path.Combine("bases", "tomcat")) && tom.Artefatos.Count == 1, "defaults, Base e artefato ativo");
+    Check(tom.Tipo == TipoPerfil.Tomcat && tom.PortaShutdown == 18026 && tom.Base.EndsWith(Path.Combine("bases", "tomcat")) && tom.Artefatos.Count == 1, "defaults, Base e artefato ativo");
     var warP = Config.LerPerfil(cfg, "war");
     Check(warP.EhWar && warP.Artefatos.Single().Extracao.Contains("release-"), "normalização do war e extração determinística");
     var javaP = Config.LerPerfil(cfg, "java");

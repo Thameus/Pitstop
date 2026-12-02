@@ -118,6 +118,7 @@ sealed class Bandeja
 
     public static string EstadoPerfil(StatusPerfil p)
     {
+        if (p.Erro != null) return "erro";
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "erro";
@@ -125,11 +126,12 @@ sealed class Bandeja
             if (e.Tipo == "build" || e.Pronto == null) return "ocupado";
             return e.Tipo == "debug" ? "debug" : "noar";
         }
-        return p.Ultimo?.Falha == true ? "erro" : p.EmUso ? (p.Tipo is "java" or "comando" ? "externo" : "portaocupada") : "parado";
+        return p.Ultimo?.Falha == true ? "erro" : p.EmUso ? (p.EhJava || p.EhComando ? "externo" : "portaocupada") : "parado";
     }
 
     static string TextoEstado(StatusPerfil p)
     {
+        if (p.Erro != null) return "inválido: " + p.Erro;
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "falha: " + e.LinhaFalha;
@@ -139,7 +141,7 @@ sealed class Bandeja
             if (e.Pronto == null) return e.Tipo == "debug" ? "subindo (debug)" : "subindo";
             return e.Tipo == "debug" ? "debug :" + p.PortaDebug : "no ar";
         }
-        if (p.EmUso) return p.Tipo is "java" or "comando" ? "executando externamente" : "porta " + p.Porta + " ocupada";
+        if (p.EmUso) return p.EhJava || p.EhComando ? "executando externamente" : "porta " + p.Porta + " ocupada";
         return p.Ultimo?.Falha == true ? "falha: " + p.Ultimo.LinhaFalha : "parado";
     }
 
@@ -276,32 +278,29 @@ sealed class Bandeja
     /// <summary>Perfil com o estado no texto; as ações ficam no submenu, habilitadas conforme o estado.</summary>
     NativeMenuItem ItemPerfil(StatusPerfil p)
     {
+        if (p.Erro != null)
+            return new NativeMenuItem(p.Nome + "  —  perfil inválido") { Icon = Ponto("erro"), IsEnabled = false };
         var e = p.Execucao;
         var livre = e == null && !p.EmUso;
         var build = e is { Tipo: "build" };
         var nome = p.Nome;
-        var java = p.Tipo == "java";
-        var npm = p.Tipo == "npm";
-        var comando = p.Tipo == "comando";
+        var info = p.Info;
         var item = new NativeMenuItem(nome + "  —  " + TextoEstado(p)) { Icon = Ponto(EstadoPerfil(p)) };
         var sub = new NativeMenu();
         sub.Items.Add(Item("Iniciar", livre, () => Acao(nome, "start")));
-        if (!npm && !comando) sub.Items.Add(Item("Depurar", livre, () => Acao(nome, "debug")));
+        if (info.TemDebug) sub.Items.Add(Item("Depurar", livre, () => Acao(nome, "debug")));
         sub.Items.Add(Item(build ? "Cancelar build" : "Parar", e != null || p.EmUso, () => Acao(nome, "stop")));
         var reiniciavel = (e != null && e.Tipo is not ("build" or "reinicio")) || (e == null && p.EmUso);
         sub.Items.Add(Item("Reiniciar", reiniciavel, () => Acao(nome, "reiniciar")));
         sub.Items.Add(new NativeMenuItemSeparator());
-        if (!comando)
+        if (info.TemBuild)
             sub.Items.Add(Item(build ? "Build (em andamento)" : livre ? "Build" : "Build (pare antes)", livre, () => Acao(nome, "build")));
-        if (!java)
-        {
-            if (!npm && !comando && p.Pacote == null) sub.Items.Add(Item("Sync (estáticos + classes)", !build, () => Acao(nome, "sync")));
-            var url = p.Url;
-            if (!comando || url != null)
-                sub.Items.Add(Item("Abrir no navegador", p.EmUso && url != null, () => Proc.AbrirUrl(url!)));
-            if (comando)
-                sub.Items.Add(Item("Abrir terminal", true, () => Acao(nome, "terminal")));
-        }
+        if (info.TemSync) sub.Items.Add(Item("Sync (estáticos + classes)", !build, () => Acao(nome, "sync")));
+        var url = p.Url;
+        if (info.TemAbrir && (!info.AbrirSoComUrl || url != null))
+            sub.Items.Add(Item("Abrir no navegador", p.EmUso && url != null, () => Proc.AbrirUrl(url!)));
+        if (info.TemTerminal)
+            sub.Items.Add(Item("Abrir terminal", true, () => Acao(nome, "terminal")));
         item.Menu = sub;
         return item;
     }

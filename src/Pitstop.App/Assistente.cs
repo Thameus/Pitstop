@@ -234,7 +234,7 @@ sealed class Assistente : Window
             ("tomcat", "Perfil Tomcat", "marque os projetos da pasta de projetos; cada módulo war vira um contexto"),
             ("debug", "Depurar", "sobe com a porta de debug aberta: conecte a IDE (Remote JVM Debug)"),
             ("sync", "Sync", "copia JSP/JS/CSS e classes para o Tomcat no ar, sem rebuild"),
-            ("tela", "Terminal e navegador", "pit up <perfil> no terminal; a mesma tela em http://localhost:" + (campos["RUNNER_PORTA"].Text is { Length: > 0 } p ? p : "9999") + "/"),
+            ("tela", "Terminal e navegador", "pit up <perfil> no terminal; a mesma tela em http://localhost:" + (campos["RUNNER_PORTA"].Text is { Length: > 0 } p ? p : Ajustes.PortaPadrao.ToString()) + "/"),
         };
         foreach (var (ic, t, d) in dicas)
         {
@@ -373,10 +373,10 @@ sealed class Assistente : Window
         {
             (bool ok, string oque) = chave switch
             {
-                "JDK_HOME" => (File.Exists(Path.Combine(v, "bin", So.Exe("java"))), "bin/" + So.Exe("java")),
-                "TOMCAT_HOME" => (File.Exists(Path.Combine(v, "bin", So.Catalina)), "bin/" + So.Catalina),
-                "MAVEN_HOME" => (File.Exists(Path.Combine(v, "bin", So.Lancador("mvn"))), "bin/" + So.Lancador("mvn")),
-                "NODE_HOME" => (File.Exists(Path.Combine(v, So.Exe("node"))) || File.Exists(Path.Combine(v, "bin", So.Exe("node"))), So.Exe("node")),
+                "JDK_HOME" => (Ferramentas.Valida(Ferramenta.Java, v), Ferramentas.Esperado(Ferramenta.Java)),
+                "TOMCAT_HOME" => (Ferramentas.Valida(Ferramenta.Tomcat, v), Ferramentas.Esperado(Ferramenta.Tomcat)),
+                "MAVEN_HOME" => (Ferramentas.Valida(Ferramenta.Maven, v), Ferramentas.Esperado(Ferramenta.Maven)),
+                "NODE_HOME" => (Ferramentas.Valida(Ferramenta.Node, v), Ferramentas.Esperado(Ferramenta.Node)),
                 _ => (Directory.Exists(v), "pasta"),
             };
             msg = ok ? "✓ " + oque + " encontrado" : Directory.Exists(v) ? "✗ sem " + oque : "✗ pasta não existe";

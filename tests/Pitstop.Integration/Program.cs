@@ -140,7 +140,7 @@ try
         Repo = repo, Contexto = "/app", Modulo = "", Build = "mvn package",
         Sync = [new RegraSync("src/main/webapp", "")],
     };
-    var p = new Perfil { Nome = "Teste", Tipo = "tomcat", Cache = Path.Combine(raiz, "cache"), Artefatos = [art] };
+    var p = new Perfil { Nome = "Teste", Tipo = TipoPerfil.Tomcat, Cache = Path.Combine(raiz, "cache"), Artefatos = [art] };
     Checar(!PreparacaoTomcat.Atualizado(p), "cache inicial não pode existir");
     PreparacaoTomcat.Registrar(p);
     Checar(PreparacaoTomcat.Atualizado(p), "cache de build após sucesso");
@@ -207,7 +207,7 @@ try
     }
     var pd = new Perfil
     {
-        Nome = "TesteDireto", Tipo = "tomcat", Home = tomcat, JavaHome = tomcat,
+        Nome = "TesteDireto", Tipo = TipoPerfil.Tomcat, Home = tomcat, JavaHome = tomcat,
         Base = Path.Combine(raiz, "base"), ConfOrigem = Path.Combine(tomcat, "conf"),
         Cache = Path.Combine(raiz, "cache-direto"), Porta = 18080, PortaShutdown = 18005,
         PublicacaoDireta = true, ReloadAutomatico = true, Artefatos = [art],
@@ -337,13 +337,13 @@ try
     var artB = new Artefato { Repo = repoB, Contexto = "/api", Build = "mvn package", DocBase = docB };
     var multi = new Perfil
     {
-        Nome = "MultiRepositorio", Tipo = "tomcat", Home = tomcat, JavaHome = tomcat, ConfOrigem = Path.Combine(tomcat, "conf"),
+        Nome = "MultiRepositorio", Tipo = TipoPerfil.Tomcat, Home = tomcat, JavaHome = tomcat, ConfOrigem = Path.Combine(tomcat, "conf"),
         Base = Path.Combine(raiz, "base-multirepo"), Cache = Path.Combine(raiz, "cache-multirepo"),
         Porta = 18080, PortaShutdown = 18005, Artefatos = [artA, artB]
     };
     var conflito = new Perfil
     {
-        Nome = "Conflito", Tipo = "tomcat", Home = tomcat, JavaHome = tomcat,
+        Nome = "Conflito", Tipo = TipoPerfil.Tomcat, Home = tomcat, JavaHome = tomcat,
         ConfOrigem = Path.Combine(tomcat, "conf"), Base = Path.Combine(raiz, "base-conflito"),
         Artefatos = [artA, new Artefato { Repo = repoB, Contexto = "/SISTEMA", DocBase = docB }]
     };
@@ -379,7 +379,7 @@ try
         File.WriteAllText(script, "#!/bin/sh\nprintf '%s' \"$CATALINA_OPTS\" > \"$CATALINA_BASE/jvm-args.txt\"\n");
     var perfilJvm = new Perfil
     {
-        Nome = "Jvm", Tipo = "tomcat", Home = tomcat, JavaHome = tomcat, Base = baseJvm,
+        Nome = "Jvm", Tipo = TipoPerfil.Tomcat, Home = tomcat, JavaHome = tomcat, Base = baseJvm,
         VmArgs = Config.LerPerfil(configJvm, "dev").VmArgs
     };
     using (var filho = Tomcat.Catalina(perfilJvm, "run", false, false))
@@ -1361,6 +1361,109 @@ try
         }
 
         Console.WriteLine("OK #36 CLI pit remover/remove, opção --apagar-base/-b, recusa no ar, proteção contra traversal/symlink, API HTTP e schema MCP");
+
+        // #83: perfil de tipo desconhecido no meio de dois bons não derruba status, início automático nem remoção
+        {
+            var autoAntes = Environment.GetEnvironmentVariable("PIT_SEM_AUTOSTART");
+            Environment.SetEnvironmentVariable("PIT_SEM_AUTOSTART", null);
+            File.WriteAllText(Config.Arquivo, """{"perfis":{"bom-a":{"tipo":"comando","comando":"echo a","autoIniciar":true},"ruim":{"tipo":"Tomcat"},"bom-b":{"tipo":"npm","pasta":"x"}}}""");
+            try
+            {
+                var runner83 = new Runner();
+                var st83 = await runner83.Status();
+                var ruim83 = st83.Single(s => s.Nome == "ruim");
+                Checar(st83.Count == 3 && ruim83.Erro!.Contains("Tomcat", StringComparison.Ordinal) && ruim83.Erro.Contains("ruim", StringComparison.Ordinal)
+                    && st83.Where(s => s.Nome != "ruim").All(s => s.Erro == null && s.Info != null), "#83 Status: bons normais, ruim com erro");
+                var json83 = JsonAux.Serializar(st83);
+                Checar(json83.Contains("\"erro\":", StringComparison.Ordinal) && json83.Contains("\"nome\":\"bom-b\",\"tipo\":\"npm\"", StringComparison.Ordinal), "#83 JSON do status mantém os campos e acrescenta erro: " + json83);
+                var cli83 = await ExecutarCli("status");
+                Checar(cli83.Codigo == 0 && cli83.Stdout.Contains("INVÁLIDO  ruim", StringComparison.Ordinal) && cli83.Stdout.Contains("bom-a", StringComparison.Ordinal)
+                    && cli83.Stdout.Contains("bom-b", StringComparison.Ordinal), "#83 pit status lista os bons e marca o ruim: " + cli83.Stdout + cli83.Stderr);
+                await runner83.IniciarAutomaticos();
+                var subiu83 = await EsperarAsync(async () =>
+                {
+                    var a = (await runner83.Status()).Single(s => s.Nome == "bom-a");
+                    return a.Execucao != null || a.Ultimo != null;
+                }, timeoutMs: 15000);
+                Checar(subiu83, "#83 IniciarAutomaticos deve subir o bom mesmo com um perfil ruim");
+                await runner83.Parar("bom-a");
+                var erroGravar83 = "";
+                try { var c83 = Config.Ler(); Config.Gravar(c83); } catch (ErroRunner e) { erroGravar83 = e.Message; }
+                Checar(erroGravar83.Contains("ruim", StringComparison.Ordinal) && erroGravar83.Contains("Tomcat", StringComparison.Ordinal), "#83 Gravar nomeia perfil e tipo");
+                var rem83 = await ExecutarCli("remover", "ruim");
+                Checar(rem83.Codigo == 0 && !Config.NomesPerfis(Config.Ler()).Contains("ruim") && Config.NomesPerfis(Config.Ler()).Count() == 2,
+                    "#83 pit remover remove o perfil de tipo inválido: " + rem83.Stdout + rem83.Stderr);
+                Console.WriteLine("OK #83 perfil de tipo inválido isolado: status, pit status, início automático, Gravar e pit remover");
+            }
+            finally { Environment.SetEnvironmentVariable("PIT_SEM_AUTOSTART", autoAntes); }
+        }
+    }
+
+    // #83: registro único de tipos de perfil (padrões, capacidades, pasta de ferramenta, tipo desconhecido)
+    {
+        Checar(Tipos.Todos.Select(t => t.Id).SequenceEqual(["tomcat", "java", "war", "zip", "npm", "comando"]), "#83 registro deve listar os seis tipos");
+        Checar(Tipos.Ler(null) == TipoPerfil.Tomcat && Tipos.Ler("") == TipoPerfil.Tomcat && Tipos.Ler("war") == TipoPerfil.War,
+            "#83 tipo ausente é Tomcat (perfis antigos) e id conhecido vira o enum");
+        var desconhecido = "";
+        try { _ = Tipos.Ler("tomcta", "p1"); } catch (ErroRunner e) { desconhecido = e.Message; }
+        Checar(desconhecido.Contains("p1", StringComparison.Ordinal) && desconhecido.Contains("tomcta", StringComparison.Ordinal) &&
+            desconhecido.Contains("válidos: tomcat, java, war, zip, npm, comando", StringComparison.Ordinal),
+            "#83 tipo desconhecido deve ser erro claro, não Tomcat: " + desconhecido);
+        var cfg83 = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(
+            """{"perfis":{"ok":{"tipo":"npm","pasta":"x"},"a":{"tipo":"tomcta"}}}""")!;
+        var erroLer = "";
+        try { _ = Config.LerPerfil(cfg83, "a"); } catch (ErroRunner e) { erroLer = e.Message; }
+        Checar(erroLer.Contains("tomcta", StringComparison.Ordinal), "#83 LerPerfil com tipo desconhecido deve falhar com erro claro");
+        cfg83["_versao"] = Config.Versao();
+        var erroGravar = "";
+        try { Config.Gravar(cfg83); } catch (ErroRunner e) { erroGravar = e.Message; }
+        Checar(erroGravar.Contains("tomcta", StringComparison.Ordinal), "#83 Gravar com tipo desconhecido deve ser recusado");
+
+        // padrões por tipo vêm do registro (o perfis.json não grava porta/script)
+        var cfgPadroes = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(
+            """{"perfis":{"t":{},"w":{"tipo":"war"},"j":{"tipo":"java"},"z":{"tipo":"zip"},"n":{"tipo":"npm","pasta":"x"},"c":{"tipo":"comando","comando":"echo"},"n2":{"tipo":"npm","pasta":"x","porta":4300,"script":"dev"}}}""")!;
+        var tomcat83 = Config.LerPerfil(cfgPadroes, "t");
+        Checar(tomcat83.Tipo == TipoPerfil.Tomcat && tomcat83.Porta == 8080 && tomcat83.PortaShutdown == 8005 && tomcat83.PortaDebug == 5005,
+            "#83 Tomcat: HTTP 8080, shutdown HTTP-75, debug 5005");
+        var war83 = Config.LerPerfil(cfgPadroes, "w");
+        Checar(war83.Tipo == TipoPerfil.War && war83.EhTomcat && war83.Porta == 8080 && war83.PortaDebug == 5005, "#83 war: padrões do Tomcat");
+        Checar(Config.LerPerfil(cfgPadroes, "j").PortaDebug == 5006 && Config.LerPerfil(cfgPadroes, "z").PortaDebug == 5006,
+            "#83 java e zip: debug 5006");
+        var npm83 = Config.LerPerfil(cfgPadroes, "n");
+        Checar(npm83.Porta == 4200 && npm83.Script == "start" && npm83.Url == "http://localhost:4200/", "#83 npm: porta 4200, script start");
+        var npm83b = Config.LerPerfil(cfgPadroes, "n2");
+        Checar(npm83b.Porta == 4300 && npm83b.Script == "dev", "#83 npm: o perfil sobrepõe o padrão");
+        Checar(Config.LerPerfil(cfgPadroes, "c").Porta == 0, "#83 comando: sem porta padrão");
+
+        // capacidades
+        var comando83 = TipoPerfil.Comando.Info();
+        Checar(comando83.TemTerminal && !comando83.TemBuild && !comando83.TemDebug && !comando83.TemSync && comando83.AbrirSoComUrl,
+            "#83 comando: terminal sim; build, debug e sync não; abrir só com url");
+        Checar(TipoPerfil.Tomcat.Info().TemSync && !TipoPerfil.War.Info().TemSync && !TipoPerfil.Npm.Info().TemDebug
+            && TipoPerfil.Npm.Info().TemBuild && TipoPerfil.War.Info().PacotePronto && TipoPerfil.Java.Info().TemDebug,
+            "#83 capacidades por tipo");
+        Checar(TipoPerfil.Tomcat.Info().Aceita("start") && !TipoPerfil.Npm.Info().Aceita("debug"), "#83 Aceita: start vale para todos; debug não vale para npm");
+
+        // perfil novo e catálogo da tela web
+        var novoNpm = Tipos.NovoPerfil(TipoPerfil.Npm, (_, inicio) => inicio);
+        Checar(novoNpm.ToJsonString() == """{"tipo":"npm","script":"start","porta":4200,"build":"npm run build"}""", "#83 perfil npm novo: " + novoNpm.ToJsonString());
+        var novoTomcat = Tipos.NovoPerfil(TipoPerfil.Tomcat, (_, inicio) => inicio);
+        Checar(novoTomcat["tipo"] == null && (int?)novoTomcat["porta"] == 8080 && novoTomcat["projetos"] is System.Text.Json.Nodes.JsonArray, "#83 Tomcat novo não grava tipo");
+        var catalogo = JsonAux.Serializar(Tipos.Catalogo());
+        Checar(catalogo.Contains("\"id\":\"npm\"", StringComparison.Ordinal) && catalogo.Contains("\"porta\":4200", StringComparison.Ordinal)
+            && catalogo.Contains("\"shutdownDelta\":75", StringComparison.Ordinal), "#83 catálogo /api/tipos: " + catalogo);
+
+        // pasta de ferramenta válida (um critério só)
+        var fer83 = Path.Combine(raiz, "ferramentas-83");
+        Directory.CreateDirectory(Path.Combine(fer83, "jdk", "bin"));
+        File.WriteAllText(Path.Combine(fer83, "jdk", "bin", So.Exe("java")), "");
+        Directory.CreateDirectory(Path.Combine(fer83, "node"));
+        File.WriteAllText(Path.Combine(fer83, "node", So.Exe("node")), "");
+        Checar(Ferramentas.Valida(Ferramenta.Java, Path.Combine(fer83, "jdk")) && !Ferramentas.Valida(Ferramenta.Tomcat, Path.Combine(fer83, "jdk"))
+            && Ferramentas.Valida(Ferramenta.Node, Path.Combine(fer83, "node")) && !Ferramentas.Valida(Ferramenta.Java, null),
+            "#83 Ferramentas.Valida por tipo de ferramenta");
+        Checar(Ferramentas.Erro(Ferramenta.Java, Path.Combine(fer83, "node"))!.StartsWith("não achei bin/", StringComparison.Ordinal), "#83 mensagem de pasta inválida");
+        Console.WriteLine("OK #83 registro único de tipos de perfil: padrões, capacidades, tipo desconhecido e pasta de ferramenta");
     }
 
     // #82: X-PIT checado num ponto central (inclui GET /api/versoes) e separação 400 / 500.
