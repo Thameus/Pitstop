@@ -26,9 +26,7 @@ public static class Tomcat
         var arq = Directory.GetFiles(dir, "catalina*.log")
             .OrderByDescending(File.GetLastWriteTimeUtc)
             .FirstOrDefault();
-        if (arq == null) return [];
-        try { return File.ReadLines(arq).TakeLast(maxLinhas).ToArray(); }
-        catch { return []; }
+        return Diag.LerFim(arq, maxLinhas);
     }
 
     /// <summary>Pasta explodida mais recente em &lt;repo&gt;\&lt;modulo&gt;\target que tenha WEB-INF.</summary>
@@ -84,10 +82,10 @@ public static class Tomcat
                     if ((int)resposta.StatusCode is >= 200 and < 400)
                         return Agora.Ms - inicio;
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { /* ainda não responde: tenta de novo em 500 ms */ }
 
                 try { await Task.Delay(500, cancelar.Token).ConfigureAwait(false); }
-                catch (TaskCanceledException) { }
+                catch (TaskCanceledException) { /* cancelado durante a espera: o laço acima termina */ }
             }
             return null;
         }
@@ -99,8 +97,6 @@ public static class Tomcat
         var c = ctx.Trim('/');
         return (c == "" ? "ROOT" : c.Replace('/', '#')) + ".xml";
     }
-
-    static string XmlAttr(string s) => s.Replace("&", "&amp;").Replace("\"", "&quot;").Replace("<", "&lt;");
 
     /// <summary>Copia a árvore sem sobrescrever o que já existe (o app pode gravar nos próprios .properties). Devolve quantos copiou.</summary>
     internal static int CopiarSemSobrescrever(string de, string para, string[]? ignorar = null)
@@ -163,7 +159,7 @@ public static class Tomcat
             var docBase = ResolverDocBase(a) ?? throw new ErroRunner(a.War != null
                 ? "war de " + a.Contexto + " ainda não extraído: " + a.War + " (Iniciar ou Build extraem)"
                 : "pasta explodida não encontrada para " + a.Contexto + " (rode o build)");
-            var xmlCtx = "<Context path=\"" + XmlAttr(a.Contexto) + "\" antiResourceLocking=\"false\" docBase=\"" + XmlAttr(docBase) + "\" reloadable=\"" + (p.ReloadAutomatico ? "true" : "false") + "\" />\n";
+            var xmlCtx = TomcatDireto.XmlContexto(a.Contexto, docBase, p.ReloadAutomatico);
             var modo = "convencional";
             var publicado = docBase;
             if (p.PublicacaoDireta && !p.EhWar)
@@ -218,34 +214,6 @@ public static class Tomcat
             "-Dcom.sun.management.jmxremote.ssl=false",
             "-Djava.rmi.server.hostname=127.0.0.1",
         ];
-    }
-
-    /// <summary>
-    /// Copia só o que é mais novo que o destino (File.Copy preserva a data). Devolve a quantidade copiada. Arquivo que
-    /// não copia (jar travado pelo Tomcat, sem permissão) vai para <paramref name="falhas"/> e o resto segue.
-    /// Não é espelho: o que sumiu da origem continua no destino.
-    /// </summary>
-    public static int CopiarNovos(string de, string para, List<string> falhas)
-    {
-        if (!Directory.Exists(de)) return 0;
-        var n = 0;
-        foreach (var d in new DirectoryInfo(de).EnumerateFileSystemInfos())
-        {
-            var t = Path.Combine(para, d.Name);
-            if (d is DirectoryInfo) { n += CopiarNovos(d.FullName, t, falhas); continue; }
-            if (File.Exists(t) && File.GetLastWriteTimeUtc(t) >= d.LastWriteTimeUtc) continue;
-            try
-            {
-                Directory.CreateDirectory(para);
-                File.Copy(d.FullName, t, true);
-                n++;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                falhas.Add(t + ": " + e.Message);
-            }
-        }
-        return n;
     }
 
     /// <summary>Tomcats irmãos do TOMCAT_HOME (as outras pastas com bin/catalina na mesma pasta-mãe).</summary>

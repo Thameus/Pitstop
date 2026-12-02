@@ -88,7 +88,7 @@ public static class Projetos
                 Modulo = rel,
                 ArtifactId = pom.ArtifactId,
                 Contexto = "/" + pom.Contexto,
-                Build = "mvn " + Config.MavenArgs + (rel != "" ? " -pl " + rel.Replace('\\', '/') + " -am" : ""),
+                Build = "mvn " + Config.MavenArgs + (rel != "" ? " -pl " + Config.Barra(rel) + " -am" : ""),
                 Sync = sync,
                 DocBase = Tomcat.ResolverDocBase(new Artefato { Repo = repo, Modulo = rel }),
             });

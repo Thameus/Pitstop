@@ -11,11 +11,10 @@ namespace Pitstop;
 public static class PreparacaoTomcat
 {
     sealed record Marca(string Entradas, string Saidas);
-    static readonly HashSet<string> Ignorar = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", ".idea", ".vscode", "target", "bin", "obj", "node_modules", ".gradle",
-        ".settings", "dist", "build", "coverage"
-    };
+    // a base é a mesma da varredura do JavaApp; o fingerprint do build web ignora também as saídas de outras ferramentas
+    static readonly HashSet<string> Ignorar = new(
+        JavaApp.PastasIgnoradasBase.Concat([".vscode", "bin", "obj", ".gradle", "dist", "build", "coverage"]),
+        StringComparer.OrdinalIgnoreCase);
 
     static string Estado(Perfil p) => Path.Combine(p.Cache, "tomcat-preparado.json");
 
@@ -25,7 +24,7 @@ public static class PreparacaoTomcat
         foreach (var arquivo in Directory.EnumerateFiles(pasta))
         {
             var info = new FileInfo(arquivo);
-            var rel = Path.GetRelativePath(raiz, arquivo).Replace('\\', '/');
+            var rel = Config.Barra(Path.GetRelativePath(raiz, arquivo));
             itens.Add(rel + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks);
         }
         foreach (var sub in Directory.EnumerateDirectories(pasta))
@@ -118,6 +117,6 @@ public static class PreparacaoTomcat
     public static void Invalidar(Perfil p)
     {
         try { if (File.Exists(Estado(p))) File.Delete(Estado(p)); }
-        catch (IOException) { }
+        catch (IOException) { /* sem apagar, o fingerprint antigo continua e a próxima comparação decide */ }
     }
 }

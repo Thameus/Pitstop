@@ -20,7 +20,9 @@ public sealed record ClasseMain(string Classe, bool Teste);
 /// </summary>
 public static class JavaApp
 {
-    static readonly HashSet<string> Ignorar = ["target", ".git", ".idea", "node_modules", ".settings"];
+    /// <summary>Pastas que nenhuma varredura de fonte olha (saída de build, controle de versão, IDE, dependências).</summary>
+    internal static readonly string[] PastasIgnoradasBase = ["target", ".git", ".idea", "node_modules", ".settings"];
+    static readonly HashSet<string> Ignorar = [.. PastasIgnoradasBase];
 
     // ---------------------------------------------------------------- pom e módulos do repositório
 
@@ -133,7 +135,7 @@ public static class JavaApp
         Directory.CreateDirectory(p.Cache);
         if (forcar || !File.Exists(arq) || !File.Exists(arqChave) || File.ReadAllText(arqChave) != chave)
         {
-            var rel = Path.GetRelativePath(raiz, Path.GetFullPath(p.Modulo)).Replace('\\', '/');
+            var rel = Config.Barra(Path.GetRelativePath(raiz, Path.GetFullPath(p.Modulo)));
             if (rel == ".") rel = "";
             log("[pit] classpath: resolvendo dependências de " + (rel == "" ? "." : rel) + " (Maven, não compila)...");
             var bruto = Path.Combine(p.Cache, "classpath-maven.txt");
@@ -188,7 +190,7 @@ public static class JavaApp
     static string UrlArquivo(string f, bool dir)
     {
         // C:\a -> file:/C:/a ; /home/a -> file:/home/a
-        var cheio = Path.GetFullPath(f).Replace('\\', '/');
+        var cheio = Config.Barra(Path.GetFullPath(f));
         var u = "file:" + (cheio.StartsWith('/') ? "" : "/") + cheio + (dir ? "/" : "");
         var sb = new StringBuilder();
         foreach (var b in Encoding.UTF8.GetBytes(u))

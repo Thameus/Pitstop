@@ -98,6 +98,6 @@ static class Registro
                 File.AppendAllText(Path.Combine(Raiz.Logs, "pitstop.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {txt}{Environment.NewLine}");
             }
         }
-        catch { }
+        catch (Exception) { /* sem onde registrar: o erro original já foi tratado por quem chamou */ }
     }
 }

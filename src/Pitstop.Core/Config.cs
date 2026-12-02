@@ -142,7 +142,7 @@ public static class Config
         {
             if (File.Exists(Arquivo)) return;
             try { GravarAtomico(Arquivo, "{\n  \"perfis\": {}\n}\n", backup: false); }
-            catch (IOException) when (File.Exists(Arquivo)) { }
+            catch (IOException) when (File.Exists(Arquivo)) { /* outra instância criou o perfis.json primeiro: vale o dela */ }
         }
     }
 
@@ -202,6 +202,18 @@ public static class Config
     }
 
     /// <summary>
+    /// Recusa a operação se o perfis.json mudou desde a leitura da tela (<paramref name="lida"/>). Sem
+    /// <paramref name="durante"/> a mudança foi antes de começar; com ele, no meio da operação.
+    /// </summary>
+    static void ExigirVersao(string lida, string? durante = null)
+    {
+        if (lida == Versao()) return;
+        throw new ErroRunner(durante == null
+            ? "perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração"
+            : "perfis.json mudou durante " + durante + ": recarregue a tela (F5) e refaça a alteração");
+    }
+
+    /// <summary>
     /// Grava o que a tela mandou (com .bak), sem copiar para o json as chaves que são do .env. A tela manda o arquivo
     /// inteiro que leu ao abrir: exige _versao e relê o disco antes de gravar, recusando se o arquivo mudou por fora.
     /// Devolve a versão nova.
@@ -222,13 +234,11 @@ public static class Config
         var json = salvar.ToJsonString(JsonAux.Indentado) + "\n";
         lock (TravaArquivo)
         {
-            if (lida != Versao())
-                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            ExigirVersao(lida);
             if (File.Exists(Arquivo))
             {
                 _ = LerArquivo();
-                if (lida != Versao())
-                    throw new ErroRunner("perfis.json mudou durante a gravação: recarregue a tela (F5) e refaça a alteração");
+                ExigirVersao(lida, "a gravação");
             }
             GravarAtomico(Arquivo, json);
             return Versao();
@@ -305,12 +315,10 @@ public static class Config
             throw new ErroRunner("renomear exige a versão atual de perfis.json; recarregue a configuração");
         lock (TravaArquivo)
         {
-            if (versaoLida != Versao())
-                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            ExigirVersao(versaoLida);
             var raiz = LerArquivo() as JsonObject
                        ?? throw new ErroRunner("config inválida: " + Arquivo);
-            if (versaoLida != Versao())
-                throw new ErroRunner("perfis.json mudou durante a renomeação: recarregue a tela (F5) e refaça a alteração");
+            ExigirVersao(versaoLida, "a renomeação");
             if (raiz["perfis"] is not JsonObject perfis || !perfis.ContainsKey(velho)) throw new ErroRunner("perfil não existe: " + velho);
             if (perfis.ContainsKey(novo)) throw new ErroRunner("já existe um perfil " + novo);
             var novos = new JsonObject();
@@ -332,12 +340,10 @@ public static class Config
             throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração");
         lock (TravaArquivo)
         {
-            if (versaoLida != Versao())
-                throw new ErroRunner("perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração");
+            ExigirVersao(versaoLida);
             var raiz = LerArquivo() as JsonObject
                        ?? throw new ErroRunner("config inválida: " + Arquivo);
-            if (versaoLida != Versao())
-                throw new ErroRunner("perfis.json mudou durante a remoção: recarregue a tela (F5) e refaça a alteração");
+            ExigirVersao(versaoLida, "a remoção");
             if (raiz["perfis"] is not JsonObject perfis || !perfis.Remove(nome))
                 throw new ErroRunner("perfil não existe: " + nome);
             GravarAtomico(Arquivo, raiz.ToJsonString(JsonAux.Indentado) + "\n");
@@ -390,7 +396,7 @@ public static class Config
             finally
             {
                 try { if (File.Exists(temporario)) File.Delete(temporario); }
-                catch { }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("temporário de gravação não apagado: " + temporario, e); }
             }
         }
     }

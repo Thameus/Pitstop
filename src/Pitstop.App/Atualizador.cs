@@ -117,7 +117,7 @@ static class Atualizador
                 foreach (var antiga in Directory.GetDirectories(updates).Where(x => !string.Equals(x, dir, StringComparison.OrdinalIgnoreCase)))
                     Directory.Delete(antiga, true);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("limpar downloads antigos da atualização", e); }
 
         Directory.CreateDirectory(dir);
         var destino = Path.Combine(dir, release.AssetNome);
@@ -156,7 +156,8 @@ static class Atualizador
         }
         catch
         {
-            try { if (File.Exists(parcial)) File.Delete(parcial); } catch { }
+            try { if (File.Exists(parcial)) File.Delete(parcial); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("download parcial não apagado: " + parcial, e); }
             throw;
         }
     }
@@ -187,7 +188,7 @@ static class Atualizador
                          .OrderByDescending(x => x.CreationTimeUtc).Skip(3))
                 velho.Delete(true);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("limpar backups antigos da atualização", e); }
 
         return destino;
     }
@@ -205,7 +206,8 @@ static class Atualizador
             Directory.CreateDirectory(dir);
             foreach (var antigo in Directory.GetFiles(dir, "Pitstop.Updater-*.exe"))
             {
-                try { File.Delete(antigo); } catch { }
+                try { File.Delete(antigo); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("helper antigo da atualização não apagado: " + antigo, e); }
             }
             var helper = Path.Combine(dir, "Pitstop.Updater-" + Guid.NewGuid().ToString("N") + ".exe");
             File.Copy(helperOrigem, helper, false);

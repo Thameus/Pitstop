@@ -277,7 +277,7 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
                     if (!e.Child.HasExited && So.ProcessoVivo(e.Child.Id))
                         conhecidos[e.Child.Id] = new PidArquivo.EntradaArvore(e.Child.Id, So.TentarInicio(e.Child.Id), PidArquivo.NomeProcessoSeguro(e.Child));
                 }
-                catch { }
+                catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* o processo acoplado saiu agora: os descendentes abaixo cobrem o resto */ }
                 foreach (var d in PidArquivo.DescendentesVivos(e.Child.Id, arvore))
                     if (ignorar == null || !ignorar.Contains(d.Pid)) conhecidos[d.Pid] = d;
             }
@@ -383,7 +383,8 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         {
             if (stop != null)
             {
-                try { if (!stop.HasExited) So.Encerrar(stop.Id, true); } catch { }
+                try { if (!stop.HasExited) So.Encerrar(stop.Id, true); }
+                catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* a JVM do "catalina stop" já saiu */ }
                 stop.Dispose();
                 pidStop = null;
             }

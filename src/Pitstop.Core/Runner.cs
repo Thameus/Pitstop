@@ -124,7 +124,7 @@ public sealed class Runner
                 await Task.Delay((int)espera, autoParadaCancelamento.Token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (autoParadaCancelamento.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (autoParadaCancelamento.IsCancellationRequested) { /* o runner está saindo: fim normal do monitor */ }
     }
 
     async Task PararAutomaticamente(string nome, Execucao exec)
@@ -301,7 +301,7 @@ public sealed class Runner
                     return;
                 }
             }
-            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { /* aplicação ainda não responde: tenta de novo no próximo ciclo (avisa aos 30 s) */ }
             if (!avisou && Agora.Ms - inicio > Tempos.AvisoProntidaoHttpMs)
             {
                 avisou = true;
