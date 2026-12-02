@@ -1,5 +1,5 @@
 #!/bin/sh
-# Linha de comando do Pitstop (Linux): pit status | pit up <perfil> [--debug] [--build] | pit down <perfil> | pit build <perfil> | pit ui | pit ajustes
+# Linha de comando do Pitstop (Linux): pit status [--json] | pit up|start|restart <perfil> | pit down|stop <perfil>|--todos | pit build|sync|logs|remover <perfil> | pit projetos | pit ui | pit ajustes | pit --help
 # Resolve o link simbólico de ~/.local/bin/pit até a pasta do Pitstop.
 ALVO="$0"
 while [ -L "$ALVO" ]; do

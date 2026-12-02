@@ -32,6 +32,20 @@ try {
         throw "pit --version smoke failed: exit=$LASTEXITCODE output=$versionOut"
     }
 
+    $helpOut = (& dotnet $dll --help 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+        throw "pit --help smoke failed: exit=$LASTEXITCODE output=$helpOut"
+    }
+    foreach ($esperado in @(
+        'ui', 'up|start', 'down|stop --todos', 'restart', 'logs',
+        'build', '--forcar|-f', '--reiniciar|-r', 'sync', 'remover',
+        'status [--json]', 'projetos', 'ajustes', 'capabilities', 'mcp', '--version'
+    )) {
+        if ($helpOut.IndexOf($esperado, [StringComparison]::Ordinal) -lt 0) {
+            throw "pit --help missing '$esperado': output=$helpOut"
+        }
+    }
+
     $oldPrefCli = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {

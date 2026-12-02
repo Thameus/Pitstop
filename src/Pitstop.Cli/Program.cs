@@ -4,14 +4,20 @@ using Pitstop;
 using Pitstop.Cli;
 
 // pit — linha de comando do Pitstop (pit.cmd no Windows, ./pit no Linux, na raiz):
-//   pit ui [porta]                      tela web em http://localhost:9999 (fechar o console para tudo)
-//   pit up <perfil> [--debug] [--build] sobe no terminal atual (Ctrl+C para parar)
-//        [--sem-compilar]              app Java: não compila antes (roda o target/classes como está)
-//   pit down <perfil>                   mesmo Stop da tela
+//   pit ui [porta]                                  tela web em http://localhost:9999 (fechar o console para tudo)
+//   pit up|start <perfil> [--debug] [--build]       sobe no terminal atual (Ctrl+C para parar)
+//        [--sem-compilar]                           app Java: não compila antes (roda o target/classes como está)
+//   pit down|stop <perfil> | --todos                para o perfil (ou todos com ownership confirmado)
+//   pit restart <perfil> [--debug] [--build] [--sem-compilar] para e inicia novamente no terminal
+//   pit logs <perfil>                               último log persistido de Comando ou Tomcat
 //   pit build <perfil> [--forcar|-f] [--reiniciar|-r] build dos artefatos ativos (recusa se no ar)
-//   pit sync <perfil>                   copia estáticos/classes para a pasta explodida
-//   pit status                          perfis, NO AR/parado, docBase resolvido
-//   pit projetos                        repositórios e módulos war encontrados
+//   pit sync <perfil>                               copia estáticos/classes para a pasta explodida
+//   pit remover|remove <perfil>                     remove só a configuração em perfis.json (recusa se no ar)
+//   pit status [--json]                             perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+//   pit projetos                                    repositórios e módulos war encontrados
+//   pit ajustes                                     ajustes globais (.env) e caminhos
+//   pit capabilities | mcp                          integração com agentes de IA
+//   pit version|-v|--version | -h|--help            versão instalada ou ajuda
 
 // console do Windows em cp850/cp1252: sem o provedor o .NET não tem essas páginas de código
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -313,23 +319,23 @@ static class Cli
 
     static void Ajuda() => Console.WriteLine("""
         uso: pit <comando> [perfil] [flags]
-          ui [porta]                         tela web (padrão 9999 / RUNNER_PORTA)
-          up <perfil> [--debug] [--build]    sobe no terminal atual (Ctrl+C para parar)
-          up <app> [--sem-compilar]          app Java: não compila antes
-          down|stop <perfil>                 para o perfil
-          down|stop --todos                  para todos os perfis com ownership confirmado
-          remover|remove <perfil>             remove só a configuração (não apaga base/cache/dados)
-          start|up <perfil>                  inicia no terminal atual
-          restart <perfil>                   para e inicia novamente no terminal
-          logs <perfil>                      último log persistido de Comando ou Tomcat
+          ui [porta]                                     tela web (padrão 9999 / RUNNER_PORTA)
+          up|start <perfil> [--debug] [--build]          sobe no terminal atual (Ctrl+C para parar)
+          up|start <app> [--sem-compilar]                app Java: não compila antes
+          down|stop <perfil>                             para o perfil
+          down|stop --todos                              para todos os perfis com ownership confirmado
+          restart <perfil> [--debug] [--build] [--sem-compilar]
+                                                         para e inicia novamente no terminal
+          logs <perfil>                                  último log persistido de Comando ou Tomcat
           build <perfil> [--forcar|-f] [--reiniciar|-r]  build dos artefatos ativos (recusa se no ar)
-          sync <perfil>                      copia estáticos/classes para a pasta explodida
-          status                             perfis, NO AR/parado, docBase resolvido
-          projetos                           repositórios e módulos war encontrados
-          ajustes                            ajustes globais (.env) e onde ficam os arquivos
-          capabilities                       catálogo JSON de ferramentas para agentes de IA
-          mcp                                servidor MCP stdio para agentes locais (requer UI rodando)
-          version|-v|--version               exibe a versão instalada do Pitstop
-          -h|--help                          exibe esta ajuda
+          sync <perfil>                                  copia estáticos/classes para a pasta explodida
+          remover|remove <perfil>                        remove só a configuração (não apaga base/cache/dados)
+          status [--json]                                perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+          projetos                                       repositórios e módulos war encontrados
+          ajustes                                        ajustes globais (.env) e onde ficam os arquivos
+          capabilities                                   catálogo JSON de ferramentas para agentes de IA
+          mcp                                            servidor MCP stdio para agentes locais (requer UI rodando)
+          version|-v|--version                           exibe a versão instalada do Pitstop
+          -h|--help                                      exibe esta ajuda
         """);
 }
