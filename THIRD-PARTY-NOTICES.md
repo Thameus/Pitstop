@@ -7,13 +7,13 @@ O Pitstop e licenciado sob Apache License 2.0. Os componentes abaixo sao de terc
 | .NET Runtime | 10.0.12 | MIT (`third-party/dotnet/LICENSE.TXT`) + mapeamento Windows (`LICENSE-INFORMATION-WINDOWS.md`) + termos Microsoft .NET Library (`DOTNET-LIBRARY-LICENSE.html`) + `THIRD-PARTY-NOTICES.TXT` |
 | ASP.NET Core Runtime | 10.0.12 | `third-party/aspnetcore/LICENSE.txt` e `THIRD-PARTY-NOTICES.txt` |
 | .NET Windows Desktop Runtime | 10.0.12 | WinForms/WPF upstream em `third-party/windowsdesktop/`; binarios da distribuicao Windows seguem tambem o mapeamento em `third-party/dotnet/LICENSE-INFORMATION-WINDOWS.md` |
-| Avalonia | 11.3.22 | MIT — `third-party/avalonia/LICENSE.md` e `NOTICE.md` |
-| Avalonia ANGLE natives (Windows) | 2.1.25547.20250602 | BSD-3-Clause — `third-party/angle/LICENSE` |
-| SkiaSharp | 2.88.9 | MIT — `third-party/skiasharp/LICENSE.md`; dependencias nativas em `EXTERNAL-DEPENDENCY-INFO.txt` |
+| Avalonia | 12.2.1 | MIT — `third-party/avalonia/LICENSE.md` e `NOTICE.md` |
+| Avalonia ANGLE natives (Windows) | 2.1.27548.20260419 | BSD-3-Clause — `third-party/angle/LICENSE` |
+| SkiaSharp | 3.119.4 | MIT — `third-party/skiasharp/LICENSE.md`; dependencias nativas em `EXTERNAL-DEPENDENCY-INFO.txt` |
 | Skia | transitiva via SkiaSharp | BSD-3-Clause — `third-party/skia/LICENSE` |
-| HarfBuzzSharp / HarfBuzz | 8.3.1.1 / 8.3.1 | MIT / Old MIT — `third-party/harfbuzz/COPYING` |
-| MicroCom.Runtime | 0.11.0 | MIT — `third-party/microcom/LICENSE` |
-| Tmds.DBus.Protocol | 0.21.3 | MIT — `third-party/tmds-dbus/LICENSE` |
+| HarfBuzzSharp / HarfBuzz | 8.3.1.3 / 8.3.1 | MIT / Old MIT — `third-party/harfbuzz/COPYING` |
+| MicroCom.Runtime | 0.11.7 | MIT — `third-party/microcom/LICENSE` |
+| Tmds.DBus.Protocol | 0.94.1 | MIT — `third-party/tmds-dbus/LICENSE` |
 | Space Grotesk | versao distribuida no projeto | SIL Open Font License 1.1 — `web/fonts/OFL-SpaceGrotesk.txt` |
 | JetBrains Mono | versao distribuida no projeto | SIL Open Font License 1.1 — `web/fonts/OFL-JetBrainsMono.txt` |
 
