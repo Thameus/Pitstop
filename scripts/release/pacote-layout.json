@@ -1,0 +1,51 @@
+{
+  "_comentario": "Definição única do layout dos pacotes do Pitstop. Lida por scripts/release/empacotar.ps1, tests/smoke-package.ps1 e (embutida) por src/Pitstop.Install.Core, usada pelo Setup e pelo Updater. Caminhos sempre com '/'.",
+  "pastasPrograma": ["app", "web", "third-party", "docs"],
+  "pastasDoRepositorio": ["web", "docs", "third-party"],
+  "arquivosRaiz": [
+    ".env.exemplo", "LICENCAS.md", "THIRD-PARTY-NOTICES.md", "LICENSE", "NOTICE",
+    "AGENTS.md", "CLAUDE.md", "LEIAME.md"
+  ],
+  "obrigatorios": [
+    "LICENSE", "NOTICE", "LICENCAS.md", "THIRD-PARTY-NOTICES.md", "LEIAME.md",
+    "AGENTS.md", "CLAUDE.md", "docs/IA-MCP.md",
+    "third-party/VERSIONS.json",
+    "third-party/dotnet/LICENSE.TXT", "third-party/dotnet/THIRD-PARTY-NOTICES.TXT",
+    "third-party/dotnet/LICENSE-INFORMATION-WINDOWS.md", "third-party/dotnet/DOTNET-LIBRARY-LICENSE.html",
+    "third-party/aspnetcore/LICENSE.txt", "third-party/aspnetcore/THIRD-PARTY-NOTICES.txt",
+    "third-party/windowsdesktop/winforms/LICENSE.TXT", "third-party/windowsdesktop/winforms/THIRD-PARTY-NOTICES.TXT",
+    "third-party/windowsdesktop/wpf/LICENSE.TXT", "third-party/windowsdesktop/wpf/THIRD-PARTY-NOTICES.TXT",
+    "third-party/avalonia/LICENSE.md", "third-party/avalonia/NOTICE.md",
+    "third-party/skiasharp/LICENSE.md", "third-party/skiasharp/EXTERNAL-DEPENDENCY-INFO.txt",
+    "third-party/skia/LICENSE", "third-party/harfbuzz/COPYING", "third-party/angle/LICENSE",
+    "third-party/microcom/LICENSE", "third-party/tmds-dbus/LICENSE"
+  ],
+  "proibidos": [
+    "(^|/)\\.env$", "(^|/)config/", "(^|/)cache/", "(^|/)logs/", "(^|/)bases/",
+    "(^|/)src/", "(^|/)\\.git/", "(^|/)\\.claude/", "\\.pdb$"
+  ],
+  "windows": {
+    "arquivos": [
+      { "origem": "instalar.cmd", "destino": "instalar.cmd" },
+      { "origem": "scripts/install/instalar.ps1", "destino": "instalar.ps1" },
+      { "origem": "scripts/install/desinstalar.ps1", "destino": "desinstalar.ps1" },
+      { "origem": "scripts/install/ferramentas.ps1", "destino": "ferramentas.ps1" },
+      { "origem": "pit.cmd", "destino": "pit.cmd" }
+    ],
+    "obrigatorios": [
+      "app/Pitstop.exe", "app/pit.exe", "app/updater/Pitstop.Updater.exe",
+      "instalar.cmd", "instalar.ps1", "desinstalar.ps1", "ferramentas.ps1", "pit.cmd"
+    ]
+  },
+  "linux": {
+    "arquivos": [
+      { "origem": "scripts/install/instalar.sh", "destino": "instalar.sh" },
+      { "origem": "scripts/install/desinstalar.sh", "destino": "desinstalar.sh" },
+      { "origem": "pit", "destino": "pit" }
+    ],
+    "obrigatorios": [
+      "app/Pitstop", "app/pit", "instalar.sh", "desinstalar.sh", "pit"
+    ],
+    "executaveis": ["app/Pitstop", "app/pit", "app/createdump", "instalar.sh", "desinstalar.sh", "pit"]
+  }
+}

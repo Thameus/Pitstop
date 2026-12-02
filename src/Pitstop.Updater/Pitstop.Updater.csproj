@@ -15,4 +15,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <DebugType>none</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Pitstop.Install.Core\Pitstop.Install.Core.csproj" />
+  </ItemGroup>
 </Project>

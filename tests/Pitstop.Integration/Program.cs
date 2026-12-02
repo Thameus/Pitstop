@@ -1363,6 +1363,8 @@ try
         Console.WriteLine("OK #36 CLI pit remover/remove, opção --apagar-base/-b, recusa no ar, proteção contra traversal/symlink, API HTTP e schema MCP");
     }
 
+    InstalacaoTestes.Executar(Checar);
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

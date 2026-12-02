@@ -7,6 +7,14 @@ $repo = Split-Path $PSScriptRoot -Parent
 if ([string]::IsNullOrWhiteSpace($Dist)) { $Dist = Join-Path $repo 'dist' }
 $Dist = [IO.Path]::GetFullPath($Dist)
 
+# Os .exe do Setup e do Updater são aplicativos de janela (WinExe): o PowerShell não espera por eles com "&"
+# e deixaria $LASTEXITCODE desatualizado. Start-Process -Wait garante que o smoke leia o código de saída real.
+function Invoke-Exe([string]$exe, [string[]]$arguments) {
+    $argLine = ($arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+    $p = Start-Process -FilePath $exe -ArgumentList $argLine -Wait -PassThru
+    $global:LASTEXITCODE = $p.ExitCode
+}
+
 $version = ([xml](Get-Content (Join-Path $repo 'src\Directory.Build.props'))).Project.PropertyGroup.Version
 $versions = Get-Content (Join-Path $repo 'third-party\VERSIONS.json') -Raw | ConvertFrom-Json
 $tar = if ($IsWindows -or $env:OS -eq 'Windows_NT') { Join-Path $env:SystemRoot 'System32\tar.exe' } else { 'tar' }
@@ -35,24 +43,12 @@ foreach ($a in $releaseFiles) {
     if ($expectedHash[$name] -ne $actual) { throw "SHA-256 mismatch: $name" }
 }
 
-$required = @(
-    'LICENSE', 'NOTICE', 'LICENCAS.md', 'THIRD-PARTY-NOTICES.md', 'LEIAME.md',
-    'AGENTS.md', 'CLAUDE.md', 'docs/IA-MCP.md',
-    'third-party/VERSIONS.json',
-    'third-party/dotnet/LICENSE.TXT', 'third-party/dotnet/THIRD-PARTY-NOTICES.TXT',
-    'third-party/dotnet/LICENSE-INFORMATION-WINDOWS.md', 'third-party/dotnet/DOTNET-LIBRARY-LICENSE.html',
-    'third-party/aspnetcore/LICENSE.txt', 'third-party/aspnetcore/THIRD-PARTY-NOTICES.txt',
-    'third-party/windowsdesktop/winforms/LICENSE.TXT', 'third-party/windowsdesktop/winforms/THIRD-PARTY-NOTICES.TXT',
-    'third-party/windowsdesktop/wpf/LICENSE.TXT', 'third-party/windowsdesktop/wpf/THIRD-PARTY-NOTICES.TXT',
-    'third-party/avalonia/LICENSE.md', 'third-party/avalonia/NOTICE.md',
-    'third-party/skiasharp/LICENSE.md', 'third-party/skiasharp/EXTERNAL-DEPENDENCY-INFO.txt',
-    'third-party/skia/LICENSE', 'third-party/harfbuzz/COPYING', 'third-party/angle/LICENSE',
-    'third-party/microcom/LICENSE', 'third-party/tmds-dbus/LICENSE'
-)
-$forbidden = @(
-    '(^|/)\.env$', '(^|/)config/', '(^|/)cache/', '(^|/)logs/', '(^|/)bases/',
-    '(^|/)src/', '(^|/)\.git/', '(^|/)\.claude/', '\.pdb$'
-)
+# Layout do pacote: definição única em scripts\release\pacote-layout.json (a mesma do empacotar.ps1 e do Pitstop.Install.Core).
+$layout = Get-Content (Join-Path $repo 'scripts\release\pacote-layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$required = @($layout.obrigatorios)
+$requiredWindows = @($layout.windows.obrigatorios)
+$requiredLinux = @($layout.linux.obrigatorios)
+$forbidden = @($layout.proibidos)
 
 # Toda biblioteca de runtime precisa estar coberta pelos notices versionados do pacote.
 # Se aparecer um pacote novo no .deps.json, o release deve parar até a licença ser revisada.
@@ -80,14 +76,8 @@ $windowsRoot = "pitstop-$version-win-x64"
 $zip = [System.IO.Compression.ZipFile]::OpenRead($windowsArchive)
 try {
     $windowsEntries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/').TrimEnd('/') })
-    foreach ($rel in $required) {
+    foreach ($rel in ($required + $requiredWindows)) {
         if ($windowsEntries -notcontains "$windowsRoot/$rel") { throw "win-x64 package missing $rel" }
-    }
-    if ($windowsEntries -notcontains "$windowsRoot/ferramentas.ps1") {
-        throw 'win-x64 package missing ferramentas.ps1'
-    }
-    if ($windowsEntries -notcontains "$windowsRoot/app/updater/Pitstop.Updater.exe") {
-        throw 'win-x64 package missing integrated Pitstop.Updater.exe'
     }
     foreach ($pattern in $forbidden) {
         $bad = $windowsEntries | Where-Object { $_ -match $pattern }
@@ -102,7 +92,7 @@ $linuxRoot = "pitstop-$version-linux-x64"
 $raw = @(& $tar -tf $linuxArchive)
 if ($LASTEXITCODE -ne 0) { throw 'tar list failed: linux-x64' }
 $linuxEntries = @($raw | ForEach-Object { $_ -replace '^\./', '' })
-foreach ($rel in $required) {
+foreach ($rel in ($required + $requiredLinux)) {
     if ($linuxEntries -notcontains "$linuxRoot/$rel") { throw "linux-x64 package missing $rel" }
 }
 foreach ($pattern in $forbidden) {
@@ -112,7 +102,7 @@ foreach ($pattern in $forbidden) {
 
 $linuxVerbose = @(& $tar -tvf $linuxArchive)
 if ($LASTEXITCODE -ne 0) { throw 'tar verbose list failed for linux-x64' }
-foreach ($rel in @('app/Pitstop','app/pit','instalar.sh','desinstalar.sh','pit')) {
+foreach ($rel in @($layout.linux.executaveis | Where-Object { $_ -ne 'app/createdump' })) {
     $line = $linuxVerbose | Where-Object { $_ -match ("/" + [regex]::Escape($rel) + '$') } | Select-Object -First 1
     if (-not $line) { throw "linux executable missing: $rel" }
     if ($line -notmatch '^-rwxr-xr-x') { throw "linux executable mode is not 0755: $rel ($line)" }
@@ -153,23 +143,58 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "packaged pit.exe status failed with exit code $LASTEXITCODE" }
 
     $updater = Join-Path $pkg 'app\updater\Pitstop.Updater.exe'
-    & $updater --smoke-blocker
+    Invoke-Exe $updater @('--smoke-blocker')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop integrated updater blocker smoke failed with exit code $LASTEXITCODE" }
-    & $updater --smoke-update --package $windowsArchive --sha256 $expectedHash[(Split-Path $windowsArchive -Leaf)]
+    Invoke-Exe $updater @('--smoke-update', '--package', $windowsArchive, '--sha256', $expectedHash[(Split-Path $windowsArchive -Leaf)])
     if ($LASTEXITCODE -ne 0) { throw "Pitstop integrated updater apply smoke failed with exit code $LASTEXITCODE" }
-    & $updater --smoke-rollback --package $windowsArchive --sha256 $expectedHash[(Split-Path $windowsArchive -Leaf)]
+    Invoke-Exe $updater @('--smoke-rollback', '--package', $windowsArchive, '--sha256', $expectedHash[(Split-Path $windowsArchive -Leaf)])
     if ($LASTEXITCODE -ne 0) { throw "Pitstop updater transactional rollback smoke failed with exit code $LASTEXITCODE" }
 
-    & $installers['win-x64'] --smoke
+    Invoke-Exe $installers['win-x64'] @('--smoke')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup payload smoke failed with exit code $LASTEXITCODE" }
-    & $installers['win-x64'] --smoke-install
+    Invoke-Exe $installers['win-x64'] @('--smoke-install')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup install smoke failed with exit code $LASTEXITCODE" }
-    & $installers['win-x64'] --smoke-root-path
+    Invoke-Exe $installers['win-x64'] @('--smoke-root-path')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup root-path normalization smoke failed with exit code $LASTEXITCODE" }
-    & $installers['win-x64'] --smoke-update
+    Invoke-Exe $installers['win-x64'] @('--smoke-update')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup update/preservation smoke failed with exit code $LASTEXITCODE" }
-    & $installers['win-x64'] --smoke-update-blocker
+    Invoke-Exe $installers['win-x64'] @('--smoke-update-blocker')
     if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup blocker detection smoke failed with exit code $LASTEXITCODE" }
+
+    # Setup --update e Updater usam a mesma troca transacional (Pitstop.Install.Core): aplicados sobre
+    # instalações idênticas têm de gerar árvores idênticas (inclusive docs\), preservando config\ e .env.
+    function New-FakeInstall([string]$raiz) {
+        New-Item -ItemType Directory -Force (Join-Path $raiz 'app'), (Join-Path $raiz 'docs'), (Join-Path $raiz 'config') | Out-Null
+        Set-Content -Encoding ASCII (Join-Path $raiz 'app\Pitstop.exe') 'antigo'
+        Set-Content -Encoding ASCII (Join-Path $raiz 'app\old.txt') 'old'
+        Set-Content -Encoding ASCII (Join-Path $raiz 'docs\old-doc.md') 'old doc'
+        Set-Content -Encoding ASCII (Join-Path $raiz 'config\perfis.json') '{"perfis":{}}'
+        Set-Content -Encoding ASCII (Join-Path $raiz '.env') 'MANTER=1'
+    }
+    function Get-TreeHash([string]$raiz) {
+        $base = (Resolve-Path -LiteralPath $raiz).Path.TrimEnd('\')
+        @(Get-ChildItem -LiteralPath $raiz -Recurse -Force -File | Sort-Object FullName | ForEach-Object {
+            $_.FullName.Substring($base.Length).ToLowerInvariant() + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        })
+    }
+    $destSetup = Join-Path $tmp 'equiv-setup\Pitstop'
+    $destUpdater = Join-Path $tmp 'equiv-updater\Pitstop'
+    New-FakeInstall $destSetup
+    New-FakeInstall $destUpdater
+    Invoke-Exe $installers['win-x64'] @('--update', '--destination', $destSetup)
+    if ($LASTEXITCODE -ne 0) { throw "Pitstop Setup --update failed with exit code $LASTEXITCODE" }
+    Invoke-Exe $updater @('--package', $windowsArchive, '--sha256', $expectedHash[(Split-Path $windowsArchive -Leaf)], '--destination', $destUpdater)
+    if ($LASTEXITCODE -ne 0) { throw "Pitstop Updater apply failed with exit code $LASTEXITCODE" }
+    $treeSetup = Get-TreeHash $destSetup
+    $treeUpdater = Get-TreeHash $destUpdater
+    $diff = Compare-Object $treeSetup $treeUpdater
+    if ($diff) { throw "Setup --update and Updater produced different installations: $(($diff | Select-Object -First 5 | ForEach-Object { $_.InputObject }) -join '; ')" }
+    foreach ($rel in $requiredWindows + $required) {
+        if (-not (Test-Path (Join-Path $destSetup ($rel -replace '/', '\')))) { throw "Setup --update installation missing $rel (docs must be updated too)" }
+    }
+    if (Test-Path (Join-Path $destSetup 'docs\old-doc.md')) { throw 'Setup --update left old docs file behind' }
+    if (Test-Path (Join-Path $destSetup 'app\old.txt')) { throw 'Setup --update left old app file behind' }
+    if ((Get-Content (Join-Path $destSetup '.env') -Raw).Trim() -ne 'MANTER=1' -or -not (Test-Path (Join-Path $destSetup 'config\perfis.json'))) { throw 'Setup --update did not preserve .env/config' }
 
     # Regressão: Windows PowerShell 5.1 falha em New-Item -Force na raiz de uma unidade já existente.
     # Usa SUBST para testar uma raiz real sem tocar em C:\ ou em outros discos do usuário/runner.
@@ -238,7 +263,7 @@ try {
         if ($linuxLibs -notcontains $lib) { throw "Linux third-party version mismatch or dependency missing: $lib" }
     }
 
-    Write-Host 'PACKAGE SMOKE OK: hashes, privacy, licenses/notices, Linux modes, dependencies, Windows CLI, integrated updater, Setup EXE, isolated install and drive-root regression.' -ForegroundColor Green
+    Write-Host 'PACKAGE SMOKE OK: hashes, privacy, licenses/notices, Linux modes, dependencies, Windows CLI, integrated updater, Setup EXE, isolated install, Setup --update/Updater equivalence and drive-root regression.' -ForegroundColor Green
 }
 finally {
     $env:PIT_RAIZ = $oldRoot
