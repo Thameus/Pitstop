@@ -205,7 +205,7 @@ sealed partial class Janela
             : tipo == TipoPerfil.Npm ? (buildNpm != null ? buildNpm + " (em " + Base(JsonAux.Txt(p, "pasta")) + ")" : "Sem comando de build (aba Projeto)")
             : "Build dos artefatos ativos");
 
-        var u = st?.Ultimo is { Tipo: "build" } ub ? ub : null;
+        var u = st?.Ultimo is { Tipo: TipoExecucao.Build } ub ? ub : null;
         var ultimo = u == null ? "—" : u.Ok ? "ok · " + Dur(u.Duracao) : u.Cancelado == true ? "cancelado" : "falhou";
         string Num(string k, int padrao) => (JsonAux.Num(p, k) ?? padrao).ToString();
         var porta = info.PortaOu(JsonAux.Num(p, "porta"));

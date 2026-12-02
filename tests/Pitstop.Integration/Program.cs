@@ -107,7 +107,7 @@ try
     using var processoTeste = new Process();
     var execucaoTeste = new Execucao
     {
-        Child = processoTeste, Tipo = "teste", FalhaLog = "ERROR [x]",
+        Child = processoTeste, Tipo = TipoExecucao.Tomcat, FalhaLog = "ERROR [x]",
         ProntoRe = new System.Text.RegularExpressions.Regex("pronto"),
     };
     Checar(!Runner.ProcessarLinhaSaida(execucaoTeste, "iniciando"), "linha sem marcador não pode marcar pronto");
@@ -117,7 +117,7 @@ try
     Checar(!Runner.ProcessarLinhaSaida(execucaoTeste, "ERROR [x] pronto novamente") &&
         execucaoTeste.LinhaFalha == linhaComAmbos, "falhaLog deve guardar a primeira linha correspondente");
     Checar(!Runner.LinhaCasaFalha("ERROR [x]", "ERROR x"), "falhaLog não deve interpretar regex");
-    var novaExecucao = new Execucao { Child = processoTeste, Tipo = "teste", FalhaLog = "ERROR [x]" };
+    var novaExecucao = new Execucao { Child = processoTeste, Tipo = TipoExecucao.Tomcat, FalhaLog = "ERROR [x]" };
     Checar(novaExecucao.LinhaFalha == null, "nova execução deve limpar falha anterior");
     Console.WriteLine("OK #40 falhaLog literal, primeira linha e precedência sobre prontoLog");
     Checar(MemoriaProcessos.Medir(0) is { MemoriaBytes: null, Estado: "semPid" },
@@ -539,7 +539,7 @@ try
 
         // falhaLog já casado: o timer de 3 s não pode marcar pronto
         using var procFalha = Process.GetCurrentProcess();
-        var comFalha = new Execucao { Child = procFalha, Tipo = "teste", FalhaLog = "ERRO" };
+        var comFalha = new Execucao { Child = procFalha, Tipo = TipoExecucao.Tomcat, FalhaLog = "ERRO" };
         Checar(Runner.PodeMarcarProntoPorTempo(comFalha), "sem falha detectada o timer pode marcar pronto");
         Runner.ProcessarLinhaSaida(comFalha, "ERRO fatal");
         Checar(!Runner.PodeMarcarProntoPorTempo(comFalha), "após falhaLog o timer não pode marcar pronto");
@@ -1464,6 +1464,28 @@ try
             "#83 Ferramentas.Valida por tipo de ferramenta");
         Checar(Ferramentas.Erro(Ferramenta.Java, Path.Combine(fer83, "node"))!.StartsWith("não achei bin/", StringComparison.Ordinal), "#83 mensagem de pasta inválida");
         Console.WriteLine("OK #83 registro único de tipos de perfil: padrões, capacidades, tipo desconhecido e pasta de ferramenta");
+    }
+
+    // #84: o tipo da execução é enum no código, mas o JSON (tela, CLI, MCP, HTTP) mantém o texto de sempre;
+    // todo tipo de perfil tem a sua estratégia no runner (ExePid passa por ela).
+    {
+        var textos84 = new (TipoExecucao Tipo, string Texto)[]
+        {
+            (TipoExecucao.Build, "build"), (TipoExecucao.Tomcat, "tomcat"), (TipoExecucao.Debug, "debug"), (TipoExecucao.Java, "java"),
+            (TipoExecucao.Npm, "npm"), (TipoExecucao.Comando, "comando"), (TipoExecucao.Externo, "externo"),
+            (TipoExecucao.Reinicio, "reinicio"), (TipoExecucao.Renomear, "renomear"), (TipoExecucao.Remover, "remover"),
+        };
+        Checar(textos84.Length == Enum.GetValues<TipoExecucao>().Length, "#84 todo TipoExecucao tem texto no teste");
+        foreach (var (tipo84, texto84) in textos84)
+        {
+            var json84 = JsonAux.Serializar(new StatusExecucao { Tipo = tipo84, Pid = 7 });
+            Checar(tipo84.Id() == texto84 && json84.Contains("\"tipo\":\"" + texto84 + "\"", StringComparison.Ordinal), "#84 JSON da execução: " + json84);
+            Checar(System.Text.Json.JsonSerializer.Deserialize<StatusExecucao>(json84, JsonAux.Opcoes)!.Tipo == tipo84, "#84 JSON volta ao mesmo tipo: " + texto84);
+        }
+        Checar(JsonAux.Serializar(new Ultimo { Tipo = TipoExecucao.Build, Ok = false }).Contains("\"tipo\":\"build\"", StringComparison.Ordinal), "#84 JSON do último resultado");
+        foreach (var info84 in Tipos.Todos)
+            Checar(Runner.ExePid(new Perfil { Tipo = info84.Tipo }) is { Length: > 0 }, "#84 estratégia do tipo " + info84.Id);
+        Console.WriteLine("OK #84 tipo da execução em enum com o mesmo texto no JSON e estratégia para todo tipo de perfil");
     }
 
     // #82: X-PIT checado num ponto central (inclui GET /api/versoes) e separação 400 / 500.

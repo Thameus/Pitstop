@@ -39,7 +39,7 @@ Pitstop/
 Contém as regras compartilhadas por desktop, web e CLI:
 
 - carregamento e validação de configuração;
-- runner e ciclo de vida dos processos;
+- runner e ciclo de vida dos processos (`Runner.cs` guarda o que é comum: reserva, `Execucao`, parada, status; o que muda por tipo de perfil está em `Estrategia*.cs`, uma classe por tipo, ligada ao registro `Tipos`);
 - Tomcat;
 - Java/Maven;
 - npm;

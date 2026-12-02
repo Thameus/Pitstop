@@ -449,13 +449,13 @@ sealed partial class Janela : Window
         if (st.Execucao is { } e)
         {
             if (e.Falha) return new("erro", "falha", "Falha · " + e.LinhaFalha, Rodando: true);
-            if (e.Tipo == "externo") return e.Pronto == null
+            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null
                 ? new("ocupado", "subindo", "Iniciando externamente…", Rodando: true)
                 : new("externo", "no ar", "No ar · iniciado pelo terminal ou outra instância", Rodando: true);
-            if (e.Tipo == "reinicio") return new("ocupado", "reiniciando", "Reiniciando…", Rodando: true, Reinicio: true);
-            if (e.Tipo == "build") return new("ocupado", "build", "Build em andamento · " + Dur(Agora.Ms - e.Desde), Build: true);
-            if (e.Pronto == null) return new("ocupado", "subindo", e.Tipo == "debug" ? "Subindo em debug…" : "Subindo…", Rodando: true);
-            return e.Tipo == "debug"
+            if (e.Tipo == TipoExecucao.Reinicio) return new("ocupado", "reiniciando", "Reiniciando…", Rodando: true, Reinicio: true);
+            if (e.Tipo == TipoExecucao.Build) return new("ocupado", "build", "Build em andamento · " + Dur(Agora.Ms - e.Desde), Build: true);
+            if (e.Pronto == null) return new("ocupado", "subindo", e.Tipo == TipoExecucao.Debug ? "Subindo em debug…" : "Subindo…", Rodando: true);
+            return e.Tipo == TipoExecucao.Debug
                 ? new("debug", "debug", "Debug · porta " + st.PortaDebug, Rodando: true)
                 : new("noar", "no ar", "No ar · subiu em " + Dur(e.Pronto.Value - e.Desde), Rodando: true);
         }
@@ -467,9 +467,9 @@ sealed partial class Janela : Window
         }
         var u = st.Ultimo;
         if (u?.Falha == true) return new("erro", "falha", "Falha · " + u.LinhaFalha);
-        if (u != null && u.Tipo != "build" && u.Parado == false) return new("erro", "caiu", "Caiu · código " + u.Codigo);
+        if (u != null && u.Tipo != TipoExecucao.Build && u.Parado == false) return new("erro", "caiu", "Caiu · código " + u.Codigo);
         var motivo = u?.Motivo == "auto-duracao" ? " · auto-parado após duração" : "";
-        return new("parado", "parado", u is { Tipo: "build", Ok: false } && u.Cancelado != true ? "Parado · último build falhou" : "Parado" + motivo);
+        return new("parado", "parado", u is { Tipo: TipoExecucao.Build, Ok: false } && u.Cancelado != true ? "Parado · último build falhou" : "Parado" + motivo);
     }
 
     async void AtualizarStatus()
