@@ -38,6 +38,11 @@ public sealed record InfoTipo
     public required string AbaInicial { get; init; }
     /// <summary>Ações aceitas além de start/stop/reiniciar/limpar, que valem para todos.</summary>
     public required string[] Acoes { get; init; }
+    /// <summary>
+    /// Como o runner trata o tipo (subir, parar, build, sync, status). Interno: não vai para o catálogo da tela.
+    /// Um tipo novo aponta aqui para a sua <see cref="EstrategiaPerfil"/>; war e zip reaproveitam a do Tomcat e a do Java.
+    /// </summary>
+    internal EstrategiaPerfil Estrategia { get; init; } = null!;
 
     /// <summary>HTTP padrão; nulo = o tipo não tem porta padrão.</summary>
     public int? Porta { get; init; }
@@ -77,7 +82,7 @@ public static class Tipos
     [
         new()
         {
-            Tipo = TipoPerfil.Tomcat, Id = "tomcat", Familia = "tomcat", Nome = "Tomcat", NomeCurto = "Tomcat", Icone = "tomcat",
+            Tipo = TipoPerfil.Tomcat, Estrategia = EstrategiaTomcat.Instancia, Id = "tomcat", Familia = "tomcat", Nome = "Tomcat", NomeCurto = "Tomcat", Icone = "tomcat",
             Descricao = "WARs explodidos dos projetos Maven, com Build e Sync", TituloNovo = "Novo perfil Tomcat",
             Abas = ["log", "artefatos", "servidor"], AbaInicial = "artefatos",
             Acoes = [AcaoPerfil.Debug, AcaoPerfil.Build, AcaoPerfil.Sync, AcaoPerfil.Preparar, AcaoPerfil.Abrir],
@@ -86,7 +91,7 @@ public static class Tipos
         },
         new()
         {
-            Tipo = TipoPerfil.Java, Id = "java", Familia = "java", Nome = "Aplicação Java", NomeCurto = "app Java", Icone = "java",
+            Tipo = TipoPerfil.Java, Estrategia = EstrategiaJava.Instancia, Id = "java", Familia = "java", Nome = "Aplicação Java", NomeCurto = "app Java", Icone = "java",
             Descricao = "classe main de um módulo Maven (desktop, serviço)", TituloNovo = "Nova aplicação Java",
             Abas = ["log", "app"], AbaInicial = "app",
             Acoes = [AcaoPerfil.Debug, AcaoPerfil.Build, AcaoPerfil.Preparar],
@@ -94,7 +99,7 @@ public static class Tipos
         },
         new()
         {
-            Tipo = TipoPerfil.War, Id = "war", Familia = "tomcat", Nome = "Tomcat (war)", NomeCurto = "Tomcat · WAR pronto", Icone = "war",
+            Tipo = TipoPerfil.War, Estrategia = EstrategiaTomcat.Instancia, Id = "war", Familia = "tomcat", Nome = "Tomcat (war)", NomeCurto = "Tomcat · WAR pronto", Icone = "war",
             Descricao = "WAR pronto de uma release, sem compilar", TituloNovo = "Novo Tomcat com war pronto",
             Abas = ["log", "wars", "servidor"], AbaInicial = "wars",
             Acoes = [AcaoPerfil.Debug, AcaoPerfil.Build, AcaoPerfil.Preparar, AcaoPerfil.Abrir],
@@ -102,7 +107,7 @@ public static class Tipos
         },
         new()
         {
-            Tipo = TipoPerfil.Zip, Id = "zip", Familia = "java", Nome = "Pacote Java", NomeCurto = "pacote Java", Icone = "zip",
+            Tipo = TipoPerfil.Zip, Estrategia = EstrategiaJava.Instancia, Id = "zip", Familia = "java", Nome = "Pacote Java", NomeCurto = "pacote Java", Icone = "zip",
             Descricao = ".zip ou .jar pronto, java -jar", TituloNovo = "Novo pacote Java",
             Abas = ["log", "zip"], AbaInicial = "zip",
             Acoes = [AcaoPerfil.Debug, AcaoPerfil.Build, AcaoPerfil.Preparar],
@@ -110,7 +115,7 @@ public static class Tipos
         },
         new()
         {
-            Tipo = TipoPerfil.Npm, Id = "npm", Familia = "npm", Nome = "npm", NomeCurto = "npm", Icone = "npm",
+            Tipo = TipoPerfil.Npm, Estrategia = EstrategiaNpm.Instancia, Id = "npm", Familia = "npm", Nome = "npm", NomeCurto = "npm", Icone = "npm",
             Descricao = "script do package.json (dev server)", TituloNovo = "Novo perfil npm",
             Abas = ["log", "npm"], AbaInicial = "npm",
             Acoes = [AcaoPerfil.Build, AcaoPerfil.Preparar, AcaoPerfil.Abrir],
@@ -118,7 +123,7 @@ public static class Tipos
         },
         new()
         {
-            Tipo = TipoPerfil.Comando, Id = "comando", Familia = "comando", Nome = "Comando", NomeCurto = "Comando", Icone = "terminal",
+            Tipo = TipoPerfil.Comando, Estrategia = EstrategiaComando.Instancia, Id = "comando", Familia = "comando", Nome = "Comando", NomeCurto = "Comando", Icone = "terminal",
             Descricao = "comando ou processo local genérico", TituloNovo = "Novo perfil Comando",
             Abas = ["log", "comando"], AbaInicial = "comando",
             Acoes = [AcaoPerfil.Abrir, AcaoPerfil.Terminal], AbrirSoComUrl = true, NovoExtras = """{"shell":"auto"}""",

@@ -122,9 +122,9 @@ sealed class Bandeja
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "erro";
-            if (e.Tipo == "externo") return e.Pronto == null ? "ocupado" : "externo";
-            if (e.Tipo == "build" || e.Pronto == null) return "ocupado";
-            return e.Tipo == "debug" ? "debug" : "noar";
+            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null ? "ocupado" : "externo";
+            if (e.Tipo == TipoExecucao.Build || e.Pronto == null) return "ocupado";
+            return e.Tipo == TipoExecucao.Debug ? "debug" : "noar";
         }
         return p.Ultimo?.Falha == true ? "erro" : p.EmUso ? (p.EhJava || p.EhComando ? "externo" : "portaocupada") : "parado";
     }
@@ -135,11 +135,11 @@ sealed class Bandeja
         if (p.Execucao is { } e)
         {
             if (e.Falha) return "falha: " + e.LinhaFalha;
-            if (e.Tipo == "externo") return e.Pronto == null ? "iniciando externamente" : "no ar (iniciado externamente)";
-            if (e.Tipo == "build") return "build " + Agora.Duracao(Agora.Ms - e.Desde);
-            if (e.Tipo == "reinicio") return "reiniciando";
-            if (e.Pronto == null) return e.Tipo == "debug" ? "subindo (debug)" : "subindo";
-            return e.Tipo == "debug" ? "debug :" + p.PortaDebug : "no ar";
+            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null ? "iniciando externamente" : "no ar (iniciado externamente)";
+            if (e.Tipo == TipoExecucao.Build) return "build " + Agora.Duracao(Agora.Ms - e.Desde);
+            if (e.Tipo == TipoExecucao.Reinicio) return "reiniciando";
+            if (e.Pronto == null) return e.Tipo == TipoExecucao.Debug ? "subindo (debug)" : "subindo";
+            return e.Tipo == TipoExecucao.Debug ? "debug :" + p.PortaDebug : "no ar";
         }
         if (p.EmUso) return p.EhJava || p.EhComando ? "executando externamente" : "porta " + p.Porta + " ocupada";
         return p.Ultimo?.Falha == true ? "falha: " + p.Ultimo.LinhaFalha : "parado";
@@ -167,16 +167,16 @@ sealed class Bandeja
 
     void DetectarTransicao(StatusPerfil p)
     {
-        var pronto = p.Execucao?.Tipo == "externo" ? null : p.Execucao?.Pronto;
+        var pronto = p.Execucao?.Tipo == TipoExecucao.Externo ? null : p.Execucao?.Pronto;
         var fim = p.Ultimo?.Fim;
         if (ant.TryGetValue(p.Nome, out var a))
         {
             if (pronto != null && pronto != a.Pronto)
                 Notificacao.Mostrar(p.Nome + " no ar", "subiu em " + Agora.Duracao(pronto.Value - p.Execucao!.Desde) + (p.Url != null ? " · " + p.Url : ""),
-                    p.Execucao.Tipo == "debug" ? "debug" : "noar");
+                    p.Execucao.Tipo == TipoExecucao.Debug ? "debug" : "noar");
             if (fim != null && fim != a.Fim && p.Ultimo is { } u)
             {
-                if (u.Tipo == "build")
+                if (u.Tipo == TipoExecucao.Build)
                 {
                     if (u.Ok) Notificacao.Mostrar(p.Nome + " · build ok", "em " + Agora.Duracao(u.Duracao));
                     else if (u.Cancelado == true) Notificacao.Mostrar(p.Nome + " · build cancelado", u.Erro, "ocupado");
@@ -282,7 +282,7 @@ sealed class Bandeja
             return new NativeMenuItem(p.Nome + "  —  perfil inválido") { Icon = Ponto("erro"), IsEnabled = false };
         var e = p.Execucao;
         var livre = e == null && !p.EmUso;
-        var build = e is { Tipo: "build" };
+        var build = e is { Tipo: TipoExecucao.Build };
         var nome = p.Nome;
         var info = p.Info;
         var item = new NativeMenuItem(nome + "  —  " + TextoEstado(p)) { Icon = Ponto(EstadoPerfil(p)) };
@@ -290,7 +290,7 @@ sealed class Bandeja
         sub.Items.Add(Item("Iniciar", livre, () => Acao(nome, "start")));
         if (info.TemDebug) sub.Items.Add(Item("Depurar", livre, () => Acao(nome, "debug")));
         sub.Items.Add(Item(build ? "Cancelar build" : "Parar", e != null || p.EmUso, () => Acao(nome, "stop")));
-        var reiniciavel = (e != null && e.Tipo is not ("build" or "reinicio")) || (e == null && p.EmUso);
+        var reiniciavel = (e != null && e.Tipo is not (TipoExecucao.Build or TipoExecucao.Reinicio)) || (e == null && p.EmUso);
         sub.Items.Add(Item("Reiniciar", reiniciavel, () => Acao(nome, "reiniciar")));
         sub.Items.Add(new NativeMenuItemSeparator());
         if (info.TemBuild)
