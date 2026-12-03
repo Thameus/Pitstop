@@ -21,6 +21,14 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         finally { r.Liberar(nome, res); }   // com o processo acoplado, estado[] passa a cobrir o perfil
     }
 
+    /// <summary>No terminal: Build roda o comando de build do perfil antes; depois a mesma validação da tela.</summary>
+    public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
+    {
+        if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
+        await Validar(p, o.Debug).ConfigureAwait(false);
+        return await AguardarSaida(Lancar(r, nome, p, true)).ConfigureAwait(false);
+    }
+
     /// <summary>Validação (package.json, script, node_modules, portas); o mesmo para a tela, a tray e o pit up.</summary>
     public async Task Validar(Perfil p, bool debug)
     {

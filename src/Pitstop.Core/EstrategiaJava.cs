@@ -54,6 +54,27 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         });
     }
 
+    /// <summary>No terminal: compila o que mudou (ou tudo com Build) e sobe com a saída no console; o pacote pronto só extrai.</summary>
+    public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
+    {
+        Validar(p);
+        await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: porta de debug e java.exe do pit.pid
+        Directory.CreateDirectory(p.Cache);
+        Process child;
+        if (p.EhZip)
+        {
+            // pacote pronto: extrai se preciso (Build extrai de novo), sem Maven
+            var (jarPacote, trabalho) = PrepararZip(r, nome, p, o.Build, null);
+            child = Lancar(r, nome, p, jarPacote, o.Debug, true, trabalho);
+        }
+        else
+        {
+            var jar = await PrepararJava(r, nome, p, o.Build, o.SemCompilar || !p.CompilarAntes, true).ConfigureAwait(false);
+            child = Lancar(r, nome, p, jar, o.Debug, true);
+        }
+        return await AguardarSaida(child).ConfigureAwait(false);
+    }
+
     public static void Validar(Perfil p)
     {
         if (p.EhZip)

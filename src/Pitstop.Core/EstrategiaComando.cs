@@ -24,6 +24,16 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         return Task.CompletedTask;
     }
 
+    public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
+    {
+        RecusarDebug(p, o.Debug);
+        if (o.Build) RecusarBuild(p);
+        await ChecarLivre(p, false).ConfigureAwait(false);
+        var child = LancarConsole(p, out var script);
+        try { return await AguardarSaida(child).ConfigureAwait(false); }
+        finally { ComandoApp.ApagarScript(script); }
+    }
+
     public override async Task Iniciar(Runner r, string nome, Perfil p, bool debug, bool semCompilar)
     {
         RecusarDebug(p, debug);
