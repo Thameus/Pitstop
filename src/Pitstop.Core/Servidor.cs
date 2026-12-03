@@ -281,7 +281,7 @@ public sealed class Servidor(Runner runner, int porta)
             {
                 var corpo = await LerCorpo(req);
                 var versao = JsonAux.Txt(corpo, "versao") ?? throw new ErroRunner("informe a versão atual de perfis.json");
-                var apagarBase = BoolJson(corpo, "apagarBase") || BoolJson(corpo, "apagar_base");
+                var apagarBase = Opcoes.ApagarBaseHttp.Any(k => BoolJson(corpo, k));
                 await Responder(res, 200, runner.Remover(md.Groups[1].Value, versao, apagarBase));
                 return;
             }

@@ -394,6 +394,17 @@ public sealed class Runner
     }
 
     /// <summary>
+    /// <c>pit up</c>/<c>start</c>/<c>restart</c>: o mesmo contrato por tipo da tela (<see cref="EstrategiaPerfil.IniciarNoConsole"/>),
+    /// com o processo no console atual. Não acopla a execução (só grava o pit.pid) e bloqueia até o processo sair;
+    /// devolve o código de saída. <paramref name="parar"/>: Ctrl+C do terminal, que também chega ao processo filho.
+    /// </summary>
+    public async Task<int> IniciarNoConsole(string nome, OpcoesConsole opcoes, CancellationToken parar = default)
+    {
+        var p = Config.LerPerfil(Config.Ler(), nome);
+        return await p.Info.Estrategia.IniciarNoConsole(this, nome, p, opcoes, parar).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Portas do perfil livres e nenhum processo do pit.pid vivo (o que cada tipo checa está em
     /// <see cref="EstrategiaPerfil.ChecarLivre"/>). A mesma checagem vale para a tela, a tray e o pit up.
     /// </summary>
@@ -411,21 +422,7 @@ public sealed class Runner
     /// <summary>Pacote do perfil "zip": extrai, acha o jar e a pasta de trabalho. Devolve (jar, pasta de trabalho).</summary>
     public (string Jar, string Trabalho) PrepararZip(string nome, Perfil p, bool forcar, Reserva? res) => EstrategiaJava.PrepararZip(this, nome, p, forcar, res);
 
-    /// <summary>Classpath + compilação só do que mudou + jar de classpath. Devolve o caminho do jar de classpath.</summary>
-    public Task<string> PrepararJava(string nome, Perfil p, bool forcar, bool semCompilar, bool console, Reserva? res = null) =>
-        EstrategiaJava.PrepararJava(this, nome, p, forcar, semCompilar, console, res);
-
     public static void ValidarJava(Perfil p) => EstrategiaJava.Validar(p);
-
-    public Process LancarJava(string nome, Perfil p, string jar, bool debug, bool console, string? trabalho = null) =>
-        EstrategiaJava.Lancar(this, nome, p, jar, debug, console, trabalho);
-
-    public Process LancarNpm(string nome, Perfil p, bool console) => EstrategiaNpm.Lancar(this, nome, p, console);
-
-    /// <summary>Validação (package.json, script, node_modules, portas) do npm; o mesmo para a tela, a tray e o pit up.</summary>
-    public static Task ValidarNpm(Perfil p, bool debug) => EstrategiaNpm.Instancia.Validar(p, debug);
-
-    public Process LancarComandoConsole(Perfil p, out string script) => EstrategiaComando.LancarConsole(p, out script);
 
     // ---------------------------------------------------------------- parar
 

@@ -53,3 +53,9 @@
 - **Pergunta:** que texto de validação vale quando janela e tela diferiam?
 - **Decisão:** o da janela (`OperacoesPerfil.Validar`). A URL do Comando não tem texto próprio: sai a mensagem do Core ("perfil X: URL precisa ser http:// ou https://"), a mesma que a janela já mostrava ao gravar.
 - **Motivo:** é o texto que o usuário da janela já vê; a tela web deixa de ter uma cópia das regras.
+
+## 2026-12-03 — #87 opção desconhecida recusada em todo comando da CLI (PR #99)
+
+- **Pergunta**: a tabela única de comandos deve recusar opção desconhecida em todos os comandos (antes só `build` e `remover` recusavam; `up x --foo` ignorava)?
+  **Decisão**: sim, todos recusam (exceto `mcp`, `capabilities`, `version` e `--help`, que ignoram extras), com a mesma mensagem de `build`/`remover`.
+  **Motivo**: uma regra só, gerada da tabela; ignorar a opção em silêncio escondia erro de digitação.

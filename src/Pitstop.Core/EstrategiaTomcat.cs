@@ -73,6 +73,37 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         finally { if (!segundoPlano) r.Liberar(nome, res); }   // com o processo acoplado, estado[] passa a cobrir o perfil
     }
 
+    /// <summary>
+    /// No terminal: valida a URL de prontidão, faz o build se pedido, checa as portas, extrai o war que falta e prepara a
+    /// base como a tela, e sobe o catalina em primeiro plano. Avisa quando fica pronto; Ctrl+C só espera o Tomcat sair.
+    /// </summary>
+    public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
+    {
+        var prontidao = Tomcat.ValidarProntoUrl(p);
+        if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
+        await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: HTTP, shutdown, debug, JMX, AJP
+        if (p.EhWar) PrepararWar(r, nome, p, false, null);     // war ainda não extraído
+        foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
+        var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
+        PidArquivo.Gravar(p, child);
+        using var cancelamento = CancellationTokenSource.CreateLinkedTokenSource(parar);
+        var pronto = prontidao == null ? null : Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
+        if (pronto == null) return await AguardarSaida(child).ConfigureAwait(false);
+        var saida = child.WaitForExitAsync();
+        if (await Task.WhenAny(pronto, saida).ConfigureAwait(false) == pronto)
+        {
+            if (await pronto.ConfigureAwait(false) is long ms)
+                Console.WriteLine("[pit] pronto em " + Agora.Duracao(ms) + " (" + prontidao + ")");
+            await saida.ConfigureAwait(false);
+        }
+        else
+        {
+            cancelamento.Cancel();
+            await pronto.ConfigureAwait(false);
+        }
+        return child.ExitCode;
+    }
+
     static void Subir(Runner r, string nome, Perfil p, bool debug, Reserva res)
     {
         var prontidao = Tomcat.ValidarProntoUrl(p);
