@@ -232,6 +232,14 @@ Exemplo de perfil Comando:
 
 Quando `pasta` está vazia, o runner usa `PROJETOS_DIR` se ele estiver configurado **e existir**; caso contrário, usa a HOME do usuário.
 
+### Precedência de `conf` por tipo de perfil
+
+- **Tomcat (`tomcat`) e WAR pronto (`war`):** em execução vale sempre **`bases/<perfil>/conf`** (`CATALINA_BASE/conf`, ou `<BASES_DIR>/<perfil>/conf`), inclusive em perfis de worktree ou com `CATALINA_HOME` próprio. `<CATALINA_HOME>/conf` (ou `confOrigem`) atua apenas como origem de cópia inicial **sem sobrescrever** arquivos já presentes em `bases/<perfil>/conf` — com exceção de `server.xml` e `Catalina/localhost/*.xml`, que são regenerados a cada subida. Se o perfil já subiu antes, edite arquivos como `aplicacao.properties` diretamente em `bases/<perfil>/conf` (ou apague o arquivo ali para recopiá-lo da origem na próxima subida).
+- **Pacote Java (`.zip`/`.jar`, tipo `zip`):** `conf` opcional é copiada **sem sobrescrever** para `confDestino` (padrão `.`, relativo à pasta de trabalho do pacote extraído em `cache/<perfil>/pacote/` ou do `.jar`). Um `pit build <perfil>` reextrai o `.zip` e recopia `conf`.
+- **Aplicação Java (`java`), npm (`npm`) e Comando (`comando`):** não possuem pasta `conf` gerenciada pelo Pitstop; executam no diretório configurado do perfil (`envArquivo` + `env` no Comando, com precedência para `env`).
+
+Veja a tabela completa e orientações práticas em [LEIAME.md](LEIAME.md#qual-pasta-conf-vale-em-cada-perfil).
+
 ## Versão 3.0.7
 
 Esta versão reúne as melhorias de preparação/sincronização inteligente do Tomcat,
@@ -264,21 +272,32 @@ O comando `pit capabilities` produz o catálogo JSON das ferramentas; `AGENTS.md
 
 ## CLI
 
-Exemplos:
+Comandos disponíveis (`pit --help` lista a ajuda completa):
 
 ```text
-pit status
-pit up <perfil>
-pit down <perfil>
-pit build <perfil>
-pit logs <perfil>
-pit ui
-pit ajustes
-pit capabilities
-pit mcp
+pit ui [porta]                                 interface web local (padrão 9999 / RUNNER_PORTA)
+pit up|start <perfil> [--debug] [--build] [--sem-compilar]
+                                               sobe no terminal atual (Ctrl+C para parar)
+pit down|stop <perfil>                         para o perfil
+pit down|stop --todos                          para todos os perfis com ownership confirmado
+pit restart <perfil> [--debug] [--build] [--sem-compilar]
+                                               para e inicia novamente no terminal
+pit logs <perfil>                              último log persistido de Comando ou Tomcat
+pit build <perfil> [--forcar|-f] [--reiniciar|-r]
+                                               build dos artefatos ativos (recusa se no ar)
+pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida
+pit remover|remove <perfil> [--apagar-base|-b]
+                                               remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
+pit status [--json]                            perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit projetos                                   repositórios Maven e módulos WAR encontrados
+pit ajustes                                    caminhos e ajustes globais (.env)
+pit capabilities                               catálogo JSON de ferramentas para agentes de IA
+pit mcp                                        servidor MCP stdio (requer UI rodando)
+pit version|-v|--version                       versão instalada do Pitstop
+pit -h|--help                                  ajuda completa
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync.
+As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
 
 ## Segurança
 
