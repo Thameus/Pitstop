@@ -10,9 +10,6 @@ using Avalonia.Threading;
 
 namespace Pitstop.App;
 
-/// <summary>Estado do perfil para a tela (mesma regra do estadoDe da web/ui.html).</summary>
-sealed record Estado(string K, string Txt, string Pill, bool Rodando = false, bool Build = false, bool Reinicio = false);
-
 /// <summary>
 /// Janela do Pitstop: lateral de perfis, cabeçalho com estado e ações, números, abas (Log + as do tipo) e painéis.
 /// Mesma função e visual da web/ui.html (design visual do Pitstop), chamando o Runner direto. Fechar no X só esconde: quem
@@ -48,6 +45,7 @@ sealed partial class Janela : Window
     readonly TextBlock tipoTxt = Ui.Txt("", 13, "Mut");
     readonly TextBlock alvoTxt = Ui.Txt("", 12, "Mut", mono: true);
     readonly Button salvarBtn, iniciarBtn, depurarBtn, pararBtn, reiniciarBtn, buildBtn, syncBtn, abrirBtn, terminalBtn, maisBtn;
+    readonly Dictionary<string, Button> botoes;
     readonly TextBlock pararTxt = new() { Text = "Parar", VerticalAlignment = VerticalAlignment.Center };
     readonly UniformGrid stats = new() { Columns = 4, Rows = 1 };
     readonly StackPanel abas = new() { Orientation = Orientation.Horizontal };
@@ -96,20 +94,24 @@ sealed partial class Janela : Window
         salvarBtn.IsVisible = false;
         salvarBtn.Res(Button.BorderBrushProperty, "Acc").Res(Button.ForegroundProperty, "AccTxt");
         salvarBtn.Click += (_, _) => SalvarComAviso();
-        iniciarBtn = Ui.Btn("Iniciar", "pri", "play", "AccFg");
-        depurarBtn = Ui.Btn("Depurar", "", "debug");
+        iniciarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Start)!.Rotulo, "pri", "play", "AccFg");
+        depurarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Debug)!.Rotulo, "", "debug");
         pararBtn = Ui.Btn("", "pri");
         pararBtn.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Icones.Criar("stop", 16, "AccFg"), pararTxt } };
-        reiniciarBtn = Ui.Btn("Reiniciar", "", "reiniciar").Dica("Parar e iniciar novamente no mesmo modo");
-        buildBtn = Ui.Btn("Build", "", "build").Dica("Compilar e atualizar os artefatos");
-        syncBtn = Ui.Btn("Sync", "", "sync").Dica("Sincronizar arquivos alterados com o Tomcat");
-        abrirBtn = Ui.BtnIco("abrir", "Abrir no navegador");
+        reiniciarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Reiniciar)!.Rotulo, "", "reiniciar").Dica("Parar e iniciar novamente no mesmo modo");
+        buildBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Build)!.Rotulo, "", "build").Dica("Compilar e atualizar os artefatos");
+        syncBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Sync)!.Rotulo, "", "sync").Dica("Sincronizar arquivos alterados com o Tomcat");
+        abrirBtn = Ui.BtnIco("abrir", CatalogoAcoes.Obter(AcaoPerfil.Abrir)!.Rotulo);
         terminalBtn = Ui.BtnIco("terminal", "Abrir terminal na pasta deste perfil");
         maisBtn = Ui.BtnIco("mais", "Mais ações", "fantasma", 18);
         maisBtn.Click += (_, _) => MenuMais();
-        foreach (var (b, a) in new[] { (iniciarBtn, "start"), (depurarBtn, "debug"), (pararBtn, "stop"), (reiniciarBtn, "reiniciar"),
-                                       (buildBtn, "build"), (syncBtn, "sync"), (abrirBtn, "abrir"), (terminalBtn, "terminal") })
-            b.Click += (_, _) => Executar(a);
+        // botão de cada ação do catálogo (CatalogoAcoes); quem aparece e quando vem de lá (PintarCabecalho)
+        botoes = new()
+        {
+            [AcaoPerfil.Start] = iniciarBtn, [AcaoPerfil.Debug] = depurarBtn, [AcaoPerfil.Stop] = pararBtn, [AcaoPerfil.Reiniciar] = reiniciarBtn,
+            [AcaoPerfil.Build] = buildBtn, [AcaoPerfil.Sync] = syncBtn, [AcaoPerfil.Abrir] = abrirBtn, [AcaoPerfil.Terminal] = terminalBtn,
+        };
+        foreach (var (a, b) in botoes) b.Click += (_, _) => Executar(a);
 
         Content = Montar();
         MontarPaineis();
@@ -441,36 +443,6 @@ sealed partial class Janela : Window
         : "RAM: indisponível";
 
     static string ComRam(string ram) => ram.Length == 0 ? "" : " · " + ram;
-
-    static Estado EstadoDe(StatusPerfil? st)
-    {
-        if (st == null) return new("parado", "parado", "Parado");
-        if (st.Erro != null) return new("erro", "inválido", "Perfil inválido · " + st.Erro);
-        if (st.Execucao is { } e)
-        {
-            if (e.Falha) return new("erro", "falha", "Falha · " + e.LinhaFalha, Rodando: true);
-            if (e.Tipo == TipoExecucao.Externo) return e.Pronto == null
-                ? new("ocupado", "subindo", "Iniciando externamente…", Rodando: true)
-                : new("externo", "no ar", "No ar · iniciado pelo terminal ou outra instância", Rodando: true);
-            if (e.Tipo == TipoExecucao.Reinicio) return new("ocupado", "reiniciando", "Reiniciando…", Rodando: true, Reinicio: true);
-            if (e.Tipo == TipoExecucao.Build) return new("ocupado", "build", "Build em andamento · " + Dur(Agora.Ms - e.Desde), Build: true);
-            if (e.Pronto == null) return new("ocupado", "subindo", e.Tipo == TipoExecucao.Debug ? "Subindo em debug…" : "Subindo…", Rodando: true);
-            return e.Tipo == TipoExecucao.Debug
-                ? new("debug", "debug", "Debug · porta " + st.PortaDebug, Rodando: true)
-                : new("noar", "no ar", "No ar · subiu em " + Dur(e.Pronto.Value - e.Desde), Rodando: true);
-        }
-        if (st.EmUso)
-        {
-            if (st.EhJava || st.EhComando)
-                return new("externo", "externo", "Executando externamente", Rodando: true);
-            return new("portaocupada", "porta ocupada", "Porta " + st.Porta + " ocupada por outro processo", Rodando: true);
-        }
-        var u = st.Ultimo;
-        if (u?.Falha == true) return new("erro", "falha", "Falha · " + u.LinhaFalha);
-        if (u != null && u.Tipo != TipoExecucao.Build && u.Parado == false) return new("erro", "caiu", "Caiu · código " + u.Codigo);
-        var motivo = u?.Motivo == "auto-duracao" ? " · auto-parado após duração" : "";
-        return new("parado", "parado", u is { Tipo: TipoExecucao.Build, Ok: false } && u.Cancelado != true ? "Parado · último build falhou" : "Parado" + motivo);
-    }
 
     async void AtualizarStatus()
     {

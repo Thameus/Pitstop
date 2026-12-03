@@ -18,12 +18,12 @@ namespace Pitstop;
 /// </summary>
 public sealed class Servidor(Runner runner, int porta)
 {
-    static readonly Regex RotaPerfil = new(@"^/api/p/([\w.-]+)/(log|start|debug|stop|reiniciar|build|sync|preparar|abrir|terminal|limpar)$");
+    static readonly Regex RotaPerfil = new(@"^/api/p/([\w.-]+)/(log|" + string.Join("|", CatalogoAcoes.Ids) + ")$");
     static readonly Regex RotaRenomear = new(@"^/api/p/([\w.-]+)/renomear$");
     static readonly Regex RotaRemover = new(@"^/api/p/([\w.-]+)/remover$");
     /// <summary>
     /// GETs de /api que recebem caminho/dado local e por isso exigem X-PIT (impede que outra origem sonde o disco).
-    /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, status, tomcats, ajustes e o SSE de log
+    /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, status, tomcats, tipos, capacidades, ajustes e o SSE de log
     /// (EventSource não manda cabeçalho). Todo método que não é GET exige X-PIT, em qualquer rota.
     /// </summary>
     static readonly HashSet<string> GetsProtegidos = new(StringComparer.Ordinal)
@@ -119,6 +119,7 @@ public sealed class Servidor(Runner runner, int porta)
             if (get && url == "/api/status") { await Responder(res, 200, await runner.Status()); return; }
             if (get && url == "/api/tomcats") { await Responder(res, 200, Tomcat.Instalados()); return; }
             if (get && url == "/api/tipos") { await Responder(res, 200, Tipos.Catalogo()); return; }
+            if (get && url == "/api/capacidades") { await Responder(res, 200, CatalogoAcoes.Capacidades()); return; }
             // Navegador local de diretórios. Apenas nomes de pastas, nunca conteúdo dos arquivos.
             // O cabeçalho personalizado impede consulta cross-origin direta pelo navegador.
             if (get && url == "/api/pastas")

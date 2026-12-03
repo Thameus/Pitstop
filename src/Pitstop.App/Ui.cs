@@ -142,7 +142,7 @@ static class Ui
         new Ellipse { Width = d, Height = d, VerticalAlignment = VerticalAlignment.Center }.Res(Shape.FillProperty, "Off");
 
     /// <summary>Recurso de cor do estado: parado · noar · debug · ocupado · erro (tokens do design visual do Pitstop).</summary>
-    public static string CorEstado(string k) => k switch { "noar" => "Ok", "debug" or "externo" => "Dbg", "ocupado" or "portaocupada" => "Warn", "erro" => "Err", _ => "Off" };
+    public static string CorEstado(string k) { var c = EstadoVisual.CorDe(k); return char.ToUpperInvariant(c[0]) + c[1..]; }
 
     public static void PintarPonto(Ellipse e, string k) => e.Res(Shape.FillProperty, CorEstado(k));
 

@@ -48,7 +48,8 @@ try {
         (Rpc 5 'tools/call' @{ name = 'pitstop_profiles'; arguments = @{} }),
         (Rpc 6 'tools/call' @{ name = 'pitstop_logs'; arguments = @{ perfil = 'mcp-teste'; linhas = 20 } }),
         (Rpc 7 'tools/call' @{ name = 'pitstop_delete_profile'; arguments = @{ perfil = 'mcp-teste' } }),
-        (Rpc 8 'tools/call' @{ name = 'pitstop_profiles'; arguments = @{} })
+        (Rpc 8 'tools/call' @{ name = 'pitstop_profiles'; arguments = @{} }),
+        (Rpc 11 'tools/call' @{ name = 'pitstop_action'; arguments = @{ perfil = 'qualquer'; acao = 'formatar' } })
     )
     # Stdin explicito em UTF-8 sem BOM: o pipe nativo do PS 5.1 prefixa BOM na 1a linha e derruba o initialize.
     $psi = New-Object Diagnostics.ProcessStartInfo
@@ -85,6 +86,14 @@ try {
     $depois = @($r[9].result.content[0].text | ConvertFrom-Json)
     if ($depois | Where-Object { $_.nome -eq 'mcp-teste' }) { throw 'Profile not removed' }
     Write-Host 'OK MCP: initialize, tools/list, status, create/list/delete profile, logs (isolated)'
+    # #85: enum, allowlist e anotacoes de pitstop_action vem do catalogo de acoes; acao fora do catalogo e recusada
+    $acaoTool = @($r[1].result.tools | Where-Object { $_.name -eq 'pitstop_action' })[0]
+    $esperadas = @('start','debug','stop','reiniciar','build','sync','preparar','abrir','terminal','limpar')
+    if ((@($acaoTool.inputSchema.properties.acao.enum) -join ',') -ne ($esperadas -join ',')) { throw 'enum de pitstop_action diferente do catalogo' }
+    if ($acaoTool.annotations.readOnlyHint -or -not $acaoTool.annotations.destructiveHint) { throw 'pitstop_action deveria ser mutavel e destrutiva' }
+    foreach ($t in @($r[1].result.tools | Where-Object { $_.name -in @('pitstop_status','pitstop_logs','pitstop_settings') })) { if (-not $t.annotations.readOnlyHint) { throw "$($t.name) deveria ser somente leitura" } }
+    if (-not $r[10].result.isError -or $r[10].result.content[0].text -notmatch 'permitida') { throw ('acao fora do catalogo deveria ser recusada: ' + ($r[10] | ConvertTo-Json -Depth 6)) }
+    Write-Host 'OK MCP: pitstop_action usa o catalogo (enum, anotacoes) e recusa acao desconhecida'
 
     # #83: perfil de tipo desconhecido no meio de dois bons: o MCP lista os bons e marca o ruim com o erro
     $cfgBase = Join-Path $tmp 'config\perfis.json'
