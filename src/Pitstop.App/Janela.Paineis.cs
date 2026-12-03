@@ -361,7 +361,7 @@ sealed partial class Janela
                     break;
                 case TipoPerfil.Java:
                     Encher(fApp, p);
-                    compilarAntes.IsChecked = JsonAux.NaoFalso(p, "compilarAntes");
+                    compilarAntes.IsChecked = JsonAux.Bool(p, "compilarAntes", true);
                     fApp["javaHome"].PlaceholderText = PadraoJava;
                     fApp["javaHomeBuild"].PlaceholderText = PadraoJava;
                     fApp["mavenHome"].PlaceholderText = PadraoMaven;
@@ -371,18 +371,18 @@ sealed partial class Janela
                 case TipoPerfil.Comando:
                     Encher(fComando, p);
                     fComando["pasta"].PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "HOME do usuário");
-                    comandoAbrirPronto.IsChecked = p["abrirNavegadorPronto"]?.GetValue<bool>() == true;
-                    comandoAutoIniciar.IsChecked = p["autoIniciar"]?.GetValue<bool>() == true;
+                    comandoAbrirPronto.IsChecked = JsonAux.Bool(p, "abrirNavegadorPronto");
+                    comandoAutoIniciar.IsChecked = JsonAux.Bool(p, "autoIniciar");
                     break;
                 default:
                     Encher(fServ, p);
                     PlaceholdersServidor();
                     projetosDir.Text = JsonAux.Txt(p, "projetosDir") ?? "";
                     novoProjetoDir.Text = "";
-                    prepararTomcat.IsChecked = p["prepararAoIniciar"]?.GetValue<bool>() == true;
-                    syncTomcatAuto.IsChecked = p["syncAutomatico"]?.GetValue<bool>() == true;
-                    diretoTomcat.IsChecked = p["publicacaoDireta"]?.GetValue<bool>() == true;
-                    reloadTomcat.IsChecked = p["reloadAutomatico"]?.GetValue<bool>() == true;
+                    prepararTomcat.IsChecked = JsonAux.Bool(p, "prepararAoIniciar");
+                    syncTomcatAuto.IsChecked = JsonAux.Bool(p, "syncAutomatico");
+                    diretoTomcat.IsChecked = JsonAux.Bool(p, "publicacaoDireta");
+                    reloadTomcat.IsChecked = JsonAux.Bool(p, "reloadAutomatico");
                     projetosDir.PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "defina em Ajustes");
                     DepoisDeSalvar(p);
                     // perfil de formato antigo (sem "projetos") já chega migrado do Config.Ler
@@ -570,7 +570,7 @@ sealed partial class Janela
         var c = new CartaoArt { Repo = d.Repo, Modulo = d.Modulo };
         var fixo = JsonAux.Txt(salvo, "docBase");
         var nome = d.Modulo != "" ? d.Modulo : p.Nome;
-        c.Ativo = Ui.Chk("", salvo != null && JsonAux.NaoFalso(salvo, "ativo"));
+        c.Ativo = Ui.Chk("", salvo != null && JsonAux.Bool(salvo, "ativo", true));
         c.Ctx = Ui.Inp("/contexto", 36);
         c.Ctx.Width = 180;
         c.Ctx.Text = JsonAux.Txt(salvo, "contexto") ?? d.Contexto;
@@ -672,7 +672,7 @@ sealed partial class Janela
         cartoesWar.Clear();
         var l = (arts ?? new JsonArray()).OfType<JsonObject>().ToList();
         if (l.Count == 0) { warsBox.Children.Add(Vazio("Nenhum war. Use Adicionar war.")); return; }
-        foreach (var a in l) NovoCartaoWar(JsonAux.NaoFalso(a, "ativo"), JsonAux.Txt(a, "war") ?? "", JsonAux.Txt(a, "contexto") ?? "");
+        foreach (var a in l) NovoCartaoWar(JsonAux.Bool(a, "ativo", true), JsonAux.Txt(a, "war") ?? "", JsonAux.Txt(a, "contexto") ?? "");
     }
 
     void NovoCartaoWar(bool ativo, string war, string contexto)

@@ -226,7 +226,7 @@ sealed partial class Janela
     static string VersoesWar(JsonObject p)
     {
         var l = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
-            .Where(a => JsonAux.NaoFalso(a, "ativo")).Select(a => VersaoDe(JsonAux.Txt(a, "war"))).Where(v => v != "").Distinct().ToList();
+            .Where(a => JsonAux.Bool(a, "ativo", true)).Select(a => VersaoDe(JsonAux.Txt(a, "war"))).Where(v => v != "").Distinct().ToList();
         return l.Count > 0 ? string.Join(", ", l) : "—";
     }
 

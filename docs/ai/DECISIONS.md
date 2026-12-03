@@ -59,3 +59,9 @@
 - **Pergunta**: a tabela única de comandos deve recusar opção desconhecida em todos os comandos (antes só `build` e `remover` recusavam; `up x --foo` ignorava)?
   **Decisão**: sim, todos recusam (exceto `mcp`, `capabilities`, `version` e `--help`, que ignoram extras), com a mesma mensagem de `build`/`remover`.
   **Motivo**: uma regra só, gerada da tabela; ignorar a opção em silêncio escondia erro de digitação.
+
+## 2026-12-03 — Leitura única de booleanos do JSON (segue #88)
+
+- **Pergunta:** agora que o #85 foi mesclado, unificar `GetValue<bool>()`, `Sim` (Config.cs), `BoolJson` (Servidor.cs) e `JsonAux.NaoFalso`?
+- **Decisão:** sim. Uma função só, `JsonAux.Bool(nó, chave, padrão = false)`: só o literal `true`/`false` conta, nunca lança; valor ausente ou estranho (texto, número, null) vira o padrão do campo. `ativo` e `compilarAntes` têm padrão `true` (como o antigo `NaoFalso`); os demais, `false`. `Env.Sim` (texto do `.env`: 1/true/sim/s) continua à parte, é outro contrato.
+- **Motivo:** uma regra de leitura só; `GetValue<bool>()` lançava com valor não booleano e derrubava a leitura do perfil sem mensagem de validação.
