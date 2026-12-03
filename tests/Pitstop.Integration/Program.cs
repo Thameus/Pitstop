@@ -1770,6 +1770,22 @@ try
             So.Windows ? "@echo off\r\necho NPM %*\r\nexit /b 2\r\n" : "#!/bin/sh\necho NPM \"$@\"\nexit 2\n");
         Gravar87(Path.Combine(npm87, "package.json"), "{\"scripts\":{\"dev\":\"echo r\"}}");
         Directory.CreateDirectory(Path.Combine(npm87, "node_modules"));
+        // zip: pacote com um jar de mentira e um "java" que sai com 3 (Linux: script) ou o whoami copiado (Windows: sai com 1 por não entender -jar)
+        var zip87 = Path.Combine(fx87, "pacote.zip");
+        using (var zz87 = System.IO.Compression.ZipFile.Open(zip87, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var wz87 = new StreamWriter(zz87.CreateEntry("app/app.jar").Open());
+            wz87.Write("fake jar");
+        }
+        var javaOk87 = Path.Combine(fx87, "jdk-ok");
+        var exeJava87 = Path.Combine(javaOk87, "bin", So.Exe("java"));
+        Directory.CreateDirectory(Path.GetDirectoryName(exeJava87)!);
+        if (So.Windows) File.Copy(Path.Combine(Environment.SystemDirectory, "whoami.exe"), exeJava87, true);
+        else
+        {
+            File.WriteAllText(exeJava87, "#!/bin/sh\necho JAVA \"$@\"\nexit 3\n");
+            File.SetUnixFileMode(exeJava87, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         var pTomcat87 = PortaLivre87(); var pWar87 = PortaLivre87(); var pNpm87 = PortaLivre87();
         string Json87(string chave, string valor) => System.Text.Json.JsonSerializer.Serialize(chave) + ":" + System.Text.Json.JsonSerializer.Serialize(valor);
         var comandoCurto87 = So.Windows ? "echo ola-up\ncmd /d /c exit 7" : "echo ola-up\nsh -c 'exit 7'";
@@ -1779,12 +1795,13 @@ try
             ",\"nodeHome\":" + System.Text.Json.JsonSerializer.Serialize(fx87) + ",\"perfis\":{" +
             "\"up-cmd\":{\"tipo\":\"comando\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(fx87) + "," + Json87("comando", comandoCurto87) + "}," +
             "\"up-tomcat\":{\"tipo\":\"tomcat\",\"tomcatHome\":" + System.Text.Json.JsonSerializer.Serialize(tomcat87) + ",\"porta\":" + pTomcat87 +
-                ",\"portaShutdown\":" + PortaLivre87() + ",\"artefatos\":[{\"repo\":" + System.Text.Json.JsonSerializer.Serialize(repo87) + ",\"contexto\":\"/app\",\"ativo\":true}]}," +
+                ",\"portaShutdown\":" + PortaLivre87() + ",\"portaDebug\":" + PortaLivre87() + ",\"artefatos\":[{\"repo\":" + System.Text.Json.JsonSerializer.Serialize(repo87) + ",\"contexto\":\"/app\",\"ativo\":true}]}," +
             "\"up-war\":{\"tipo\":\"war\",\"tomcatHome\":" + System.Text.Json.JsonSerializer.Serialize(tomcat87) + ",\"porta\":" + pWar87 +
-                ",\"portaShutdown\":" + PortaLivre87() + ",\"artefatos\":[{\"war\":" + System.Text.Json.JsonSerializer.Serialize(war87) + ",\"contexto\":\"/release\"}]}," +
+                ",\"portaShutdown\":" + PortaLivre87() + ",\"portaDebug\":" + PortaLivre87() + ",\"artefatos\":[{\"war\":" + System.Text.Json.JsonSerializer.Serialize(war87) + ",\"contexto\":\"/release\"}]}," +
             "\"up-npm\":{\"tipo\":\"npm\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(npm87) + ",\"script\":\"dev\",\"porta\":" + pNpm87 + "}," +
             "\"up-npm-ruim\":{\"tipo\":\"npm\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(npm87) + ",\"script\":\"nao-existe\",\"porta\":" + pNpm87 + "}," +
             "\"up-java\":{\"tipo\":\"java\",\"modulo\":" + System.Text.Json.JsonSerializer.Serialize(repo87) + "}," +
+            "\"up-zip-ok\":{\"tipo\":\"zip\",\"javaHome\":" + System.Text.Json.JsonSerializer.Serialize(javaOk87) + ",\"pacote\":" + System.Text.Json.JsonSerializer.Serialize(zip87) + ",\"jar\":\"app/app.jar\",\"trabalho\":\"app\"}," +
             "\"up-zip\":{\"tipo\":\"zip\",\"pacote\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(fx87, "nao-existe.zip")) + "}" +
             "}}");
 
@@ -1846,6 +1863,15 @@ try
         var zip1 = await ExecutarCli("up", "up-zip", "--debug");
         Checar(zip1.Codigo == 1 && zip1.Stderr.Contains("[pit] ERRO perfil up-zip: pacote não encontrado", StringComparison.Ordinal),
             $"#87 pit up --debug (zip) deve recusar sem o pacote, obtido: code={zip1.Codigo} err='{zip1.Stderr}'");
+
+        // zip: extrai o pacote, sobe o java no console e devolve o código de saída dele; --build extrai de novo
+        var esperadoZip87 = So.Windows ? 1 : 3;
+        var zipOk1 = await ExecutarCli("up", "up-zip-ok");
+        Checar(zipOk1.Codigo == esperadoZip87 && zipOk1.Stdout.Contains("[pit] extraindo ", StringComparison.Ordinal) && zipOk1.Stdout.Contains("[pit] -jar ", StringComparison.Ordinal),
+            $"#87 pit up (zip) deve extrair, subir o java e sair com o código dele, obtido: code={zipOk1.Codigo} out='{zipOk1.Stdout}' err='{zipOk1.Stderr}'");
+        var zipOk2 = await ExecutarCli("up", "up-zip-ok", "--build");
+        Checar(zipOk2.Codigo == esperadoZip87 && zipOk2.Stdout.Contains("[pit] extraindo ", StringComparison.Ordinal),
+            $"#87 pit up --build (zip) extrai de novo, obtido: code={zipOk2.Codigo} out='{zipOk2.Stdout}'");
 
         // tabela única: opção desconhecida recusada em todo comando, com o mesmo texto; os apelidos continuam valendo
         var semOpcao87 = await ExecutarCli("up", "up-cmd", "--nao-existe");
