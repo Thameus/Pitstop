@@ -270,7 +270,7 @@ sealed class Bandeja
         foreach (var a in CatalogoAcoes.Todas.Where(a => a.Botao && a.Aceita(info)))
         {
             if (a.Id == AcaoPerfil.Abrir && info.AbrirSoComUrl && url == null) continue;
-            if (a.Grupo != grupo) { sub.Items.Add(new NativeMenuItemSeparator()); grupo = a.Grupo; }
+            if (a.Grupo != grupo) { sub.Items.Add(new NativeMenuItemSeparator()); grupo = a.Grupo; }   // todo tipo tem ação no grupo 1 (abrir, build ou terminal): o separador de antes continua sempre presente
             sub.Items.Add(a.Id switch
             {
                 AcaoPerfil.Stop => Item(build ? "Cancelar build" : a.Rotulo, e != null || p.EmUso, () => Acao(nome, a.Id)),

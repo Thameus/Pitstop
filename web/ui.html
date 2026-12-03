@@ -1763,7 +1763,7 @@ $('#vazioAjustes').onclick = abrirAjustes;
   $('#endereco').textContent = 'v3 · ' + location.host;
   pintarTema();
   const tiposOk = await carregarTipos().then(() => true, e => {
-    msg('não consegui o catálogo de tipos (/api/tipos): ' + e.message + ' — tentando de novo', 'err');
+    msg('não consegui o catálogo de tipos e ações (/api/tipos, /api/capacidades): ' + e.message + ' — tentando de novo', 'err');
     return false;
   });
   api('GET', '/api/tomcats').then(l => $('#tomcats').innerHTML = l.map(t => `<option value="${esc(t)}">`).join('')).catch(() => {});
