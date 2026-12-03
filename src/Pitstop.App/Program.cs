@@ -16,7 +16,7 @@ static class Program
     {
         var auto = args.Any(a => a.Equals("--auto", StringComparison.OrdinalIgnoreCase));
         var i = Array.FindIndex(args, a => a.Equals("--porta", StringComparison.OrdinalIgnoreCase));
-        var porta = i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var n) ? n : Env.Num("RUNNER_PORTA", 9999);
+        var porta = i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var n) ? n : Ajustes.Porta;
 
         // instância única por porta (Mutex com nome vale entre processos no Windows e no Linux)
         using var mutex = new Mutex(true, "PitstopApp-" + porta, out var novo);
@@ -80,24 +80,5 @@ static class Instancia
 /// <summary>logs/pitstop.log; o mesmo erro repetido entra no máximo a cada 5 min.</summary>
 static class Registro
 {
-    static readonly object Trava = new();
-    static string ultimo = "";
-    static DateTime em = DateTime.MinValue;
-
-    public static void Erro(object? erro)
-    {
-        try
-        {
-            var txt = (erro?.ToString() ?? "").Trim();
-            lock (Trava)
-            {
-                if (txt == ultimo && (DateTime.Now - em).TotalMinutes < 5) return;
-                ultimo = txt;
-                em = DateTime.Now;
-                Directory.CreateDirectory(Raiz.Logs);
-                File.AppendAllText(Path.Combine(Raiz.Logs, "pitstop.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {txt}{Environment.NewLine}");
-            }
-        }
-        catch { }
-    }
+    public static void Erro(object? erro) => Diag.Registrar(erro?.ToString() ?? "");
 }

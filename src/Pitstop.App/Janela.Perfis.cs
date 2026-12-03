@@ -11,26 +11,23 @@ namespace Pitstop.App;
 
 sealed partial class Janela
 {
-    static readonly (string Tipo, string Icone, string Nome, string Desc, string TituloNovo)[] Tipos =
-    [
-        ("tomcat", "tomcat", "Tomcat", "WARs explodidos dos projetos Maven, com Build e Sync", "Novo perfil Tomcat"),
-        ("java", "java", "Aplicação Java", "classe main de um módulo Maven (desktop, serviço)", "Nova aplicação Java"),
-        ("war", "war", "Tomcat (war)", "WAR pronto de uma release, sem compilar", "Novo Tomcat com war pronto"),
-        ("zip", "zip", "Pacote Java", ".zip ou .jar pronto, java -jar", "Novo pacote Java"),
-        ("npm", "npm", "npm", "script do package.json (dev server)", "Novo perfil npm"),
-        ("comando", "terminal", "Comando", "comando ou processo local genérico", "Novo perfil Comando"),
-    ];
-
-    static readonly Dictionary<string, string> NomeTipo = new()
-    {
-        ["tomcat"] = "Tomcat", ["java"] = "app Java", ["npm"] = "npm", ["war"] = "Tomcat · WAR pronto", ["zip"] = "pacote Java",
-        ["comando"] = "Comando",
-    };
-
     JsonObject Perfis => cfg["perfis"] as JsonObject ?? throw new ErroRunner("config inválida: falta \"perfis\"");
     JsonObject? PerfilCfg(string n) => (cfg["perfis"] as JsonObject)?[n] as JsonObject;
-    static string TipoDe(JsonObject? p) => JsonAux.Txt(p, "tipo") is { } t && NomeTipo.ContainsKey(t) ? t : "tomcat";
-    string TipoAtual => TipoDe(PerfilCfg(atual));
+    /// <summary>Tipo do perfil; desconhecido é erro (Carregar recusa o perfis.json antes de chegar aqui).</summary>
+    static TipoPerfil TipoDe(JsonObject? p) => Tipos.De(p);
+    TipoPerfil TipoAtual => ErroAtual == null ? TipoDe(PerfilCfg(atual)) : TipoPerfil.Tomcat;
+    /// <summary>Mensagem de tipo inválido do perfil atual (nulo = perfil normal). Perfil inválido nunca chega aos editores.</summary>
+    string? ErroAtual => atual == "" ? null : Config.ErroTipo(cfg, atual);
+
+    /// <summary>Mostra o aviso de perfil inválido no lugar do editor. true = o perfil atual é inválido.</summary>
+    bool MostrarInvalido()
+    {
+        var erro = ErroAtual;
+        corpo.IsVisible = erro == null;
+        invalido.IsVisible = erro != null;
+        if (erro != null) invalidoTxt.Text = erro;
+        return erro != null;
+    }
 
     static string Base(string? p) => (p ?? "").Split('\\', '/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
     /// <summary>.../v1.2.0/app.war -> v1.2.0</summary>
@@ -44,7 +41,7 @@ sealed partial class Janela
 
     void Carregar(string? sel)
     {
-        try { cfg = Config.Ler(); }
+        try { cfg = Config.Ler(); versao = Config.VersaoDe(cfg) ?? ""; }
         catch (Exception e) { Aviso("não li o perfis.json: " + e.Message, "err"); return; }
         var nomes = Config.NomesPerfis(cfg).ToList();
         sujo = false;
@@ -64,6 +61,7 @@ sealed partial class Janela
         prefs.Perfil = atual;
         Prefs.Gravar();
         PintarPerfis();
+        if (MostrarInvalido()) { AtualizarStatus(); return; }
         Preencher();
         ConectarLog();
         AtualizarStatus();
@@ -89,6 +87,7 @@ sealed partial class Janela
         sujo = false;
         PintarSujo();
         PintarPerfis();
+        if (MostrarInvalido()) { AtualizarStatus(); return; }
         Preencher();
         ConectarLog();
         AtualizarStatus();
@@ -133,18 +132,26 @@ sealed partial class Janela
         foreach (var (n, (b, ponto, meta, estTxt)) in itensPerfil)
         {
             var p = PerfilCfg(n);
+            if (Config.ErroTipo(cfg, n) != null)
+            {
+                Ui.PintarPonto(ponto, "erro");
+                meta.Text = "inválido · tipo desconhecido: " + (JsonAux.Txt(p, "tipo") ?? "");
+                estTxt.Text = "inválido";
+                b.Classes.Set("sel", n == atual);
+                continue;
+            }
             var t = TipoDe(p);
-            var est = EstadoDe(status.FirstOrDefault(s => s.Nome == n));
+            var est = Estados.EstadoDe(status.FirstOrDefault(s => s.Nome == n));
             Ui.PintarPonto(ponto, est.K);
             meta.Text = t switch
             {
-                "java" => "app Java",
-                "npm" => "npm · :" + (JsonAux.Num(p, "porta") ?? 4200),
-                "comando" => "comando" + (JsonAux.Num(p, "porta") is int cp ? " · :" + cp : ""),
-                "zip" => "pacote · " + (VersaoDe(JsonAux.Txt(p, "pacote")) is { Length: > 0 } v ? v : "Java"),
-                _ => (t == "war" ? "war" : "Tomcat") + " · :" + (JsonAux.Num(p, "porta") ?? 8080),
+                TipoPerfil.Java => "app Java",
+                TipoPerfil.Npm => "npm · :" + t.Info().PortaOu(JsonAux.Num(p, "porta")),
+                TipoPerfil.Comando => "comando" + (JsonAux.Num(p, "porta") is int cp ? " · :" + cp : ""),
+                TipoPerfil.Zip => "pacote · " + (VersaoDe(JsonAux.Txt(p, "pacote")) is { Length: > 0 } v ? v : "Java"),
+                _ => (t == TipoPerfil.War ? "war" : "Tomcat") + " · :" + t.Info().PortaOu(JsonAux.Num(p, "porta")),
             };
-            estTxt.Text = est.Txt + ComRam(MemoriaTexto(status.FirstOrDefault(s => s.Nome == n)?.Execucao));
+            estTxt.Text = est.Rotulo + ComRam(MemoriaTexto(status.FirstOrDefault(s => s.Nome == n)?.Execucao));
             b.Classes.Set("sel", n == atual);
         }
     }
@@ -154,62 +161,57 @@ sealed partial class Janela
     void PintarCabecalho()
     {
         var p = PerfilCfg(atual);
-        if (p == null) return;
+        if (p == null || ErroAtual != null) return;
         var st = StatusAtual;
-        var est = EstadoDe(st);
+        var est = Estados.EstadoDe(st);
         var tipo = TipoAtual;
+        var info = tipo.Info();
         nomeTxt.Text = atual;
-        tipoTxt.Text = NomeTipo[tipo];
+        tipoTxt.Text = info.NomeCurto;
         Ui.PintarPonto(pillPonto, est.K);
-        pillTxt.Text = est.Pill + ComRam(MemoriaTexto(st?.Execucao));
+        pillTxt.Text = est.Texto + ComRam(MemoriaTexto(st?.Execucao));
         var pacote = JsonAux.Txt(p, "pacote");
         alvoTxt.Text = tipo switch
         {
-            "java" => JsonAux.Txt(p, "mainClass") ?? "sem classe main",
-            "zip" => pacote != null ? Base(pacote) + (VersaoDe(pacote) is { Length: > 0 } v ? " · " + v : "") : "sem pacote",
-            "npm" => "npm run " + (JsonAux.Txt(p, "script") ?? "start") + (JsonAux.Txt(p, "pasta") is { } pa ? " · " + Base(pa) : ""),
-            "comando" => (JsonAux.Txt(p, "comando") ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "sem comando",
+            TipoPerfil.Java => JsonAux.Txt(p, "mainClass") ?? "sem classe main",
+            TipoPerfil.Zip => pacote != null ? Base(pacote) + (VersaoDe(pacote) is { Length: > 0 } v ? " · " + v : "") : "sem pacote",
+            TipoPerfil.Npm => "npm run " + (JsonAux.Txt(p, "script") ?? info.Script) + (JsonAux.Txt(p, "pasta") is { } pa ? " · " + Base(pa) : ""),
+            TipoPerfil.Comando => (JsonAux.Txt(p, "comando") ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "sem comando",
             _ => JsonAux.Txt(p, "url") ?? st?.Url ?? "",
         };
 
-        // uma primária por estado (design visual do Pitstop § Componentes)
-        var livre = !est.Rodando && !est.Build;
-        Ui.Mostrar(iniciarBtn, livre);
-        Ui.Mostrar(depurarBtn, livre && tipo is not ("npm" or "comando"));
-        Ui.Mostrar(pararBtn, !livre);
-        Ui.Mostrar(reiniciarBtn, est.Rodando && !est.Reinicio);
-        Ui.Mostrar(buildBtn, tipo != "comando");
-        Ui.Mostrar(syncBtn, tipo == "tomcat");
-        Ui.Mostrar(abrirBtn, (tipo is "tomcat" or "npm" or "war") || (tipo == "comando" && JsonAux.Txt(p, "url") != null));
-        Ui.Mostrar(terminalBtn, tipo == "comando");
-        pararTxt.Text = est.Build ? "Cancelar build" : "Parar";
+        // uma primária por estado (design visual do Pitstop § Componentes); o catálogo de ações (Core) diz quem aceita cada botão,
+        // quando aparece e quando habilita
+        var livre = est.Livre;
+        var url = JsonAux.Txt(p, "url");
         var buildNpm = JsonAux.Txt(p, "build");
-        if (!ocupado)
+        foreach (var a in CatalogoAcoes.Todas.Where(a => a.Botao && botoes.ContainsKey(a.Id)))
         {
-            buildBtn.IsEnabled = livre && !(tipo == "npm" && buildNpm == null);
-            syncBtn.IsEnabled = !est.Build;
-            abrirBtn.IsEnabled = est.Rodando;
+            var b = botoes[a.Id];
+            Ui.Mostrar(b, a.Aceita(info) && est.Atende(a.Mostrar) && !(a.Id == AcaoPerfil.Abrir && info.AbrirSoComUrl && url == null));
+            if (!ocupado) b.IsEnabled = est.Atende(a.Habilitar) && !(a.Id == AcaoPerfil.Build && tipo == TipoPerfil.Npm && buildNpm == null);
         }
+        pararTxt.Text = est.Build ? "Cancelar build" : CatalogoAcoes.Obter(AcaoPerfil.Stop)!.Rotulo;
         ToolTip.SetTip(buildBtn, est.Build ? "Build em andamento"
             : !livre ? "Pare o perfil antes do build (os arquivos estão em uso)"
-            : tipo == "java" ? "Regera o classpath e compila a cadeia inteira"
-            : tipo is "war" or "zip" ? "Extrai o pacote de novo (descarta o que o app gravou na extração)"
-            : tipo == "npm" ? (buildNpm != null ? buildNpm + " (em " + Base(JsonAux.Txt(p, "pasta")) + ")" : "Sem comando de build (aba Projeto)")
+            : tipo == TipoPerfil.Java ? "Regera o classpath e compila a cadeia inteira"
+            : info.PacotePronto ? "Extrai o pacote de novo (descarta o que o app gravou na extração)"
+            : tipo == TipoPerfil.Npm ? (buildNpm != null ? buildNpm + " (em " + Base(JsonAux.Txt(p, "pasta")) + ")" : "Sem comando de build (aba Projeto)")
             : "Build dos artefatos ativos");
 
-        var u = st?.Ultimo is { Tipo: "build" } ub ? ub : null;
+        var u = st?.Ultimo is { Tipo: TipoExecucao.Build } ub ? ub : null;
         var ultimo = u == null ? "—" : u.Ok ? "ok · " + Dur(u.Duracao) : u.Cancelado == true ? "cancelado" : "falhou";
         string Num(string k, int padrao) => (JsonAux.Num(p, k) ?? padrao).ToString();
-        var porta = JsonAux.Num(p, "porta") ?? 8080;
+        var porta = info.PortaOu(JsonAux.Num(p, "porta"));
         var java = JsonAux.Txt(p, "javaHome") is { } jh ? Base(jh) : JsonAux.Txt(cfg, "javaHome") is { } jg ? Base(jg) : "JAVA_HOME";
         (string, string)[] linhas = tipo switch
         {
-            "java" => [("Debug", Num("portaDebug", 5006)), ("Java", java), ("Módulo", Base(JsonAux.Txt(p, "modulo")) is { Length: > 0 } m ? m : "—"), ("Última compilação", ultimo)],
-            "zip" => [("Debug", Num("portaDebug", 5006)), ("Java", java), ("Versão", VersaoDe(pacote) is { Length: > 0 } vz ? vz : "—"), ("Última extração", ultimo)],
-            "war" => [("HTTP", Num("porta", 8080)), ("Debug", Num("portaDebug", 5005)), ("Versão", VersoesWar(p)), ("Última extração", ultimo)],
-            "npm" => [("HTTP", Num("porta", 4200)), ("Script", JsonAux.Txt(p, "script") ?? "start"), ("Node", JsonAux.Txt(p, "nodeHome") is { } nh ? Base(nh) : "PATH"), ("Último build", ultimo)],
-            "comando" => [("Pasta", Base(st?.Pasta) is { Length: > 0 } pcwd ? pcwd : "HOME"), ("Shell", JsonAux.Txt(p, "shell") ?? "auto"), ("Porta", JsonAux.Num(p, "porta")?.ToString() ?? "—"), ("Última execução", UltimoComando(st?.Ultimo))],
-            _ => [("HTTP", porta.ToString()), ("Shutdown", Num("portaShutdown", porta - 75)), ("Debug", Num("portaDebug", 5005)), ("Último build", ultimo)],
+            TipoPerfil.Java => [("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Java", java), ("Módulo", Base(JsonAux.Txt(p, "modulo")) is { Length: > 0 } m ? m : "—"), ("Última compilação", ultimo)],
+            TipoPerfil.Zip => [("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Java", java), ("Versão", VersaoDe(pacote) is { Length: > 0 } vz ? vz : "—"), ("Última extração", ultimo)],
+            TipoPerfil.War => [("HTTP", porta.ToString()), ("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Versão", VersoesWar(p)), ("Última extração", ultimo)],
+            TipoPerfil.Npm => [("HTTP", porta.ToString()), ("Script", JsonAux.Txt(p, "script") ?? info.Script!), ("Node", JsonAux.Txt(p, "nodeHome") is { } nh ? Base(nh) : "PATH"), ("Último build", ultimo)],
+            TipoPerfil.Comando => [("Pasta", Base(st?.Pasta) is { Length: > 0 } pcwd ? pcwd : "HOME"), ("Shell", JsonAux.Txt(p, "shell") ?? "auto"), ("Porta", JsonAux.Num(p, "porta")?.ToString() ?? "—"), ("Última execução", UltimoComando(st?.Ultimo))],
+            _ => [("HTTP", porta.ToString()), ("Shutdown", info.ShutdownOu(JsonAux.Num(p, "portaShutdown"), porta).ToString()), ("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Último build", ultimo)],
         };
         PintarStats(linhas);
     }
@@ -224,7 +226,7 @@ sealed partial class Janela
     static string VersoesWar(JsonObject p)
     {
         var l = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
-            .Where(a => JsonAux.NaoFalso(a, "ativo")).Select(a => VersaoDe(JsonAux.Txt(a, "war"))).Where(v => v != "").Distinct().ToList();
+            .Where(a => JsonAux.Bool(a, "ativo", true)).Select(a => VersaoDe(JsonAux.Txt(a, "war"))).Where(v => v != "").Distinct().ToList();
         return l.Count > 0 ? string.Join(", ", l) : "—";
     }
 
@@ -255,35 +257,20 @@ sealed partial class Janela
 
     // ---------------------------------------------------------------- ações
 
-    static readonly Dictionary<string, string> NomeAcao = new()
-    {
-        ["start"] = "iniciar", ["debug"] = "depurar", ["stop"] = "parar", ["reiniciar"] = "reiniciar",
-        ["build"] = "build", ["sync"] = "sync", ["abrir"] = "abrir", ["terminal"] = "abrir terminal",
-    };
-
     async void Executar(string a)
     {
-        if (ocupado || atual == "") return;
+        if (ocupado || atual == "" || ErroAtual != null) return;
+        var def = CatalogoAcoes.Obter(a) ?? throw new ArgumentException("ação desconhecida: " + a);
         ocupado = true;
-        Aviso(NomeAcao[a] + "…", "busy");
+        Aviso(def.Verbo + "…", "busy");
         var nome = atual;
         var tipo = TipoAtual;
         try
         {
-            if (a is not ("abrir" or "stop")) Salvar();
+            if (def.SalvaAntes) Salvar();
             var r = await Task.Run(() => runner.Acao(nome, a));
-            var pacote = tipo is "war" or "zip";
-            Aviso(a switch
-            {
-                "sync" => r.Copiados + " arquivo(s) copiado(s)",
-                "build" => pacote ? "extraindo o pacote de novo — acompanhe no log" : "build iniciado — acompanhe no log",
-                "reiniciar" => "reiniciando — para e sobe no mesmo modo (acompanhe no log)",
-                "start" or "debug" when pacote => "subindo — extrai o pacote se preciso (acompanhe no log)",
-                "start" or "debug" when tipo == "java" => "pedido: compila o que mudou e sobe — acompanhe no log",
-                "start" when tipo == "npm" => "npm subindo — fica no ar quando compilar (acompanhe no log)",
-                _ => NomeAcao[a] + ": ok",
-            }, "on");
-            if (a is "build" or "start" or "debug" or "reiniciar") EscolherAba("log");
+            Aviso(def.Mensagem(tipo.Info(), r.Copiados), "on");
+            if (def.AbreLog) EscolherAba("log");
         }
         catch (Exception e) { Aviso(e.Message, "err"); }
         ocupado = false;
@@ -294,7 +281,7 @@ sealed partial class Janela
 
     void MarcarSujo()
     {
-        if (preenchendo || atual == "") return;
+        if (preenchendo || atual == "" || ErroAtual != null) return;
         var alterado = true;
         try { alterado = !JsonNode.DeepEquals(Coletar(), PerfilCfg(atual)); }
         catch { /* enquanto o usuário digita um valor incompleto, continua pendente */ }
@@ -308,18 +295,10 @@ sealed partial class Janela
     /// <summary>Grava o perfil atual (validação + conferência de versão do perfis.json). Erro = exceção.</summary>
     void Salvar()
     {
-        if (atual == "") return;
+        if (atual == "" || ErroAtual != null) return;
         var p = Coletar();
-        Validar(p);
-        var anterior = Perfis[atual];
+        versao = OperacoesPerfil.Salvar(atual, p, versao);   // valida, confere a versão e grava (arquivo intacto se recusar)
         Perfis[atual] = p;
-        try { cfg["_versao"] = Config.Gravar(cfg); }   // a próxima gravação desta janela passa na conferência
-        catch
-        {
-            if (anterior != null) Perfis[atual] = anterior;
-            else Perfis.Remove(atual);
-            throw;
-        }
         DepoisDeSalvar(p);
         sujo = false;
         PintarSujo();
@@ -336,10 +315,10 @@ sealed partial class Janela
     // ---------------------------------------------------------------- criar, renomear, duplicar, excluir
 
     string ValidarNome(string n) =>
-        !Config.NomeValido(n) ? "Use até 64 letras/números e - . _; não comece/termine com ponto"
+        !Config.NomeValido(n) ? NomePerfil.Mensagem
         : PerfilCfg(n) != null ? "Já existe um perfil " + n : "";
 
-    static string IconeDe(string tipo) => Tipos.First(t => t.Tipo == tipo).Icone;
+    static string IconeDe(TipoPerfil tipo) => tipo.Info().Icone;
 
     async Task<T> ComVeu<T>(Func<Task<T>> f)
     {
@@ -348,26 +327,7 @@ sealed partial class Janela
         finally { veu.IsVisible = false; }
     }
 
-    /// <summary>Primeira porta livre a partir de <paramref name="inicio"/>, de 10 em 10, entre as que os perfis já usam.</summary>
-    int PortaLivre(string chave, int inicio)
-    {
-        var usadas = (cfg["perfis"] as JsonObject ?? new JsonObject()).Select(kv => kv.Value as JsonObject)
-            .SelectMany(p => new[] { "porta", "portaDebug", "portaShutdown", "portaJmx", "portaAjp" }.Select(k => JsonAux.Num(p, k)))
-            .OfType<int>().ToHashSet();
-        var p = inicio;
-        while (usadas.Contains(p) || usadas.Contains(p - 75)) p += 10;
-        return p;
-    }
-
-    JsonObject NovoPerfil(string tipo) => tipo switch
-    {
-        "java" => new() { ["tipo"] = "java", ["portaDebug"] = PortaLivre("portaDebug", 5006), ["compilarAntes"] = true },
-        "npm" => new() { ["tipo"] = "npm", ["script"] = "start", ["porta"] = PortaLivre("porta", 4200), ["build"] = "npm run build" },
-        "comando" => new() { ["tipo"] = "comando", ["shell"] = "auto" },
-        "war" => new() { ["tipo"] = "war", ["porta"] = PortaLivre("porta", 8080), ["portaDebug"] = PortaLivre("portaDebug", 5005), ["artefatos"] = new JsonArray() },
-        "zip" => new() { ["tipo"] = "zip", ["portaDebug"] = PortaLivre("portaDebug", 5006) },
-        _ => new() { ["porta"] = PortaLivre("porta", 8080), ["portaDebug"] = PortaLivre("portaDebug", 5005), ["prepararAoIniciar"] = true, ["syncAutomatico"] = true, ["projetos"] = new JsonArray(), ["artefatos"] = new JsonArray() },
-    };
+    JsonObject NovoPerfil(TipoPerfil tipo) => OperacoesPerfil.Novo(tipo, cfg);
 
     // ---- caminhos pedidos ao criar (cada tipo pede só o que precisa; vazio = o padrão de Ajustes)
 
@@ -378,9 +338,9 @@ sealed partial class Janela
         Global("javaHome") is { } j ? "vazio = " + j : TemJavaPadrao ? "vazio = JAVA_HOME do sistema" : "pasta do JDK (com bin/java)",
         "Sem JDK? Eclipse Temurin é gratuito: adoptium.net", Pasta: true, Obrigatorio: !TemJavaPadrao);
 
-    List<CampoDialogo> CamposNovo(string tipo) => tipo switch
+    List<CampoDialogo> CamposNovo(TipoPerfil tipo) => tipo switch
     {
-        "tomcat" =>
+        TipoPerfil.Tomcat =>
         [
             new("tomcatHome", "Tomcat (CATALINA_HOME)", "", Global("tomcatHome") is { } t ? "vazio = " + t : "pasta do Tomcat (com bin/" + So.Catalina + ")",
                 "Sem Tomcat? Baixe o zip/tar.gz em tomcat.apache.org e descompacte", Pasta: true, Obrigatorio: Global("tomcatHome") == null),
@@ -388,28 +348,28 @@ sealed partial class Janela
             new("projetosDir", "Pasta dos projetos", "", Global("projetosDir") is { } d ? "vazio = " + d : "pasta com os repositórios Maven",
                 null, Pasta: true, Obrigatorio: Global("projetosDir") == null),
         ],
-        "war" =>
+        TipoPerfil.War =>
         [
             new("tomcatHome", "Tomcat (CATALINA_HOME)", "", Global("tomcatHome") is { } t2 ? "vazio = " + t2 : "pasta do Tomcat",
                 null, Pasta: true, Obrigatorio: Global("tomcatHome") == null),
             CampoJava(),
         ],
-        "java" =>
+        TipoPerfil.Java =>
         [
             new("modulo", "Módulo Maven", "", "pasta com o pom.xml da aplicação", null, Pasta: true, Obrigatorio: true),
             CampoJava("Java (JAVA_HOME)"),
         ],
-        "zip" =>
+        TipoPerfil.Zip =>
         [
             new("pacote", "Pacote (.zip ou .jar)", "", "arquivo do release", null, Arquivo: true, Extensoes: [".zip", ".jar"], Obrigatorio: true),
             CampoJava("Java (JAVA_HOME)"),
         ],
-        "npm" =>
+        TipoPerfil.Npm =>
         [
             new("pasta", "Pasta do projeto", "", "pasta com o package.json", null, Pasta: true, Obrigatorio: true),
             new("nodeHome", "Node.js", "", "vazio = node do PATH", "Sem Node? nodejs.org (versão LTS)", Pasta: true),
         ],
-        "comando" =>
+        TipoPerfil.Comando =>
         [
             new("comando", "Comando inicial", "", "ex.: dotnet run", "Depois você pode usar várias linhas na aba Comando.", Obrigatorio: true),
             new("pasta", "Pasta de execução", "", Global("projetosDir") is { } d ? "vazio = " + d : "vazio = HOME do usuário", null, Pasta: true),
@@ -418,30 +378,27 @@ sealed partial class Janela
     };
 
     /// <summary>Confere os caminhos informados; vazio passa (usa o padrão).</summary>
-    static void ValidarCaminhos(string tipo, IReadOnlyDictionary<string, string> v)
+    static void ValidarCaminhos(TipoPerfil tipo, IReadOnlyDictionary<string, string> v)
     {
         string? V(string k) => v.TryGetValue(k, out var s) && s != "" ? s : null;
-        if (V("tomcatHome") is { } t && !File.Exists(Path.Combine(t, "bin", So.Catalina)))
-            throw new ErroRunner("não achei bin/" + So.Catalina + " em " + t);
-        if (V("javaHome") is { } j && !File.Exists(Path.Combine(j, "bin", So.Exe("java"))))
-            throw new ErroRunner("não achei bin/" + So.Exe("java") + " em " + j);
+        if (V("tomcatHome") is { } t && Ferramentas.Erro(Ferramenta.Tomcat, t) is { } et) throw new ErroRunner(et);
+        if (V("javaHome") is { } j && Ferramentas.Erro(Ferramenta.Java, j) is { } ej) throw new ErroRunner(ej);
         if (V("projetosDir") is { } d && !Directory.Exists(d)) throw new ErroRunner("pasta não existe: " + d);
         if (V("modulo") is { } m && !File.Exists(Path.Combine(m, "pom.xml"))) throw new ErroRunner("sem pom.xml em " + m);
         if (V("pacote") is { } pc && !File.Exists(pc)) throw new ErroRunner("arquivo não existe: " + pc);
         if (V("pasta") is { } pa)
         {
-            if (tipo == "npm" && !File.Exists(Path.Combine(pa, "package.json"))) throw new ErroRunner("sem package.json em " + pa);
-            if (tipo == "comando" && !Directory.Exists(pa)) throw new ErroRunner("pasta não existe: " + pa);
+            if (tipo == TipoPerfil.Npm && !File.Exists(Path.Combine(pa, "package.json"))) throw new ErroRunner("sem package.json em " + pa);
+            if (tipo == TipoPerfil.Comando && !Directory.Exists(pa)) throw new ErroRunner("pasta não existe: " + pa);
         }
-        if (V("nodeHome") is { } n && !File.Exists(Path.Combine(n, So.Exe("node"))) && !File.Exists(Path.Combine(n, "bin", So.Exe("node"))))
-            throw new ErroRunner("não achei " + So.Exe("node") + " em " + n);
+        if (V("nodeHome") is { } n && Ferramentas.Erro(Ferramenta.Node, n) is { } en) throw new ErroRunner(en);
     }
 
     async Task Criar(JsonObject p, string? titulo = null, string sugestao = "", bool pedirCaminhos = true)
     {
         var tipo = TipoDe(p);
         var extras = pedirCaminhos ? CamposNovo(tipo) : [];
-        var (n, _) = await ComVeu(() => Dialogo.Nome(this, titulo ?? Tipos.First(t => t.Tipo == tipo).TituloNovo,
+        var (n, _) = await ComVeu(() => Dialogo.Nome(this, titulo ?? tipo.Info().TituloNovo,
             "O nome aparece na lateral, na bandeja e no pit up <nome>." + (extras.Count > 0 ? " Os caminhos dá para mudar depois nas abas do perfil." : ""),
             IconeDe(tipo), "Nome do perfil", sugestao, "Criar perfil",
             ValidarNome, (nome, valores) =>
@@ -449,33 +406,30 @@ sealed partial class Janela
                 ValidarCaminhos(tipo, valores);
                 foreach (var (k, v) in valores) if (v != "") p[k] = v;
                 // projeto npm: a pasta sugere o nome do script e do perfil não muda; Tomcat: a pasta de projetos fica no perfil
-                Perfis[nome] = p;
-                try { cfg["_versao"] = Config.Gravar(cfg); }
-                catch { Perfis.Remove(nome); throw; }
+                versao = OperacoesPerfil.Criar(nome, p, versao);
                 return Task.CompletedTask;
             }, extras));
         if (n == null) return;
         sujo = false;
         Carregar(n);
-        EscolherAba(tipo switch { "tomcat" => "artefatos", "war" => "wars", "java" => "app", "zip" => "zip", "npm" => "npm", "comando" => "comando", _ => "log" });
+        EscolherAba(tipo.Info().AbaInicial);
     }
 
     async Task Renomear()
     {
         if (atual == "") return;
-        if (!(!EstadoDe(StatusAtual).Rodando && !EstadoDe(StatusAtual).Build)) { Aviso("pare o " + atual + " antes de renomear", "err"); return; }
+        if (!Estados.EstadoDe(StatusAtual).Livre) { Aviso("pare o " + atual + " antes de renomear", "err"); return; }
         if (sujo)
         {
             try { Salvar(); }
             catch (Exception e) { Aviso("não salvei " + atual + ": " + e.Message, "err"); return; }
         }
         var velho = atual;
-        var versao = JsonAux.Txt(cfg, "_versao");
+        var lida = versao;
         var (n, _) = await ComVeu(() => Dialogo.Nome(this, "Renomear perfil", "A pasta do perfil (base do Tomcat ou cache) e o log vão junto.",
             IconeDe(TipoAtual), "Nome do perfil", velho, "Renomear", ValidarNome, (nome, _) =>
             {
-                runner.Renomear(velho, nome, versao);
-                cfg["_versao"] = Config.Versao();
+                runner.Renomear(velho, nome, lida);
                 return Task.CompletedTask;
             }));
         if (n == null) return;
@@ -488,10 +442,7 @@ sealed partial class Janela
         JsonObject c;
         try { c = Coletar(); }
         catch (Exception e) { Aviso(e.Message, "err"); return; }
-        foreach (var k in new[] { "porta", "portaDebug", "portaJmx", "portaAjp" })
-            if (JsonAux.Num(c, k) is int v) c[k] = PortaLivre(k, v + 1);
-        c.Remove("portaShutdown");
-        c.Remove("url");
+        c = OperacoesPerfil.PerfilDuplicado(cfg, c);
         await Criar(c, "Duplicar " + atual, atual + "-copia", pedirCaminhos: false);
     }
 
@@ -505,7 +456,7 @@ sealed partial class Janela
             "Apagar também a pasta da base (bases/" + alvo + ")",
             apagarBase =>
             {
-                runner.Remover(alvo, JsonAux.Txt(cfg, "_versao"), apagarBase);
+                runner.Remover(alvo, versao, apagarBase);
             }));
         if (!ok) return;
         sujo = false;
@@ -516,8 +467,8 @@ sealed partial class Janela
 
     void MenuMais()
     {
-        var est = EstadoDe(StatusAtual);
-        var livre = !est.Rodando && !est.Build;
+        var est = Estados.EstadoDe(StatusAtual);
+        var livre = est.Livre;
         var m = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         void Item(string texto, Action a, bool ativo = true, bool perigo = false)
         {
@@ -526,11 +477,12 @@ sealed partial class Janela
             mi.Click += (_, _) => a();
             m.Items.Add(mi);
         }
+        var invalidoAtual = ErroAtual != null;
         Item("Salvar agora", SalvarComAviso, atual != "" && sujo);
-        if (TipoAtual != "comando") Item("Build completo", () => Executar("build"), livre);
-        if (TipoAtual == "tomcat") Item("Sincronizar agora", () => Executar("sync"), !est.Build);
+        if (!invalidoAtual && TipoAtual.Info().TemBuild) Item("Build completo", () => Executar("build"), livre);
+        if (!invalidoAtual && TipoAtual.Info().TemSync) Item("Sincronizar agora", () => Executar("sync"), !est.Build);
         Item(livre ? "Renomear perfil" : "Renomear perfil (pare antes)", () => _ = Renomear(), livre && atual != "");
-        Item("Duplicar perfil", () => _ = Duplicar(), atual != "");
+        Item("Duplicar perfil", () => _ = Duplicar(), atual != "" && !invalidoAtual);
         Item("Recarregar do disco (F5)", Recarregar);
         m.Items.Add(new Separator());
         Item("Abrir a tela web", () => Proc.AbrirUrl("http://localhost:" + Instancia.Porta + "/"));
@@ -557,54 +509,23 @@ sealed partial class Janela
                 var pasta = r.FirstOrDefault()?.TryGetLocalPath();
                 if (pasta == null) return;
                 var inspecao = await Task.Run(() => InspecaoProjeto.Inspecionar(pasta));
-                var novo = NovoPerfil(inspecao.Tipo);
-                if (inspecao.Tipo == "npm")
-                {
-                    novo["pasta"] = inspecao.Pasta;
-                    novo["script"] = inspecao.Script == "" ? "start" : inspecao.Script;
-                }
-                else if (inspecao.Tipo == "java")
-                {
-                    novo["modulo"] = inspecao.Pasta;
-                    var mains = await Task.Run(() => JavaApp.ClassesMain(inspecao.Pasta));
-                    if (mains.Count > 0) novo["mainClass"] = mains[0].Classe;
-                }
-                else
-                {
-                    novo["projetosDir"] = inspecao.Pasta;
-                    novo["projetos"] = new JsonArray(inspecao.Projetos.Select(x => (JsonNode)x.Repo).ToArray());
-                    var artes = new JsonArray();
-                    foreach (var projeto in inspecao.Projetos)
-                        foreach (var a in projeto.Artefatos)
-                        {
-                            var regras = new JsonArray(a.Sync.Select(s => (JsonNode)new JsonObject
-                            {
-                                ["de"] = s.De, ["para"] = s.Para
-                            }).ToArray());
-                            artes.Add(new JsonObject
-                            {
-                                ["repo"] = a.Repo, ["modulo"] = a.Modulo, ["contexto"] = a.Contexto,
-                                ["build"] = a.Build, ["ativo"] = true, ["sync"] = regras,
-                            });
-                        }
-                    novo["artefatos"] = artes;
-                }
+                var novo = await Task.Run(() => OperacoesPerfil.PerfilDeProjeto(inspecao, cfg));
                 await Criar(novo, "Novo projeto identificado", inspecao.Nome, pedirCaminhos: false);
             }
             catch (Exception ex) { Aviso("não consegui detectar o projeto: " + ex.Message, "err"); }
         };
         m.Items.Add(detectar);
         m.Items.Add(new Separator());
-        foreach (var (tipo, icone, nome, desc, _) in Tipos)
+        foreach (var info in Tipos.Todos)
         {
             var g = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            g.Children.Add(Ui.IconeTipo(icone));
+            g.Children.Add(Ui.IconeTipo(info.Icone));
             var tx = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-            tx.Children.Add(Ui.Txt(nome, 14, "Fg", FontWeight.SemiBold));
-            tx.Children.Add(Ui.Txt(desc, 12, "Mut"));
+            tx.Children.Add(Ui.Txt(info.Nome, 14, "Fg", FontWeight.SemiBold));
+            tx.Children.Add(Ui.Txt(info.Descricao, 12, "Mut"));
             g.Children.Add(tx);
             var mi = new MenuItem { Header = g, MinWidth = 320 };
-            var t = tipo;
+            var t = info.Tipo;
             mi.Click += (_, _) => _ = Criar(NovoPerfil(t));
             m.Items.Add(mi);
         }

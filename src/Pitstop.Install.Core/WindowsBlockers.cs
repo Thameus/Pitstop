@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Pitstop.Updater;
+namespace Pitstop.Install;
 
 /// <summary>Diagnóstico seguro e conservador de módulos carregados de uma instalação.
 /// Não termina processos: solicita que o usuário feche bloqueadores externos.</summary>

@@ -11,6 +11,20 @@ public static class TomcatDireto
 {
     static string Atr(string texto) => texto.Replace("&", "&amp;").Replace("\"", "&quot;").Replace("<", "&lt;");
 
+    /// <summary>
+    /// XML do contexto (um por artefato em conf/Catalina/localhost). Sem <paramref name="recursos"/> é o contexto
+    /// convencional (docBase na pasta explodida); com eles, o do modo direto (ResourceSets dentro do Context).
+    /// </summary>
+    internal static string XmlContexto(string contexto, string docBase, bool reload, IEnumerable<string>? recursos = null)
+    {
+        var abertura = "<Context path=\"" + Atr(contexto) + "\" antiResourceLocking=\"false\" " +
+                       "docBase=\"" + Atr(docBase) + "\" reloadable=\"" + (reload ? "true" : "false") + "\"";
+        if (recursos == null) return abertura + " />\n";
+        return abertura + ">\n" +
+               "  <Resources className=\"org.apache.catalina.webresources.StandardRoot\">\n" +
+               string.Join("\n", recursos) + "\n  </Resources>\n</Context>\n";
+    }
+
     static int VersaoMaior(Perfil p)
     {
         try
@@ -59,10 +73,7 @@ public static class TomcatDireto
                     "\" readOnly=\"true\" />");
         }
         web = fonte;
-        xml = "<Context path=\"" + Atr(a.Contexto) + "\" antiResourceLocking=\"false\" " +
-              "docBase=\"" + Atr(web) + "\" reloadable=\"" + (p.ReloadAutomatico ? "true" : "false") + "\">\n" +
-              "  <Resources className=\"org.apache.catalina.webresources.StandardRoot\">\n" +
-              string.Join("\n", recursos) + "\n  </Resources>\n</Context>\n";
+        xml = XmlContexto(a.Contexto, web, p.ReloadAutomatico, recursos);
         return true;
     }
 }
