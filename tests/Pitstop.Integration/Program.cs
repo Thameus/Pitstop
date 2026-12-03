@@ -82,6 +82,9 @@ try
     Directory.CreateDirectory(raiz);
     // Fixture isolada para a parada em lote; nenhum perfil real ou processo real é usado.
     Environment.SetEnvironmentVariable("PIT_RAIZ", raiz);
+    // #88: o stop do Comando segue STOP_TIMEOUT_SEG; os cenários com comandos que ignoram o sinal foram escritos com os 5 s de antes.
+    // Escrito direto (não por Env.Arquivo): o Env lê o arquivo uma vez, na primeira consulta.
+    File.WriteAllText(Path.Combine(raiz, ".env"), "STOP_TIMEOUT_SEG=5" + Environment.NewLine);
     // #36: remoção isolada altera somente o registro e exige a versão lida.
     var configDir = Path.Combine(raiz, "config");
     Directory.CreateDirectory(configDir);
