@@ -154,10 +154,31 @@ public static class Config
             var cfg = LerArquivo() as JsonObject
                       ?? throw new ErroRunner("config inválida: " + Arquivo);
             ValidarNomesPerfis(cfg);
+            MigrarFormatoAntigo(cfg);
             foreach (var (k, e) in GlobaisEnv)
                 if (Env.Txt(e) is { } v) cfg[k] = v;
             cfg["_versao"] = Versao();
             return cfg;
+        }
+    }
+
+    /// <summary>Versão que <see cref="Ler"/> pôs no objeto lido: a que a superfície devolve ao salvar, criar, renomear ou remover.</summary>
+    public static string? VersaoDe(JsonObject cfg) => JsonAux.Txt(cfg, "_versao");
+
+    /// <summary>
+    /// Formato antigo na leitura (o arquivo só muda quando alguém salva): perfil Tomcat sem "projetos" ganha a lista deduzida
+    /// dos repositórios dos artefatos.
+    /// </summary>
+    static void MigrarFormatoAntigo(JsonObject cfg)
+    {
+        if (cfg["perfis"] is not JsonObject perfis) return;
+        foreach (var (_, node) in perfis)
+        {
+            if (node is not JsonObject p || p.ContainsKey("projetos") || p["artefatos"] is not JsonArray artefatos) continue;
+            if (!string.IsNullOrEmpty(JsonAux.Txt(p, "tipo")) && JsonAux.Txt(p, "tipo") != TipoPerfil.Tomcat.Id()) continue;
+            var repos = artefatos.OfType<JsonObject>().Select(a => JsonAux.Txt(a, "repo") ?? "")
+                .Where(r => r != "").Distinct(StringComparer.OrdinalIgnoreCase);
+            p["projetos"] = new JsonArray(repos.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray());
         }
     }
 
@@ -243,6 +264,31 @@ public static class Config
             GravarAtomico(Arquivo, json);
             return Versao();
         }
+    }
+
+    /// <summary>
+    /// Muda o perfis.json em cima da versão que a superfície leu: confere a versão, relê o arquivo, aplica
+    /// <paramref name="mudar"/> e grava com as mesmas conferências de <see cref="Gravar"/>. Qualquer erro (versão, validação,
+    /// disco) deixa o arquivo como estava. Devolve a versão nova.
+    /// </summary>
+    public static string Alterar(string? versaoLida, Action<JsonObject> mudar)
+    {
+        if (string.IsNullOrWhiteSpace(versaoLida))
+            throw new ErroRunner("gravar exige a versão atual de perfis.json; recarregue a configuração");
+        lock (TravaArquivo)
+        {
+            ExigirVersao(versaoLida);
+            var cfg = Ler();
+            mudar(cfg);
+            cfg["_versao"] = versaoLida;
+            return Gravar(cfg);
+        }
+    }
+
+    /// <summary>Como <see cref="Alterar"/>, em cima do arquivo atual (sem conferência): para quem altera campos sem ter tela aberta.</summary>
+    public static string AlterarAtual(Action<JsonObject> mudar)
+    {
+        lock (TravaArquivo) return Alterar(Versao(), mudar);
     }
 
     static readonly System.Text.RegularExpressions.Regex RegexNome =

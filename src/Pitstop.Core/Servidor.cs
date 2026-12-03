@@ -21,6 +21,9 @@ public sealed class Servidor(Runner runner, int porta)
     static readonly Regex RotaPerfil = new(@"^/api/p/([\w.-]+)/(log|" + string.Join("|", CatalogoAcoes.Ids) + ")$");
     static readonly Regex RotaRenomear = new(@"^/api/p/([\w.-]+)/renomear$");
     static readonly Regex RotaRemover = new(@"^/api/p/([\w.-]+)/remover$");
+    static readonly Regex RotaPerfilUnico = new(@"^/api/p/([\w.-]+)$");
+    static readonly Regex RotaMesclar = new(@"^/api/p/([\w.-]+)/mesclar$");
+    static readonly Regex RotaDuplicar = new(@"^/api/p/([\w.-]+)/duplicar$");
     /// <summary>
     /// GETs de /api que recebem caminho/dado local e por isso exigem X-PIT (impede que outra origem sonde o disco).
     /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, status, tomcats, tipos, capacidades, ajustes e o SSE de log
@@ -28,7 +31,7 @@ public sealed class Servidor(Runner runner, int porta)
     /// </summary>
     static readonly HashSet<string> GetsProtegidos = new(StringComparer.Ordinal)
     {
-        "/api/pastas", "/api/inspecionar", "/api/projetos", "/api/mains", "/api/scripts", "/api/versoes",
+        "/api/pastas", "/api/inspecionar", "/api/projetos", "/api/mains", "/api/scripts", "/api/versoes", "/api/perfil-de-projeto",
     };
     static readonly Dictionary<string, (string Arquivo, string Tipo)> Icones = new()
     {
@@ -115,7 +118,21 @@ public sealed class Servidor(Runner runner, int porta)
                 await res.SendFileAsync(arq);
                 return;
             }
-            if (get && url == "/api/cfg") { await Responder(res, 200, Config.Ler()); return; }
+            if (get && url == "/api/cfg")
+            {
+                // a versão também vai no cabeçalho: a tela devolve em salvar/criar/renomear/remover sem mexer no corpo
+                var cfgLida = Config.Ler();
+                res.Headers["X-Versao"] = Config.VersaoDe(cfgLida);
+                await Responder(res, 200, cfgLida);
+                return;
+            }
+            if (get && url == "/api/versao") { await Responder(res, 200, new { versao = Config.Versao() }); return; }
+            // perfil novo do tipo, com as portas livres do perfis.json atual (?tipo=<id>; vazio = Tomcat)
+            if (get && url == "/api/novo")
+            {
+                await Responder(res, 200, OperacoesPerfil.Novo(Tipos.Ler(req.Query["tipo"].ToString())));
+                return;
+            }
             if (get && url == "/api/status") { await Responder(res, 200, await runner.Status()); return; }
             if (get && url == "/api/tomcats") { await Responder(res, 200, Tomcat.Instalados()); return; }
             if (get && url == "/api/tipos") { await Responder(res, 200, Tipos.Catalogo()); return; }
@@ -141,11 +158,7 @@ public sealed class Servidor(Runner runner, int porta)
                 var perfilNome = req.Query["perfil"].ToString();
                 var cfg = Config.Ler()["perfis"] as JsonObject;
                 var salvo = Config.NomeValido(perfilNome) ? cfg?[perfilNome] as JsonObject : null;
-                IEnumerable<string> reposSalvos =
-                    (salvo?["projetos"] as JsonArray)?.Select(n => n?.ToString() ?? "") ??
-                    (salvo?["artefatos"] as JsonArray)?.OfType<JsonObject>()
-                        .Select(a => JsonAux.Txt(a, "repo") ?? "") ?? [];
-                await Responder(res, 200, Projetos.Listar(req.Query["dir"].ToString(), reposSalvos));
+                await Responder(res, 200, Projetos.Listar(req.Query["dir"].ToString(), OperacoesPerfil.ReposSalvos(salvo)));
                 return;
             }
             // seletor de classe da tela: classes com main nos fontes do módulo (?modulo=<pasta com pom.xml>)
@@ -173,6 +186,13 @@ public sealed class Servidor(Runner runner, int porta)
                 await Responder(res, 200, Pacote.Versoes(req.Query["arq"].ToString(), req.Query["ext"].ToString()));
                 return;
             }
+            // cadastro guiado: o perfil novo que a inspeção da pasta sugere ({ nome, tipo, perfil }); não grava nada
+            if (get && url == "/api/perfil-de-projeto")
+            {
+                var inspecao = InspecaoProjeto.Inspecionar(req.Query["dir"].ToString());
+                await Responder(res, 200, new { nome = inspecao.Nome, tipo = inspecao.Tipo, perfil = OperacoesPerfil.PerfilDeProjeto(inspecao) });
+                return;
+            }
             // ajustes globais (.env): campos, valores, sugestões do ambiente e se é a primeira execução
             if (get && url == "/api/ajustes")
             {
@@ -191,6 +211,47 @@ public sealed class Servidor(Runner runner, int porta)
             {
                 var versao = Config.Gravar(await LerCorpo(req, vazioComoObjeto: true));
                 await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // operações de perfil (OperacoesPerfil): versao = a que a tela leu (X-Versao de GET /api/cfg); conflito = 400
+            if (HttpMethods.IsPost(req.Method) && url == "/api/validar")
+            {
+                OperacoesPerfil.Validar(Objeto(await LerCorpo(req), "perfil"));
+                await Responder(res, 200, new { ok = true });
+                return;
+            }
+            // salvar: corpo { "perfil": {...}, "versao": "..." }
+            if (HttpMethods.IsPut(req.Method) && RotaPerfilUnico.Match(url) is { Success: true } ms)
+            {
+                var corpo = await LerCorpo(req);
+                var versao = OperacoesPerfil.Salvar(ms.Groups[1].Value, Objeto(corpo, "perfil"), JsonAux.Txt(corpo, "versao"));
+                await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // mesclar (cria se não existir): corpo { "dados": {...} }
+            if (HttpMethods.IsPost(req.Method) && RotaMesclar.Match(url) is { Success: true } mm)
+            {
+                var versao = OperacoesPerfil.Mesclar(mm.Groups[1].Value, Objeto(await LerCorpo(req), "dados"));
+                await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // criar: corpo { "nome": "...", "perfil": {...}, "versao": "..." }
+            if (HttpMethods.IsPost(req.Method) && url == "/api/perfis")
+            {
+                var corpo = await LerCorpo(req);
+                var nome = JsonAux.Txt(corpo, "nome") ?? throw new ErroRunner("informe o nome do perfil");
+                var versao = OperacoesPerfil.Criar(nome, Objeto(corpo, "perfil"), JsonAux.Txt(corpo, "versao"));
+                await Responder(res, 200, new { ok = true, versao, nome });
+                return;
+            }
+            // duplicar: corpo { "para": "<nome novo>", "versao": "...", "perfil": {...opcional: o que a tela está editando} }
+            if (HttpMethods.IsPost(req.Method) && RotaDuplicar.Match(url) is { Success: true } md2)
+            {
+                var corpo = await LerCorpo(req);
+                var para = JsonAux.Txt(corpo, "para") ?? throw new ErroRunner("informe o nome novo");
+                var editado = (corpo as JsonObject)?["perfil"] as JsonObject;
+                var versao = OperacoesPerfil.Duplicar(md2.Groups[1].Value, para, JsonAux.Txt(corpo, "versao"), editado);
+                await Responder(res, 200, new { ok = true, versao, nome = para });
                 return;
             }
             if (HttpMethods.IsPut(req.Method) && url == "/api/ajustes")
@@ -325,6 +386,9 @@ public sealed class Servidor(Runner runner, int porta)
             pastas = pastas.Take(200).Select(p => new { nome = p.Name, caminho = p.FullName }).ToList(),
         };
     }
+
+    static JsonObject Objeto(JsonNode? corpo, string chave) =>
+        (corpo as JsonObject)?[chave] as JsonObject ?? throw new ErroRunner("informe \"" + chave + "\" (objeto JSON)");
 
     static bool BoolJson(JsonNode? o, string chave) =>
         o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b;

@@ -1731,6 +1731,194 @@ try
         Console.WriteLine("OK #85 catálogo único de ações e estados: tipos aceitos, textos, estado do perfil, /api/capacidades, /api/status, runner e MCP");
     }
 
+    // #86: operações de perfil no Core (validar, salvar com versão, criar, duplicar, mesclar, perfil novo/detectado) e as rotas HTTP
+    {
+        var arquivo86 = Path.Combine(raiz, "config", "perfis.json");
+        System.Text.Json.Nodes.JsonObject J86(string json) => (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(json)!;
+        string Erro86(Action a) { try { a(); return ""; } catch (ErroRunner e) { return e.Message; } }
+
+        // validar: os textos da janela (as mesmas regras servem a janela, a tela web e o MCP)
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"java","modulo":"x"}"""))) == "informe a classe main", "#86 Validar: java sem classe main");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"java","mainClass":"A"}"""))) == "informe o módulo Maven da aplicação", "#86 Validar: java sem módulo");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"npm","script":"dev"}"""))) == "informe a pasta do package.json", "#86 Validar: npm sem pasta");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"npm","pasta":"x"}"""))) == "informe o script do package.json", "#86 Validar: npm sem script");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"zip"}"""))) == "informe o pacote (.zip ou .jar)", "#86 Validar: zip sem pacote");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"comando"}"""))) == "informe o comando", "#86 Validar: comando vazio");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"comando","comando":"x","porta":70000}"""))) == "porta precisa estar entre 1 e 65535", "#86 Validar: porta do comando");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"comando","comando":"x","timeoutExecucaoSeg":-1}"""))) == "tempo limite precisa ser maior que zero", "#86 Validar: timeout do comando");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"autoPararAposSeg":-5}"""))) == "auto-parada precisa ser maior que zero", "#86 Validar: auto-parada");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"porta":8080,"portaDebug":8080}"""))) == "portas repetidas no perfil", "#86 Validar: portas repetidas");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"war","artefatos":[{"ativo":true}]}"""))) == "war sem arquivo (aba Pacotes)", "#86 Validar: war sem arquivo");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"artefatos":[{"contexto":"/a/b"},{"contexto":"A#B"}]}"""))) == "dois artefatos marcados com o mesmo contexto", "#86 Validar: contexto repetido");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"tipo":"war","artefatos":[{"war":"x/v1/app.war"},{"war":"y/APP.war"}]}"""))) == "dois artefatos marcados com o mesmo contexto", "#86 Validar: war sem contexto usa o nome do arquivo");
+        Checar(Erro86(() => OperacoesPerfil.Validar(J86("""{"porta":8080,"portaDebug":5005,"autoPararAposSeg":8080,"artefatos":[{"contexto":"/a"},{"contexto":"/b"}]}"""))) == "", "#86 Validar: perfil bom passa (auto-parada não conta como porta)");
+
+        // migração do formato antigo na leitura: Tomcat sem "projetos" ganha a lista dos repos dos artefatos; o arquivo só muda quando alguém salva
+        var antigo86 = "{\n  \"perfis\": {\n    \"velho\": { \"artefatos\": [ { \"repo\": \"C:/p/a\" }, { \"repo\": \"C:/p/A\" }, { \"repo\": \"C:/p/b\" } ] },\n"
+            + "    \"npm\": { \"tipo\": \"npm\", \"pasta\": \"x\", \"artefatos\": [ { \"repo\": \"z\" } ] },\n    \"novo\": { \"projetos\": [\"C:/q\"], \"artefatos\": [ { \"repo\": \"C:/p/a\" } ] }\n  }\n}\n";
+        File.WriteAllText(arquivo86, antigo86);
+        var lido86 = Config.Ler();
+        Checar(string.Join("|", ((System.Text.Json.Nodes.JsonArray)lido86["perfis"]!["velho"]!["projetos"]!).Select(x => (string)x!)) == "C:/p/a|C:/p/b", "#86 Config.Ler migra o formato antigo: " + lido86["perfis"]!["velho"]);
+        Checar(lido86["perfis"]!["npm"]!["projetos"] == null && ((System.Text.Json.Nodes.JsonArray)lido86["perfis"]!["novo"]!["projetos"]!).Count == 1, "#86 migração só no Tomcat sem projetos");
+        Checar(File.ReadAllText(arquivo86) == antigo86, "#86 ler não regrava o arquivo");
+
+        // HTTP
+        File.WriteAllText(arquivo86, "{\n  \"perfis\": {\n    \"base86\": { \"tipo\": \"comando\", \"comando\": \"echo um\", \"porta\": 9300 },\n"
+            + "    \"tc86\": { \"porta\": 8080, \"portaDebug\": 5005, \"portaShutdown\": 8005, \"url\": \"http://localhost:8080/x/\", \"artefatos\": [] }\n  }\n}\n");
+        var l86 = new TcpListener(IPAddress.Loopback, 0); l86.Start(); var porta86 = ((IPEndPoint)l86.LocalEndpoint).Port; l86.Stop();
+        var runner86 = new Runner();
+        var srv86 = new Servidor(runner86, porta86);
+        Checar(await srv86.Iniciar(), "#86 servidor HTTP isolado deveria iniciar");
+        try
+        {
+            using var http86 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + porta86) };
+            async Task<(int Codigo, string Corpo, System.Net.Http.Headers.HttpResponseHeaders Cab)> Pedir86(HttpMethod metodo, string rota, string? corpo = null, bool xpit = true)
+            {
+                using var rq = new HttpRequestMessage(metodo, rota);
+                if (xpit) rq.Headers.Add("X-PIT", "1");
+                if (corpo != null) rq.Content = new StringContent(corpo, Encoding.UTF8, "application/json");
+                using var rs = await http86.SendAsync(rq);
+                return ((int)rs.StatusCode, await rs.Content.ReadAsStringAsync(), rs.Headers);
+            }
+            async Task<string> Versao86() => (await Pedir86(HttpMethod.Get, "/api/cfg")).Cab.GetValues("X-Versao").Single();
+            string Esc86(string s) => System.Text.Json.JsonSerializer.Serialize(s);
+            string Nomes86() => string.Join(",", Config.NomesPerfis(Config.Ler()));
+            const string conflito86 = "perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração";
+
+            // versão: o cabeçalho de GET /api/cfg e GET /api/versao são a mesma que o Core conhece
+            var v0 = await Versao86();
+            var (codVer, corpoVer, _) = await Pedir86(HttpMethod.Get, "/api/versao");
+            Checar(v0 == Config.Versao() && codVer == 200 && corpoVer.Contains(Esc86(v0), StringComparison.Ordinal), "#86 X-Versao e /api/versao devolvem a versão do arquivo");
+
+            // rotas novas barram sem X-PIT (POST/PUT por serem escrita; o GET que lê caminho local pela lista central)
+            foreach (var (metodo, rota) in new[] { (HttpMethod.Post, "/api/validar"), (HttpMethod.Put, "/api/p/base86"), (HttpMethod.Post, "/api/perfis"),
+                (HttpMethod.Post, "/api/p/base86/duplicar"), (HttpMethod.Post, "/api/p/base86/mesclar"), (HttpMethod.Get, "/api/perfil-de-projeto?dir=x") })
+                Checar((await Pedir86(metodo, rota, "{}", xpit: false)).Codigo == 403, $"#86 {metodo} {rota} sem X-PIT deveria ser 403");
+
+            // validar
+            var (codV1, corpoV1, _) = await Pedir86(HttpMethod.Post, "/api/validar", """{"perfil":{"tipo":"npm","script":"dev"}}""");
+            Checar(codV1 == 400 && corpoV1.Contains("informe a pasta do package.json", StringComparison.Ordinal), $"#86 POST /api/validar recusa: {codV1} {corpoV1}");
+            Checar((await Pedir86(HttpMethod.Post, "/api/validar", """{"perfil":{"tipo":"npm","pasta":"x","script":"dev"}}""")).Codigo == 200, "#86 POST /api/validar aceita o perfil bom");
+            Checar((await Pedir86(HttpMethod.Post, "/api/validar", "{}")).Codigo == 400, "#86 POST /api/validar sem perfil é 400");
+
+            // salvar: grava só o perfil, devolve a versão nova; a próxima gravação com ela passa
+            var antes86 = File.ReadAllText(arquivo86);
+            var (codS, corpoS, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(v0)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"echo dois\",\"porta\":9300}}"));
+            var v1 = (string)System.Text.Json.Nodes.JsonNode.Parse(corpoS)!["versao"]!;
+            Checar(codS == 200 && v1 == Config.Versao() && v1 != v0 && (string)Config.Ler()["perfis"]!["base86"]!["comando"]! == "echo dois" && Config.Ler()["perfis"]!["tc86"] != null,
+                $"#86 PUT /api/p/{{nome}} salva e devolve a versão nova: {codS} {corpoS}");
+            Checar(File.Exists(arquivo86 + ".bak"), "#86 salvar mantém o .bak");
+            var (codS2, _, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(v1)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"echo tres\",\"porta\":9300}}"));
+            Checar(codS2 == 200, "#86 salvar com a versão devolvida passa na conferência");
+
+            // conflito de versão: a versão antiga (outra aba) é recusada com o mesmo código e a mesma mensagem de sempre; o arquivo não muda
+            var depoisS = File.ReadAllText(arquivo86);
+            var (codC, corpoC, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(v0)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"echo velho\",\"porta\":9300}}"));
+            Checar(codC == 400 && (string)System.Text.Json.Nodes.JsonNode.Parse(corpoC)!["erro"]! == conflito86 && File.ReadAllText(arquivo86) == depoisS, $"#86 salvar com versão antiga é recusado (400) sem mexer no arquivo: {codC} {corpoC}");
+            var (codSV, corpoSV, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", """{"perfil":{"tipo":"comando","comando":"x"}}""");
+            Checar(codSV == 400 && corpoSV.Contains("gravar exige a versão atual de perfis.json", StringComparison.Ordinal), $"#86 salvar sem versão é recusado: {codSV} {corpoSV}");
+            // edição manual por fora também conflita
+            var vManual = await Versao86();
+            File.WriteAllText(arquivo86, File.ReadAllText(arquivo86).Replace("echo tres", "echo manual"));
+            Checar((await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(vManual)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"echo web\",\"porta\":9300}}"))).Codigo == 400, "#86 edição manual do arquivo conflita com a versão lida antes");
+
+            // salvar recusado pela validação deixa o arquivo como estava (rollback)
+            var vOk = await Versao86();
+            var intacto86 = File.ReadAllText(arquivo86);
+            var (codSI, corpoSI, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(vOk)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"\",\"porta\":9300}}"));
+            Checar(codSI == 400 && corpoSI.Contains("informe o comando", StringComparison.Ordinal) && File.ReadAllText(arquivo86) == intacto86 && Config.Versao() == vOk, $"#86 salvar inválido: 400 e arquivo intacto: {codSI} {corpoSI}");
+            var (codSG, corpoSG, _) = await Pedir86(HttpMethod.Put, "/api/p/base86", ("{\"versao\":" + (Esc86(vOk)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"x\",\"pasta\":" + (Esc86(Path.Combine(raiz, "pasta-que-nao-existe"))) + "}}"));
+            Checar(codSG == 400 && corpoSG.Contains("pasta não existe", StringComparison.Ordinal) && File.ReadAllText(arquivo86) == intacto86, $"#86 salvar recusado pela gravação também não muda o arquivo: {codSG} {corpoSG}");
+            Checar((await Pedir86(HttpMethod.Put, "/api/p/nao-existe", ("{\"versao\":" + (Esc86(vOk)) + ",\"perfil\":{\"comando\":\"x\"}}"))).Codigo == 400, "#86 salvar perfil que não existe é 400");
+
+            // criar
+            var (codN1, corpoN1, _) = await Pedir86(HttpMethod.Post, "/api/perfis", ("{\"nome\":\"novo86\",\"versao\":" + (Esc86(vOk)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"echo novo\"}}"));
+            Checar(codN1 == 200 && Nomes86() == "base86,tc86,novo86", $"#86 POST /api/perfis cria o perfil: {codN1} {corpoN1}");
+            var (codN2, corpoN2, _) = await Pedir86(HttpMethod.Post, "/api/perfis", ("{\"nome\":\"novo86\",\"versao\":" + (Esc86(await Versao86())) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"x\"}}"));
+            Checar(codN2 == 400 && corpoN2.Contains("Já existe um perfil novo86", StringComparison.Ordinal), $"#86 criar com nome existente: {codN2} {corpoN2}");
+            var (codN3, corpoN3, _) = await Pedir86(HttpMethod.Post, "/api/perfis", ("{\"nome\":\"../x\",\"versao\":" + (Esc86(await Versao86())) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"x\"}}"));
+            Checar(codN3 == 400 && corpoN3.Contains(NomePerfil.Mensagem, StringComparison.Ordinal) && Nomes86() == "base86,tc86,novo86", $"#86 criar com nome inválido: {codN3} {corpoN3}");
+            var (codN4, corpoN4, _) = await Pedir86(HttpMethod.Post, "/api/perfis", ("{\"nome\":\"velho86\",\"versao\":" + (Esc86(vOk)) + ",\"perfil\":{\"tipo\":\"comando\",\"comando\":\"x\"}}"));
+            Checar(codN4 == 400 && (string)System.Text.Json.Nodes.JsonNode.Parse(corpoN4)!["erro"]! == conflito86 && !Nomes86().Contains("velho86", StringComparison.Ordinal), $"#86 criar com versão antiga conflita: {codN4} {corpoN4}");
+            var (codN5, corpoN5, _) = await Pedir86(HttpMethod.Post, "/api/perfis", ("{\"nome\":\"ruim86\",\"versao\":" + (Esc86(await Versao86())) + ",\"perfil\":{\"tipo\":\"tomcta\"}}"));
+            Checar(codN5 == 400 && corpoN5.Contains("tomcta", StringComparison.Ordinal) && !Nomes86().Contains("ruim86", StringComparison.Ordinal), $"#86 criar com tipo desconhecido é recusado e não grava: {codN5} {corpoN5}");
+
+            // duplicar: portas livres (uma regra só: de 10 em 10 a partir da seguinte), sem shutdown nem url; o que a tela editou é o que vale
+            var (codD1, corpoD1, _) = await Pedir86(HttpMethod.Post, "/api/p/tc86/duplicar", ("{\"para\":\"tc86-copia\",\"versao\":" + (Esc86(await Versao86())) + "}"));
+            var dup1 = Config.Ler()["perfis"]!["tc86-copia"]!;
+            Checar(codD1 == 200 && (int)dup1["porta"]! == 8081 && (int)dup1["portaDebug"]! == 5006 && dup1["portaShutdown"] == null && dup1["url"] == null, $"#86 duplicar: portas 8081/5006, sem shutdown e url: {codD1} {corpoD1} {dup1}");
+            var (codD2, _, _) = await Pedir86(HttpMethod.Post, "/api/p/tc86/duplicar", ("{\"para\":\"tc86-copia2\",\"versao\":" + (Esc86(await Versao86())) + ",\"perfil\":{\"porta\":8080,\"portaDebug\":5005,\"vmArgs\":\"-Xmx9m\",\"artefatos\":[]}}"));
+            var dup2 = Config.Ler()["perfis"]!["tc86-copia2"]!;
+            Checar(codD2 == 200 && (int)dup2["porta"]! == 8091 && (int)dup2["portaDebug"]! == 5016 && (string)dup2["vmArgs"]! == "-Xmx9m", $"#86 duplicar: 8081 ocupada pela primeira cópia, vai para 8091 (de 10 em 10); usa o perfil enviado: {dup2}");
+            var (codD3, corpoD3, _) = await Pedir86(HttpMethod.Post, "/api/p/tc86/duplicar", ("{\"para\":\"tc86-copia\",\"versao\":" + (Esc86(await Versao86())) + "}"));
+            Checar(codD3 == 400 && corpoD3.Contains("Já existe um perfil tc86-copia", StringComparison.Ordinal), $"#86 duplicar para nome existente: {codD3} {corpoD3}");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/tc86/duplicar", ("{\"para\":\"x86\",\"versao\":" + (Esc86(v0)) + "}"))).Codigo == 400 && !Nomes86().Contains("x86", StringComparison.Ordinal), "#86 duplicar com versão antiga conflita");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/nao-existe/duplicar", ("{\"para\":\"y86\",\"versao\":" + (Esc86(await Versao86())) + "}"))).Codigo == 400, "#86 duplicar perfil que não existe é 400");
+
+            // perfil novo: portas livres do perfis.json atual
+            var (codNv, corpoNv, _) = await Pedir86(HttpMethod.Get, "/api/novo?tipo=npm");
+            Checar(codNv == 200 && corpoNv == """{"tipo":"npm","script":"start","porta":4200,"build":"npm run build"}""", $"#86 GET /api/novo?tipo=npm: {corpoNv}");
+            var (_, corpoNt, _) = await Pedir86(HttpMethod.Get, "/api/novo");
+            var novoTc86 = System.Text.Json.Nodes.JsonNode.Parse(corpoNt)!;
+            Checar((int)novoTc86["porta"]! == 8090 && (int)novoTc86["portaDebug"]! == 5015 && novoTc86["tipo"] == null, $"#86 Tomcat novo pula as portas em uso (8080, 8081, 8091): {corpoNt}");
+            Checar((await Pedir86(HttpMethod.Get, "/api/novo?tipo=tomcta")).Codigo == 400, "#86 GET /api/novo com tipo desconhecido é 400");
+
+            // perfil de projeto detectado
+            var pasta86 = Path.Combine(raiz, "proj86");
+            Directory.CreateDirectory(pasta86);
+            File.WriteAllText(Path.Combine(pasta86, "package.json"), """{"scripts":{"build":"x","dev":"vite"}}""");
+            var (codP, corpoP, _) = await Pedir86(HttpMethod.Get, "/api/perfil-de-projeto?dir=" + Uri.EscapeDataString(pasta86));
+            var det86 = System.Text.Json.Nodes.JsonNode.Parse(corpoP)!;
+            Checar(codP == 200 && (string)det86["nome"]! == "proj86" && (string)det86["tipo"]! == "npm" && (string)det86["perfil"]!["tipo"]! == "npm"
+                && (string)det86["perfil"]!["script"]! == "dev" && (string)det86["perfil"]!["pasta"]! == Path.GetFullPath(pasta86) && (int)det86["perfil"]!["porta"]! == 4200, $"#86 GET /api/perfil-de-projeto (npm): {codP} {corpoP}");
+            var pomDir86 = Path.Combine(raiz, "java86");
+            Directory.CreateDirectory(pomDir86);
+            File.WriteAllText(Path.Combine(pomDir86, "pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version></project>");
+            var javaPerfil86 = OperacoesPerfil.PerfilDeProjeto(InspecaoProjeto.Inspecionar(pomDir86));
+            Checar((string)javaPerfil86["tipo"]! == "java" && (string)javaPerfil86["modulo"]! == Path.GetFullPath(pomDir86) && (int)javaPerfil86["portaDebug"]! == 5026, "#86 PerfilDeProjeto (java; debug 5006 e 5016 já usados pelas cópias): " + javaPerfil86);
+            Checar((await Pedir86(HttpMethod.Get, "/api/perfil-de-projeto?dir=" + Uri.EscapeDataString(Path.Combine(raiz, "vazio86")))).Codigo == 400, "#86 pasta que não existe é 400");
+
+            // mesclar (MCP): cria e altera só os campos enviados, sem versão nem arquivo inteiro
+            var (codM1, _, _) = await Pedir86(HttpMethod.Post, "/api/p/mcp86/mesclar", """{"dados":{"tipo":"comando","comando":"echo ok","shell":"auto"}}""");
+            var (codM2, _, _) = await Pedir86(HttpMethod.Post, "/api/p/mcp86/mesclar", """{"dados":{"autoIniciar":false}}""");
+            var mcp86 = Config.Ler()["perfis"]!["mcp86"]!;
+            Checar(codM1 == 200 && codM2 == 200 && (string)mcp86["comando"]! == "echo ok" && (bool)mcp86["autoIniciar"]! == false && (string)mcp86["shell"]! == "auto", "#86 mesclar cria e preserva os demais campos: " + mcp86);
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/mcp86/mesclar", """{"dados":{"tipo":"tomcta"}}""")).Codigo == 400 && (string)Config.Ler()["perfis"]!["mcp86"]!["tipo"]! == "comando", "#86 mesclar inválido é recusado e não grava");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/..%2Fx/mesclar", """{"dados":{}}""")).Codigo == 404, "#86 mesclar com nome fora do padrão não casa a rota");
+
+            // renomear e remover continuam conferindo a versão (mesma recusa); com a versão atual funcionam
+            var vAtual = await Versao86();
+            var (codR1, corpoR1, _) = await Pedir86(HttpMethod.Post, "/api/p/mcp86/renomear", ("{\"para\":\"mcp86b\",\"versao\":" + (Esc86(v0)) + "}"));
+            Checar(codR1 == 400 && (string)System.Text.Json.Nodes.JsonNode.Parse(corpoR1)!["erro"]! == conflito86 && Config.Ler()["perfis"]!["mcp86"] != null, $"#86 renomear com versão antiga conflita: {codR1} {corpoR1}");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/mcp86/renomear", ("{\"para\":\"mcp86b\",\"versao\":" + (Esc86(vAtual)) + "}"))).Codigo == 200 && Config.Ler()["perfis"]!["mcp86b"] != null, "#86 renomear com a versão atual funciona");
+            var (codR2, corpoR2, _) = await Pedir86(HttpMethod.Post, "/api/p/mcp86b/remover", ("{\"versao\":" + (Esc86(v0)) + "}"));
+            Checar(codR2 == 400 && (string)System.Text.Json.Nodes.JsonNode.Parse(corpoR2)!["erro"]! == conflito86 && Config.Ler()["perfis"]!["mcp86b"] != null, $"#86 remover com versão antiga conflita: {codR2} {corpoR2}");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/mcp86b/remover", ("{\"versao\":" + (Esc86(await Versao86())) + "}"))).Codigo == 200 && Config.Ler()["perfis"]!["mcp86b"] == null, "#86 remover com a versão atual funciona");
+
+            // PUT /api/cfg (arquivo inteiro) segue aceito para quem já o usa, com a conferência de versão
+            var cfgInteiro = await Pedir86(HttpMethod.Get, "/api/cfg");
+            Checar(cfgInteiro.Corpo.Contains("\"_versao\"", StringComparison.Ordinal), "#86 GET /api/cfg segue trazendo _versao no corpo");
+            Checar((await Pedir86(HttpMethod.Put, "/api/cfg", cfgInteiro.Corpo)).Codigo == 200, "#86 PUT /api/cfg segue aceito");
+        }
+        finally
+        {
+            await srv86.Parar();
+        }
+
+        // operações direto no Core: rollback (nada muda em caso de erro) e a regra única de porta livre
+        File.WriteAllText(arquivo86, "{\n  \"perfis\": {\n    \"a\": { \"porta\": 8080, \"portaDebug\": 5005 }\n  }\n}\n");
+        var vCore = Config.Versao();
+        var bytes86 = File.ReadAllBytes(arquivo86);
+        Checar(Erro86(() => OperacoesPerfil.Salvar("a", J86("""{"porta":1,"portaDebug":1}"""), vCore)) == "portas repetidas no perfil" && File.ReadAllBytes(arquivo86).SequenceEqual(bytes86), "#86 Salvar inválido não toca o arquivo");
+        Checar(Erro86(() => OperacoesPerfil.Salvar("a", J86("""{"porta":2}"""), "0-velha")) == "perfis.json mudou fora desta tela (outra aba ou edição manual): recarregue a tela (F5) e refaça a alteração", "#86 Salvar com versão antiga: mesma mensagem de sempre");
+        var vNova = OperacoesPerfil.Salvar("a", J86("""{"porta":8085,"portaDebug":5005}"""), vCore);
+        Checar(vNova == Config.Versao() && (int)Config.Ler()["perfis"]!["a"]!["porta"]! == 8085, "#86 Salvar devolve a versão do arquivo gravado");
+        var cfgPortas = J86("""{"perfis":{"x":{"porta":8080,"portaDebug":5005},"y":{"porta":8091,"portaShutdown":8105}}}""");
+        Checar(OperacoesPerfil.PortaLivre(cfgPortas, 8081) == 8081 && OperacoesPerfil.PortaLivre(cfgPortas, 8080) == 8090 && OperacoesPerfil.PortaLivre(cfgPortas, 8091) == 8101 && OperacoesPerfil.PortaLivre(cfgPortas, 5005) == 5015,
+            "#86 PortaLivre: de 10 em 10, pulando porta, debug e o shutdown (HTTP − 75) dos outros perfis");
+        Console.WriteLine("OK #86 operações de perfil no Core: validar, salvar com versão, criar, duplicar, mesclar, perfil novo e detectado, migração e rotas HTTP");
+    }
+
     InstalacaoTestes.Executar(Checar);
 
     Console.WriteLine("INTEGRATION OK");

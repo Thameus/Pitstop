@@ -41,7 +41,7 @@ sealed partial class Janela
 
     void Carregar(string? sel)
     {
-        try { cfg = Config.Ler(); }
+        try { cfg = Config.Ler(); versao = Config.VersaoDe(cfg) ?? ""; }
         catch (Exception e) { Aviso("não li o perfis.json: " + e.Message, "err"); return; }
         var nomes = Config.NomesPerfis(cfg).ToList();
         sujo = false;
@@ -297,16 +297,8 @@ sealed partial class Janela
     {
         if (atual == "" || ErroAtual != null) return;
         var p = Coletar();
-        Validar(p);
-        var anterior = Perfis[atual];
+        versao = OperacoesPerfil.Salvar(atual, p, versao);   // valida, confere a versão e grava (arquivo intacto se recusar)
         Perfis[atual] = p;
-        try { cfg["_versao"] = Config.Gravar(cfg); }   // a próxima gravação desta janela passa na conferência
-        catch
-        {
-            if (anterior != null) Perfis[atual] = anterior;
-            else Perfis.Remove(atual);
-            throw;
-        }
         DepoisDeSalvar(p);
         sujo = false;
         PintarSujo();
@@ -335,19 +327,7 @@ sealed partial class Janela
         finally { veu.IsVisible = false; }
     }
 
-    /// <summary>Primeira porta livre a partir de <paramref name="inicio"/>, de 10 em 10, entre as que os perfis já usam.</summary>
-    int PortaLivre(string chave, int inicio)
-    {
-        var usadas = (cfg["perfis"] as JsonObject ?? new JsonObject()).Select(kv => kv.Value as JsonObject)
-            .SelectMany(p => new[] { "porta", "portaDebug", "portaShutdown", "portaJmx", "portaAjp" }.Select(k => JsonAux.Num(p, k)))
-            .OfType<int>().ToHashSet();
-        var p = inicio;
-        var shutdown = TipoPerfil.Tomcat.Info().ShutdownDelta ?? 0;
-        while (usadas.Contains(p) || usadas.Contains(p - shutdown)) p += 10;
-        return p;
-    }
-
-    JsonObject NovoPerfil(TipoPerfil tipo) => Tipos.NovoPerfil(tipo, PortaLivre);
+    JsonObject NovoPerfil(TipoPerfil tipo) => OperacoesPerfil.Novo(tipo, cfg);
 
     // ---- caminhos pedidos ao criar (cada tipo pede só o que precisa; vazio = o padrão de Ajustes)
 
@@ -426,9 +406,7 @@ sealed partial class Janela
                 ValidarCaminhos(tipo, valores);
                 foreach (var (k, v) in valores) if (v != "") p[k] = v;
                 // projeto npm: a pasta sugere o nome do script e do perfil não muda; Tomcat: a pasta de projetos fica no perfil
-                Perfis[nome] = p;
-                try { cfg["_versao"] = Config.Gravar(cfg); }
-                catch { Perfis.Remove(nome); throw; }
+                versao = OperacoesPerfil.Criar(nome, p, versao);
                 return Task.CompletedTask;
             }, extras));
         if (n == null) return;
@@ -447,12 +425,11 @@ sealed partial class Janela
             catch (Exception e) { Aviso("não salvei " + atual + ": " + e.Message, "err"); return; }
         }
         var velho = atual;
-        var versao = JsonAux.Txt(cfg, "_versao");
+        var lida = versao;
         var (n, _) = await ComVeu(() => Dialogo.Nome(this, "Renomear perfil", "A pasta do perfil (base do Tomcat ou cache) e o log vão junto.",
             IconeDe(TipoAtual), "Nome do perfil", velho, "Renomear", ValidarNome, (nome, _) =>
             {
-                runner.Renomear(velho, nome, versao);
-                cfg["_versao"] = Config.Versao();
+                runner.Renomear(velho, nome, lida);
                 return Task.CompletedTask;
             }));
         if (n == null) return;
@@ -465,10 +442,7 @@ sealed partial class Janela
         JsonObject c;
         try { c = Coletar(); }
         catch (Exception e) { Aviso(e.Message, "err"); return; }
-        foreach (var k in new[] { "porta", "portaDebug", "portaJmx", "portaAjp" })
-            if (JsonAux.Num(c, k) is int v) c[k] = PortaLivre(k, v + 1);
-        c.Remove("portaShutdown");
-        c.Remove("url");
+        c = OperacoesPerfil.PerfilDuplicado(cfg, c);
         await Criar(c, "Duplicar " + atual, atual + "-copia", pedirCaminhos: false);
     }
 
@@ -482,7 +456,7 @@ sealed partial class Janela
             "Apagar também a pasta da base (bases/" + alvo + ")",
             apagarBase =>
             {
-                runner.Remover(alvo, JsonAux.Txt(cfg, "_versao"), apagarBase);
+                runner.Remover(alvo, versao, apagarBase);
             }));
         if (!ok) return;
         sujo = false;
@@ -535,39 +509,7 @@ sealed partial class Janela
                 var pasta = r.FirstOrDefault()?.TryGetLocalPath();
                 if (pasta == null) return;
                 var inspecao = await Task.Run(() => InspecaoProjeto.Inspecionar(pasta));
-                var tipoDetectado = Tipos.Ler(inspecao.Tipo);
-                var novo = NovoPerfil(tipoDetectado);
-                if (tipoDetectado == TipoPerfil.Npm)
-                {
-                    novo["pasta"] = inspecao.Pasta;
-                    novo["script"] = inspecao.Script == "" ? TipoPerfil.Npm.Info().Script : inspecao.Script;
-                }
-                else if (tipoDetectado == TipoPerfil.Java)
-                {
-                    novo["modulo"] = inspecao.Pasta;
-                    var mains = await Task.Run(() => JavaApp.ClassesMain(inspecao.Pasta));
-                    if (mains.Count > 0) novo["mainClass"] = mains[0].Classe;
-                }
-                else
-                {
-                    novo["projetosDir"] = inspecao.Pasta;
-                    novo["projetos"] = new JsonArray(inspecao.Projetos.Select(x => (JsonNode)x.Repo).ToArray());
-                    var artes = new JsonArray();
-                    foreach (var projeto in inspecao.Projetos)
-                        foreach (var a in projeto.Artefatos)
-                        {
-                            var regras = new JsonArray(a.Sync.Select(s => (JsonNode)new JsonObject
-                            {
-                                ["de"] = s.De, ["para"] = s.Para
-                            }).ToArray());
-                            artes.Add(new JsonObject
-                            {
-                                ["repo"] = a.Repo, ["modulo"] = a.Modulo, ["contexto"] = a.Contexto,
-                                ["build"] = a.Build, ["ativo"] = true, ["sync"] = regras,
-                            });
-                        }
-                    novo["artefatos"] = artes;
-                }
+                var novo = await Task.Run(() => OperacoesPerfil.PerfilDeProjeto(inspecao, cfg));
                 await Criar(novo, "Novo projeto identificado", inspecao.Nome, pedirCaminhos: false);
             }
             catch (Exception ex) { Aviso("não consegui detectar o projeto: " + ex.Message, "err"); }

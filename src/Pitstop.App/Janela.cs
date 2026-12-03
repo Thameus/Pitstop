@@ -23,6 +23,8 @@ sealed partial class Janela : Window
     bool deVez;
 
     JsonObject cfg = new();
+    /// <summary>Versão do perfis.json que esta janela leu (devolvida ao salvar, criar, renomear e remover).</summary>
+    string versao = "";
     string atual = "";
     bool sujo, preenchendo, ocupado;
     List<StatusPerfil> status = [];
