@@ -385,10 +385,8 @@ sealed partial class Janela
                     reloadTomcat.IsChecked = p["reloadAutomatico"]?.GetValue<bool>() == true;
                     projetosDir.PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "defina em Ajustes");
                     DepoisDeSalvar(p);
-                    // perfil antigo sem "projetos": deduz pelos artefatos
-                    var repos = p["projetos"] is JsonArray pj
-                        ? pj.Select(x => x?.GetValue<string>() ?? "")
-                        : (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Select(a => JsonAux.Txt(a, "repo") ?? "");
+                    // perfil de formato antigo (sem "projetos") já chega migrado do Config.Ler
+                    var repos = (p["projetos"] as JsonArray ?? new JsonArray()).Select(x => x?.GetValue<string>() ?? "");
                     selProj = new HashSet<string>(repos.Where(r => r != ""), StringComparer.OrdinalIgnoreCase);
                     // outro perfil pode apontar outra pasta de projetos: procura de novo antes de pintar
                     if ((projetosDir.Text ?? "").Trim() != descobertosDe) Redescobrir(false);
@@ -491,39 +489,6 @@ sealed partial class Janela
                 break;
         }
         return p;
-    }
-
-    static void Validar(JsonObject p)
-    {
-        if (JsonAux.Num(p, "autoPararAposSeg") is int autoParar && autoParar <= 0)
-            throw new ErroRunner("auto-parada precisa ser maior que zero");
-        switch (TipoDe(p))
-        {
-            case TipoPerfil.Java:
-                if (JsonAux.Txt(p, "mainClass") == null) throw new ErroRunner("informe a classe main");
-                if (JsonAux.Txt(p, "modulo") == null) throw new ErroRunner("informe o módulo Maven da aplicação");
-                return;
-            case TipoPerfil.Npm:
-                if (JsonAux.Txt(p, "pasta") == null) throw new ErroRunner("informe a pasta do package.json");
-                if (JsonAux.Txt(p, "script") == null) throw new ErroRunner("informe o script do package.json");
-                return;
-            case TipoPerfil.Zip:
-                if (JsonAux.Txt(p, "pacote") == null) throw new ErroRunner("informe o pacote (.zip ou .jar)");
-                return;
-            case TipoPerfil.Comando:
-                if (JsonAux.Txt(p, "comando") == null) throw new ErroRunner("informe o comando");
-                if (JsonAux.Num(p, "porta") is int cp && cp is < 1 or > 65535) throw new ErroRunner("porta precisa estar entre 1 e 65535");
-                if (JsonAux.Num(p, "timeoutExecucaoSeg") is int ct && ct <= 0) throw new ErroRunner("tempo limite precisa ser maior que zero");
-                return;
-        }
-        var portas = Numericos.Select(k => JsonAux.Num(p, k)).OfType<int>().ToList();
-        if (portas.Distinct().Count() != portas.Count) throw new ErroRunner("portas repetidas no perfil");
-        var arts = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
-        if (TipoDe(p) == TipoPerfil.War && arts.Any(a => JsonAux.Txt(a, "war") == null)) throw new ErroRunner("war sem arquivo (aba Pacotes)");
-        // war sem contexto = nome do arquivo (app.war -> /app), igual ao runner
-        var ctx = arts.Where(a => JsonAux.NaoFalso(a, "ativo"))
-            .Select(a => (JsonAux.Txt(a, "contexto") ?? (JsonAux.Txt(a, "war") is { } w ? "/" + Path.GetFileNameWithoutExtension(w) : "")).Trim('/').Replace('/', '#')).ToList();
-        if (ctx.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ctx.Count) throw new ErroRunner("dois artefatos marcados com o mesmo contexto");
     }
 
     // ---------------------------------------------------------------- projetos e artefatos (Tomcat)

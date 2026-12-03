@@ -217,39 +217,27 @@ public static class Mcp
         return perfil.ToJsonString();
     }
 
-    static async Task<string> Renomear(HttpClient http, string nome, string novo)
-    {
-        var cfg = await LerConfig(http);
-        var versao = JsonAux.Txt(cfg, "_versao") ?? throw new InvalidOperationException("a configuração não informou sua versão");
-        return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/renomear",
-            JsonSerializer.Serialize(new { para = novo, versao }));
-    }
+    /// <summary>Versão atual do perfis.json, para renomear e remover (a conferência contra edição concorrente vale durante a operação).</summary>
+    static async Task<string> VersaoAtual(HttpClient http) =>
+        JsonAux.Txt(JsonNode.Parse(await Pedir(http, HttpMethod.Get, "/api/versao")), "versao")
+        ?? throw new InvalidOperationException("o Pitstop não informou a versão da configuração");
 
+    static async Task<string> Renomear(HttpClient http, string nome, string novo) =>
+        await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/renomear",
+            JsonSerializer.Serialize(new { para = novo, versao = await VersaoAtual(http) }));
+
+    /// <summary>Cria o perfil ou altera só os campos enviados: o merge é feito pelo Pitstop em cima do arquivo atual.</summary>
     static async Task<string> SalvarPerfil(HttpClient http, string nome, JsonElement dados)
     {
         if (dados.ValueKind != JsonValueKind.Object) throw new ArgumentException("dados precisam ser um objeto JSON");
-        var cfg = await LerConfig(http);
-        var perfis = cfg["perfis"]!.AsObject();
-        var chave = Uri.UnescapeDataString(nome);
-        var novos = JsonNode.Parse(dados.GetRawText())!.AsObject();
-        if (perfis[chave] is JsonObject existente)
-        {
-            foreach (var (campo, valor) in novos)
-                existente[campo] = valor?.DeepClone();
-        }
-        else perfis[chave] = novos;
-        return await Pedir(http, HttpMethod.Put, "/api/cfg", cfg.ToJsonString());
+        return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/mesclar", "{\"dados\":" + dados.GetRawText() + "}");
     }
 
     static async Task<string> ExcluirPerfil(HttpClient http, string nome, JsonElement args)
     {
-        var chave = Uri.UnescapeDataString(nome);
-        var cfg = await LerConfig(http);
-        if (cfg["perfis"]?[chave] == null) throw new ArgumentException("perfil não encontrado");
-        var versao = JsonAux.Txt(cfg, "_versao") ?? throw new InvalidOperationException("a configuração não informou sua versão");
         var apagarBase = Campo(args, "apagarBase").Equals("true", StringComparison.OrdinalIgnoreCase);
         return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/remover",
-            JsonSerializer.Serialize(new { versao, apagarBase }));
+            JsonSerializer.Serialize(new { versao = await VersaoAtual(http), apagarBase }));
     }
 
     static async Task<string> Pedir(HttpClient http, HttpMethod metodo, string rota, string? json = null)

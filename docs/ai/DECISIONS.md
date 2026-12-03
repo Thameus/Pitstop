@@ -45,6 +45,15 @@
 - **Decisão:** não. Fica como está; a unificação é um acompanhamento a fazer depois que o #85 for mesclado.
 - **Motivo:** `GetValue<bool>()` lança com valor não booleano e `Sim` não; unificar muda comportamento e `Servidor.cs` (#85) tem uma cópia.
 
+## 2026-12-03 — Operações de perfil no Core: regra única de porta e textos de validação (#86)
+
+- **Pergunta:** qual regra de porta livre vale para perfil novo, duplicado e detectado (a janela subia 1 e varria de 10 em 10; a tela web subia 1 sem conferir)?
+- **Decisão:** `OperacoesPerfil.PortaLivre`: de 10 em 10 a partir do início, pulando as portas (HTTP, debug, shutdown, JMX, AJP) dos perfis existentes e o shutdown do Tomcat (HTTP − 75). Duplicar começa em porta + 1. O Core não tinha regra própria; foi adotada a da janela, que já era a mais completa.
+- **Motivo:** uma regra só nas três superfícies. Na tela web, duplicar passa a pular porta já usada (antes colidia).
+- **Pergunta:** que texto de validação vale quando janela e tela diferiam?
+- **Decisão:** o da janela (`OperacoesPerfil.Validar`). A URL do Comando não tem texto próprio: sai a mensagem do Core ("perfil X: URL precisa ser http:// ou https://"), a mesma que a janela já mostrava ao gravar.
+- **Motivo:** é o texto que o usuário da janela já vê; a tela web deixa de ter uma cópia das regras.
+
 ## 2026-12-03 — #87 opção desconhecida recusada em todo comando da CLI (PR #99)
 
 - **Pergunta**: a tabela única de comandos deve recusar opção desconhecida em todos os comandos (antes só `build` e `remover` recusavam; `up x --foo` ignorava)?
