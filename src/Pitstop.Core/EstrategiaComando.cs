@@ -241,6 +241,7 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
                 if (ativos.Count == 0)
                 {
                     r.Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo)");
+                    if (p != null) PidArquivo.Limpar(p); // pid obsoleto: leva junto o script do --detach
                     return Task.FromResult(false);
                 }
                 pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p!)?.Pid).Pid;

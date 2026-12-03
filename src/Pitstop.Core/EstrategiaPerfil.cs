@@ -41,7 +41,7 @@ internal abstract class EstrategiaPerfil
     /// <summary>
     /// Fecha o <c>pit up --detach</c>: espera um instante para ver se o processo morre logo ao iniciar (erro com o fim do log),
     /// grava no pit.arvore os descendentes já nascidos e imprime onde o perfil ficou. Devolve o código de saída da CLI.
-    /// <paramref name="script"/>: script temporário do Comando, que só se apaga se o processo não ficou rodando.
+    /// <paramref name="script"/>: script temporário do Comando, apagado aqui se o processo não ficou rodando; senão o pit.script o guarda e o PidArquivo.Limpar apaga na parada.
     /// </summary>
     protected static int ConcluirDesacoplado(Perfil p, ProcessoDesacoplado proc, string? arquivoLog, string? script = null)
     {
@@ -64,6 +64,7 @@ internal abstract class EstrategiaPerfil
                 {
                     PidArquivo.AtualizarPrincipal(p, sobreviventes);
                     manterScript = true;
+                    if (script != null) PidArquivo.GravarScript(p, script);
                     ImprimirInicioDesacoplado(p, PidArquivo.EscolherPrincipal(sobreviventes).Pid, arquivoLog);
                     return 0;
                 }
@@ -74,6 +75,7 @@ internal abstract class EstrategiaPerfil
 
             PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
             manterScript = true;
+            if (script != null) PidArquivo.GravarScript(p, script);
             ImprimirInicioDesacoplado(p, PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid, arquivoLog);
             return 0;
         }

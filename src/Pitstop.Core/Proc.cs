@@ -171,6 +171,7 @@ public static class PidArquivo
 
     static string Caminho(Perfil p) => Path.Combine(p.Base, "pit.pid");
     static string CaminhoArvore(Perfil p) => Path.Combine(p.Base, "pit.arvore");
+    static string CaminhoScript(Perfil p) => Path.Combine(p.Base, "pit.script");
 
     public static string NomeProcessoSeguro(Process p)
     {
@@ -392,6 +393,35 @@ public static class PidArquivo
     {
         ApagarRegistro(Caminho(p));
         ApagarRegistro(CaminhoArvore(p));
+        ApagarScriptRegistrado(p);
+    }
+
+    /// <summary>Anota o script temporário que o processo desacoplado ainda usa, para apagá-lo quando o perfil parar.</summary>
+    public static void GravarScript(Perfil p, string script)
+    {
+        try
+        {
+            Directory.CreateDirectory(p.Base);
+            File.WriteAllText(CaminhoScript(p), script);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoScript(p), e); }
+    }
+
+    // só apaga um exec-* dentro da pasta de scripts do próprio perfil: o caminho vem de um arquivo e não é confiável
+    static void ApagarScriptRegistrado(Perfil p)
+    {
+        var arquivo = CaminhoScript(p);
+        try
+        {
+            if (!File.Exists(arquivo)) return;
+            var script = Path.GetFullPath(File.ReadAllText(arquivo).Trim());
+            var pasta = Path.GetFullPath(Path.Combine(p.Cache, "comando"));
+            if (string.Equals(Path.GetDirectoryName(script), pasta.TrimEnd(Path.DirectorySeparatorChar), So.Windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                && Path.GetFileName(script).StartsWith("exec-", StringComparison.Ordinal))
+                ComandoApp.ApagarScript(script);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { Diag.Aviso("apagar script de " + arquivo, e); }
+        ApagarRegistro(arquivo);
     }
 
     static void ApagarRegistro(string arquivo)

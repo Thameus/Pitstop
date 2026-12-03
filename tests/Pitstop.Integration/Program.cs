@@ -1286,9 +1286,16 @@ try
             Checar(duplicado.Codigo != 0 && So.ProcessoVivo(reg1.Value.Pid),
                 $"#37 pit up --detach com perfil já no ar deve falhar preservando pid {reg1.Value.Pid} (code={duplicado.Codigo}, err='{duplicado.Stderr}')");
 
+            // o script temporário do --detach fica enquanto o processo roda e some no pit down (não vaza o comando do usuário)
+            var pastaScripts37 = Path.Combine(pCmd37.Cache, "comando");
+            Checar(Directory.Exists(pastaScripts37) && Directory.GetFiles(pastaScripts37, "exec-*").Length > 0,
+                "#37 script temporário deve existir enquanto o processo desacoplado roda");
+
             var down1 = await ExecutarCli37("down", "cmd-detach-37");
             Checar(down1.Codigo == 0 && !So.ProcessoVivo(reg1.Value.Pid),
                 $"#37 pit down deve encerrar processo desacoplado (code={down1.Codigo}, vivo={So.ProcessoVivo(reg1.Value.Pid)}, out='{down1.Stdout}', err='{down1.Stderr}')");
+            Checar(!Directory.Exists(pastaScripts37) || Directory.GetFiles(pastaScripts37, "exec-*").Length == 0,
+                "#37 pit down deve apagar o script temporário do perfil desacoplado");
             var st1Depois = await ExecutarCli37("status", "--json");
             Checar(ItemStatus37(st1Depois.Stdout, "cmd-detach-37")["emUso"]?.GetValue<bool>() == false,
                 "#37 pit status deve mostrar emUso=false após pit down");
