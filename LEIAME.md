@@ -114,17 +114,53 @@ Fechar a janela não encerra os processos. Para encerrar o Pitstop de verdade, u
 ## Terminal
 
 ```text
-pit status
-pit up <perfil> [--detach|-d]
-pit down <perfil>
-pit restart <perfil> [--detach|-d]
-pit logs <perfil>
-pit build <perfil>
-pit ui
-pit ajustes
+pit ui [porta]                                 abre a interface web local (padrão 9999 / RUNNER_PORTA)
+pit up|start <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
+                                               sobe o perfil no terminal atual (Ctrl+C para parar)
+pit down|stop <perfil>                         para o perfil
+pit down|stop --todos                          para todos os perfis com ownership confirmado
+pit restart <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
+                                               para e inicia novamente no terminal
+pit logs <perfil>                              exibe o último log persistido (Comando ou Tomcat)
+pit build <perfil> [--forcar|-f] [--reiniciar|-r]
+                                               executa o build dos artefatos ativos (recusa se no ar)
+pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida (Tomcat)
+pit remover|remove <perfil> [--apagar-base|-b]
+                                               remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
+pit status [--json]                            lista perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit projetos                                   lista repositórios Maven e módulos WAR encontrados
+pit ajustes                                    exibe caminhos e ajustes globais (.env)
+pit capabilities                               catálogo JSON de ferramentas para agentes de IA
+pit mcp                                        servidor MCP stdio (requer UI rodando)
+pit version|-v|--version                       exibe a versão instalada
+pit -h|--help                                  exibe a ajuda completa
 ```
 
-Use `--detach` (`-d`) em `pit up`, `pit start` ou `pit restart` para subir em segundo plano sem prender o terminal (`pit status`, `pit logs` e `pit down` continuam funcionando normalmente). Ações como Build, Debug e Sync aparecem apenas em tipos que suportam essas operações.
+Notas rápidas:
+
+- `--detach` (`-d`) em `pit up`, `pit start` ou `pit restart` sobe em segundo plano sem prender o terminal (`pit status`, `pit logs` e `pit down` continuam funcionando normalmente).
+- `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
+- No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
+- `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
+- Ações como Build, Debug e Sync aparecem apenas em tipos de perfil que suportam essas operações.
+
+## Qual pasta `conf` vale em cada perfil
+
+| Tipo de perfil | Pasta `conf` que vale em execução | Como funciona |
+|---|---|---|
+| **Tomcat** (`tomcat`) e **WAR pronto** (`war`) | `bases/<perfil>/conf` (`CATALINA_BASE/conf`) | Cada perfil roda com `CATALINA_BASE` isolado em `bases/<perfil>` (ou `<BASES_DIR>/<perfil>`). A pasta `<CATALINA_HOME>/conf` (ou `confOrigem` configurada no perfil) serve como **origem da cópia inicial**, sem sobrescrever arquivos que já existem em `bases/<perfil>/conf`. |
+| **Pacote Java** (`.zip`/`.jar`, tipo `zip`) | Pasta de trabalho / `confDestino` do pacote extraído | Se o perfil definir `conf`, os arquivos são copiados **sem sobrescrever** para `confDestino` (padrão `.`, relativo à pasta de trabalho do pacote extraído em `cache/<perfil>/pacote/` ou da pasta do `.jar`). Rodar `pit build <perfil>` (ou **Build completo**) reextrai o `.zip` do zero e volta a copiar `conf`. |
+| **Aplicação Java** (`java`), **npm** (`npm`) e **Comando** (`comando`) | Não há pasta `conf` gerenciada pelo Pitstop | Cada perfil executa na sua pasta configurada (`trabalho` no app Java, pasta do `package.json` no npm e `pasta`/`PROJETOS_DIR`/`HOME` no Comando, onde variáveis vêm de `envArquivo` e `env`, com precedência para `env`). |
+
+### Perfis Tomcat com `CATALINA_HOME` próprio (ex.: worktree)
+
+Mesmo quando o perfil aponta para um `CATALINA_HOME` exclusivo (como um Tomcat dentro de uma worktree), o Pitstop sempre executa o servidor com **`CATALINA_BASE` em `bases/<perfil>`**:
+
+- **O que o servidor e as aplicações leem em execução:** `bases/<perfil>/conf` (por exemplo, `aplicacao.properties`, `context.xml`, `logging.properties`).
+- **O que o Pitstop copia da origem (`<CATALINA_HOME>/conf` ou `confOrigem`):** apenas arquivos que **ainda não existem** em `bases/<perfil>/conf`.
+- **O que o Pitstop regenera a cada subida:** `bases/<perfil>/conf/server.xml` (a partir da origem, aplicando as portas do perfil) e `bases/<perfil>/conf/Catalina/localhost/*.xml` (contextos dos artefatos ativos).
+
+Por isso, depois que o perfil já subiu pelo menos uma vez, alterar um `.properties` em `<CATALINA_HOME>/conf` **não substitui** a cópia em `bases/<perfil>/conf`. Para aplicar a alteração, edite diretamente o arquivo em `bases/<perfil>/conf` — ou remova esse arquivo específico de `bases/<perfil>/conf` para que o Pitstop volte a copiá-lo da origem na próxima subida.
 
 ## Uso com assistentes de IA
 
