@@ -14,7 +14,11 @@ public sealed record Pom(string? GroupId, string? ArtifactId, string Packaging, 
         if (!File.Exists(f)) return null;
         XElement raiz;
         try { raiz = XDocument.Load(f).Root!; }
-        catch { return null; }
+        catch (Exception e) when (e is System.Xml.XmlException or IOException or UnauthorizedAccessException)
+        {
+            Diag.Aviso("pom.xml ilegível: " + f, e);
+            return null;
+        }
 
         var pai = Filho(raiz, "parent");
         var artifactId = Texto(Filho(raiz, "artifactId"));

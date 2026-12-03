@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Reflection;
-using System.Security.Cryptography;
-using System.Text;
+using Pitstop.Install;
 
 namespace Pitstop.Setup;
 
@@ -24,20 +22,11 @@ sealed class InstallOptions
     public bool TestIsolation { get; set; }
 }
 
+
 static class InstallerEngine
 {
-    public static string NormalizeDestination(string raw)
-    {
-        var full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(raw.Trim().Trim('"')));
-        var semSeparadorFinal = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        // Já existe uma instalação do Pitstop aqui: usa como está (reinstalar/atualizar não aninha subpasta).
-        if (File.Exists(Path.Combine(full, "app", "Pitstop.exe")))
-            return full;
-        var nomeFinal = Path.GetFileName(semSeparadorFinal);
-        if (string.Equals(nomeFinal, "Pitstop", StringComparison.OrdinalIgnoreCase))
-            return full;
-        return Path.Combine(full, "Pitstop");
-    }
+    public static string NormalizeDestination(string raw) => Caminhos.NormalizarDestino(raw);
+
 
     public static int SmokeRootPath()
     {
@@ -71,15 +60,11 @@ static class InstallerEngine
         try
         {
             ExtractPayload(tmp);
-            var pit = Path.Combine(tmp, "app", "pit.exe");
-            if (!File.Exists(Path.Combine(tmp, "app", "Pitstop.exe")) ||
-                !File.Exists(Path.Combine(tmp, "instalar.ps1")) ||
-                !File.Exists(Path.Combine(tmp, "ferramentas.ps1")) ||
-                !File.Exists(Path.Combine(tmp, "third-party", "dotnet", "LICENSE-INFORMATION-WINDOWS.md")) ||
-                !File.Exists(Path.Combine(tmp, "third-party", "dotnet", "DOTNET-LIBRARY-LICENSE.html")) ||
-                !File.Exists(pit))
+            // Mesma lista usada pelo empacotar.ps1 e pelo smoke-package.ps1 (scripts/release/pacote-layout.json).
+            if (PacoteLayout.PrimeiroObrigatorioWindowsAusente(tmp) != null)
                 return 2;
 
+            var pit = PacoteLayout.Caminho(tmp, "app/pit.exe");
             var psi = new ProcessStartInfo(pit, "status") { UseShellExecute = false, CreateNoWindow = true };
             psi.Environment["PIT_RAIZ"] = tmp;
             psi.Environment["PIT_SEM_AUTOSTART"] = "1";
@@ -111,11 +96,7 @@ static class InstallerEngine
             InstallAsync(o, _ => { }).GetAwaiter().GetResult();
 
             var final = NormalizeDestination(destino);
-            if (!File.Exists(Path.Combine(final, "app", "Pitstop.exe")) ||
-                !File.Exists(Path.Combine(final, "app", "pit.exe")) ||
-                !File.Exists(Path.Combine(final, "third-party", "dotnet", "LICENSE-INFORMATION-WINDOWS.md")) ||
-                !File.Exists(Path.Combine(final, "third-party", "dotnet", "DOTNET-LIBRARY-LICENSE.html")) ||
-                !File.Exists(Path.Combine(final, "desinstalar.ps1")))
+            if (PacoteLayout.PrimeiroObrigatorioWindowsAusente(final) != null)
                 return 5;
 
             return 0;
@@ -149,7 +130,7 @@ static class InstallerEngine
             if (File.Exists(Path.Combine(final, "app", "versao-antiga.txt"))) return 13;
             if (File.ReadAllText(Path.Combine(final, ".env")) != "JDK_HOME=C:\\jdk-teste") return 14;
             if (!File.ReadAllText(Path.Combine(final, "config", "perfis.json")).Contains("\"teste\"")) return 15;
-            if (CaminhoDentro(Environment.CurrentDirectory, Path.Combine(final, "app"))) return 17;
+            if (Caminhos.Dentro(Environment.CurrentDirectory, Path.Combine(final, "app"))) return 17;
             return 0;
         }
         catch { return 16; }
@@ -185,7 +166,7 @@ static class InstallerEngine
 
             try
             {
-                AguardarBloqueadoresPitstop(final);
+                Bloqueadores.Aguardar(final);
                 return 19;
             }
             catch (IOException ex)
@@ -207,267 +188,17 @@ static class InstallerEngine
         }
     }
 
+    /// <summary>--update: usa a mesma atualização transacional do Pitstop.Updater (Pitstop.Install.Core),
+    /// incluindo a pasta docs, com rollback conjunto em caso de falha.</summary>
     public static void UpdateExisting(string[] args)
     {
-        var destinoArg = Argumento(args, "--destination")
+        var destinoArg = Caminhos.Argumento(args, "--destination")
             ?? throw new ArgumentException("Falta --destination.");
         var destino = NormalizeDestination(destinoArg);
-        var pidTxt = Argumento(args, "--parent-pid");
+        var pidTxt = Caminhos.Argumento(args, "--parent-pid");
         var reiniciar = args.Any(a => a.Equals("--restart", StringComparison.OrdinalIgnoreCase));
 
-        // Defesa em profundidade: mesmo iniciado manualmente a partir de <raiz>\app,
-        // o updater sai da árvore que precisará renomear.
-        Environment.CurrentDirectory = Path.GetTempPath();
-
-        using var mutex = new Mutex(false, NomeMutexUpdate(destino));
-        var possuiMutex = false;
-        try
-        {
-            try { possuiMutex = mutex.WaitOne(0); }
-            catch (AbandonedMutexException) { possuiMutex = true; }
-            if (!possuiMutex)
-                throw new InvalidOperationException("Já existe uma atualização do Pitstop em andamento para esta instalação.");
-
-            if (!Directory.Exists(destino))
-                throw new DirectoryNotFoundException("Instalação do Pitstop não encontrada: " + destino);
-
-            // Extrai e valida a estrutura antes de esperar/parar a instalação antiga.
-            var tmp = Path.Combine(Path.GetTempPath(), "pitstop-update-payload-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(tmp);
-            try
-            {
-                ExtractPayload(tmp);
-                if (!File.Exists(Path.Combine(tmp, "app", "Pitstop.exe")))
-                    throw new InvalidDataException("Payload de atualização sem app\\Pitstop.exe.");
-
-                if (!string.IsNullOrWhiteSpace(pidTxt) && int.TryParse(pidTxt, out var pid) &&
-                    pid > 0 && pid != Environment.ProcessId)
-                {
-                    try
-                    {
-                        using var pai = Process.GetProcessById(pid);
-                        if (!pai.WaitForExit(120_000))
-                            throw new TimeoutException("O Pitstop não encerrou no tempo esperado.");
-                    }
-                    catch (ArgumentException)
-                    {
-                        // O processo já terminou.
-                    }
-                }
-
-                AguardarBloqueadoresPitstop(destino);
-                ApplyUpdatePayload(tmp, destino);
-                UpdateInstalledAppRegistration(destino);
-            }
-            finally
-            {
-                try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
-            }
-
-            if (reiniciar)
-            {
-                var appDir = Path.Combine(destino, "app");
-                var exe = Path.Combine(appDir, "Pitstop.exe");
-                if (!File.Exists(exe)) throw new FileNotFoundException("Pitstop.exe não existe após a atualização.", exe);
-                Process.Start(new ProcessStartInfo(exe)
-                {
-                    UseShellExecute = true,
-                    WorkingDirectory = appDir
-                });
-            }
-        }
-        finally
-        {
-            if (possuiMutex)
-            {
-                try { mutex.ReleaseMutex(); } catch { }
-            }
-        }
-    }
-
-    static string NomeMutexUpdate(string destino)
-    {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(destino).ToUpperInvariant()));
-        return "Pitstop.Update." + Convert.ToHexString(bytes.AsSpan(0, 12));
-    }
-
-    static void AguardarBloqueadoresPitstop(string destino)
-    {
-        string[] bloqueadores = [];
-        for (var tentativa = 0; tentativa < 20; tentativa++)
-        {
-            bloqueadores = ProcessosPitstopNaInstalacao(destino);
-            if (bloqueadores.Length == 0) return;
-            Thread.Sleep(250);
-        }
-
-        throw new IOException(
-            "Outro processo do Pitstop ainda está usando esta instalação: " +
-            string.Join(", ", bloqueadores) +
-            ". Feche-o e tente a atualização novamente.");
-    }
-
-    static string[] ProcessosPitstopNaInstalacao(string destino)
-    {
-        var lista = new List<string>();
-        foreach (var nome in new[] { "Pitstop", "pit" })
-        {
-            foreach (var processo in Process.GetProcessesByName(nome))
-            {
-                using (processo)
-                {
-                    if (processo.Id == Environment.ProcessId) continue;
-                    try
-                    {
-                        var caminho = processo.MainModule?.FileName;
-                        if (!string.IsNullOrWhiteSpace(caminho) && CaminhoDentro(caminho, destino))
-                            lista.Add($"{processo.ProcessName}.exe (PID {processo.Id})");
-                    }
-                    catch
-                    {
-                        // Processos de outro usuário/sessão podem negar acesso ao módulo.
-                    }
-                }
-            }
-        }
-        return lista.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
-
-    static bool CaminhoDentro(string caminho, string raiz)
-    {
-        var full = Path.GetFullPath(caminho).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var root = Path.GetFullPath(raiz).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ||
-               full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-               full.StartsWith(root + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    }
-
-    static void IoComRetry(Action acao, string descricao, int tentativas = 20)
-    {
-        Exception? ultima = null;
-        for (var tentativa = 1; tentativa <= tentativas; tentativa++)
-        {
-            try
-            {
-                acao();
-                return;
-            }
-            catch (IOException ex) { ultima = ex; }
-            catch (UnauthorizedAccessException ex) { ultima = ex; }
-
-            if (tentativa < tentativas) Thread.Sleep(250);
-        }
-
-        throw new IOException(
-            descricao + " falhou porque o Windows ainda está usando algum arquivo. " +
-            "Feche terminais, Explorador ou outro processo aberto dentro da pasta do Pitstop e tente novamente.",
-            ultima);
-    }
-
-    static void UpdateInstalledAppRegistration(string destino)
-    {
-        const string subKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pitstop";
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKey, writable: true);
-        if (key == null) return; // pacote portátil: não cria registro novo
-
-        var registrado = key.GetValue("InstallLocation") as string;
-        if (string.IsNullOrWhiteSpace(registrado) ||
-            !string.Equals(Path.GetFullPath(registrado).TrimEnd('\\'),
-                           Path.GetFullPath(destino).TrimEnd('\\'),
-                           StringComparison.OrdinalIgnoreCase))
-            return; // outra instalação/uma cópia portátil não altera este registro
-
-        var exe = Path.Combine(destino, "app", "Pitstop.exe");
-        var versao = FileVersionInfo.GetVersionInfo(exe).ProductVersion?.Split('+')[0] ?? "";
-        if (versao != "")
-            key.SetValue("DisplayVersion", versao, Microsoft.Win32.RegistryValueKind.String);
-        key.SetValue("DisplayIcon", exe + ",0", Microsoft.Win32.RegistryValueKind.String);
-        key.SetValue("InstallLocation", destino, Microsoft.Win32.RegistryValueKind.String);
-    }
-
-    static string? Argumento(string[] args, string nome)
-    {
-        for (var i = 0; i < args.Length - 1; i++)
-            if (args[i].Equals(nome, StringComparison.OrdinalIgnoreCase))
-                return args[i + 1];
-        return null;
-    }
-
-    static void ApplyUpdatePayload(string origem, string destino)
-    {
-        if (!File.Exists(Path.Combine(origem, "app", "Pitstop.exe")))
-            throw new InvalidDataException("Payload de atualização sem app\\Pitstop.exe.");
-
-        Directory.CreateDirectory(destino);
-
-        foreach (var nome in new[] { "app", "web", "third-party" })
-        {
-            var fonte = Path.Combine(origem, nome);
-            if (Directory.Exists(fonte)) ReplaceDirectory(fonte, Path.Combine(destino, nome));
-        }
-
-        foreach (var f in Directory.GetFiles(origem))
-        {
-            var alvo = Path.Combine(destino, Path.GetFileName(f));
-            IoComRetry(() => File.Copy(f, alvo, true), "Copiar " + Path.GetFileName(f));
-        }
-    }
-
-    static void ReplaceDirectory(string fonte, string alvo)
-    {
-        var nova = alvo + ".update-new";
-        var antiga = alvo + ".update-old";
-
-        if (Directory.Exists(nova))
-            IoComRetry(() => Directory.Delete(nova, true), "Limpar " + Path.GetFileName(nova));
-        if (Directory.Exists(antiga))
-            IoComRetry(() => Directory.Delete(antiga, true), "Limpar " + Path.GetFileName(antiga));
-
-        // A cópia é preparada antes da troca. O período em que <alvo> não existe
-        // fica limitado aos dois renames abaixo.
-        CopyDirectory(fonte, nova);
-
-        var tinhaAntiga = Directory.Exists(alvo);
-        if (tinhaAntiga)
-            IoComRetry(() => Directory.Move(alvo, antiga), "Liberar " + Path.GetFileName(alvo));
-
-        try
-        {
-            IoComRetry(() => Directory.Move(nova, alvo), "Ativar " + Path.GetFileName(alvo));
-        }
-        catch
-        {
-            try
-            {
-                if (Directory.Exists(alvo))
-                    IoComRetry(() => Directory.Delete(alvo, true), "Remover atualização incompleta", 8);
-                if (tinhaAntiga && Directory.Exists(antiga))
-                    IoComRetry(() => Directory.Move(antiga, alvo), "Restaurar versão anterior", 8);
-            }
-            catch { }
-            throw;
-        }
-
-        // A versão nova já está ativa. Resíduo antigo não deve derrubar uma
-        // atualização bem-sucedida; a próxima execução tentará limpá-lo novamente.
-        try
-        {
-            if (Directory.Exists(antiga))
-                IoComRetry(() => Directory.Delete(antiga, true), "Limpar versão anterior", 8);
-        }
-        catch { }
-    }
-
-    static void CopyDirectory(string origem, string destino)
-    {
-        Directory.CreateDirectory(destino);
-        foreach (var f in Directory.GetFiles(origem))
-        {
-            var alvo = Path.Combine(destino, Path.GetFileName(f));
-            IoComRetry(() => File.Copy(f, alvo, true), "Copiar " + Path.GetFileName(f));
-        }
-        foreach (var d in Directory.GetDirectories(origem))
-            CopyDirectory(d, Path.Combine(destino, Path.GetFileName(d)));
+        Atualizacao.Executar(destino, ExtractPayload, pidTxt, reiniciar);
     }
 
     public static async Task InstallAsync(InstallOptions o, Action<string> log, CancellationToken ct = default)
@@ -504,11 +235,8 @@ static class InstallerEngine
             log("Instalando o Pitstop...");
             await RunAsync("powershell.exe", installArgs, log, ct);
 
-            var toolArgs = new List<string>
-            {
-                "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", toolsScript,
-                "-Destino", destino
-            };
+            // Só as opções escolhidas; o comando base (-File ferramentas.ps1 -Destino ...) é montado depois.
+            var toolArgs = new List<string>();
             AddSwitch(toolArgs, "-BaixarJdk", o.DownloadJdk);
             AddSwitch(toolArgs, "-BaixarMaven", o.DownloadMaven);
             AddSwitch(toolArgs, "-BaixarNode", o.DownloadNode);
@@ -519,10 +247,16 @@ static class InstallerEngine
             if (!o.DownloadNode) AddValue(toolArgs, "-NodeHome", o.NodeHome);
             AddValue(toolArgs, "-ProjetosDir", o.ProjectsDir);
 
-            if (toolArgs.Count > 7)
+            if (toolArgs.Count > 0)
             {
                 log("Configurando ferramentas opcionais...");
-                await RunAsync("powershell.exe", toolArgs, log, ct);
+                var toolCommand = new List<string>
+                {
+                    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", toolsScript,
+                    "-Destino", destino
+                };
+                toolCommand.AddRange(toolArgs);
+                await RunAsync("powershell.exe", toolCommand, log, ct);
             }
 
             if (o.LaunchAfterInstall)
@@ -550,26 +284,12 @@ static class InstallerEngine
         a.Add(name);
         a.Add(value.Trim());
     }
+
     static void ExtractPayload(string destination)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Pitstop.Payload.zip")
             ?? throw new InvalidOperationException("Este executável não contém o payload do Pitstop.");
-        using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
-        foreach (var entry in zip.Entries)
-        {
-            var full = Path.GetFullPath(Path.Combine(destination, entry.FullName));
-            var root = Path.GetFullPath(destination) + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Caminho inválido no payload: " + entry.FullName);
-
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                Directory.CreateDirectory(full);
-                continue;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            entry.ExtractToFile(full, overwrite: true);
-        }
+        ZipSeguro.Extrair(stream, destination);
     }
 
     static async Task RunAsync(string file, IEnumerable<string> args, Action<string> log, CancellationToken ct)

@@ -25,8 +25,8 @@ public static class Maven
     public static void Validar(Perfil p)
     {
         if (string.IsNullOrEmpty(p.MavenHome)) return;
-        var mvn = Path.Combine(p.MavenHome, "bin", So.Lancador("mvn"));
-        if (!File.Exists(mvn)) throw new ErroRunner("perfil " + p.Nome + ": Maven não encontrado em " + p.MavenHome + " (falta bin/" + So.Lancador("mvn") + ")");
+        var mvn = Ferramentas.Caminho(Ferramenta.Maven, p.MavenHome)
+            ?? throw new ErroRunner("perfil " + p.Nome + ": Maven não encontrado em " + p.MavenHome + " (falta " + Ferramentas.Esperado(Ferramenta.Maven) + ")");
         So.GarantirExecutavel(mvn);
     }
 }

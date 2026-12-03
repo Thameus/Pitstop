@@ -12,6 +12,15 @@ public static class So
 {
     public static bool Windows => OperatingSystem.IsWindows();
 
+    /// <summary>
+    /// Falha esperada ao consultar um processo que pode ter saído ou não ser nosso: pid inexistente
+    /// (ArgumentException), já encerrado (InvalidOperationException), sem acesso, /proc ilegível.
+    /// </summary>
+    internal static bool FalhaDeProcesso(Exception e) =>
+        e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException
+            or UnauthorizedAccessException or NotSupportedException or FormatException or OverflowException
+            or IndexOutOfRangeException;
+
     /// <summary>Executável dentro de uma pasta bin: java -> java.exe no Windows.</summary>
     public static string Exe(string nome) => Windows ? nome + ".exe" : nome;
 
@@ -93,14 +102,14 @@ public static class So
                 var estado = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
                 return estado is not ("Z" or "X" or "x");
             }
-            catch { return false; }
+            catch (Exception e) when (FalhaDeProcesso(e)) { return false; /* sem /proc/<pid>: o processo não existe mais */ }
         }
         try
         {
             using var pr = Process.GetProcessById(pid);
             return !pr.HasExited;
         }
-        catch { return false; }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return false; /* pid inexistente ou sem acesso: não está vivo para nós */ }
     }
 
     public static long? TentarInicio(int pid)
@@ -111,7 +120,7 @@ public static class So
             using var pr = Process.GetProcessById(pid);
             return Inicio(pr);
         }
-        catch { return null; }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return null; /* saiu ou sem acesso: sem marca de início */ }
     }
 
     public static string? NomeProcesso(int pid)
@@ -122,7 +131,7 @@ public static class So
             using var pr = Process.GetProcessById(pid);
             return pr.ProcessName;
         }
-        catch { return null; }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return null; /* saiu ou sem acesso: sem nome */ }
     }
 
     /// <summary>Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz).</summary>
@@ -158,39 +167,6 @@ public static class So
         try { limpo = Path.GetFullPath(limpo); }
         catch { /* mantém o texto caso contenha caractere inválido para GetFullPath */ }
         return limpo.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    }
-
-    /// <summary>Divide linha de comando respeitando aspas duplas (formato Windows/JVM).</summary>
-    public static List<string> DividirArgumentos(string linha)
-    {
-        var args = new List<string>();
-        var atual = new StringBuilder();
-        var entreAspas = false;
-        var temToken = false;
-        for (var i = 0; i < linha.Length; i++)
-        {
-            var c = linha[i];
-            if (c == '"')
-            {
-                entreAspas = !entreAspas;
-                temToken = true;
-                continue;
-            }
-            if (char.IsWhiteSpace(c) && !entreAspas)
-            {
-                if (temToken)
-                {
-                    args.Add(atual.ToString());
-                    atual.Clear();
-                    temToken = false;
-                }
-                continue;
-            }
-            atual.Append(c);
-            temToken = true;
-        }
-        if (temToken) args.Add(atual.ToString());
-        return args;
     }
 
     public static string? ExtrairCatalinaBase(IReadOnlyList<string> args)
@@ -249,10 +225,10 @@ public static class So
                         if (baseNorm == null || !ProcessoVivo(pid)) continue;
                         lista.Add(new ProcessoTomcat(pid, TentarInicio(pid), baseNorm, NomeProcesso(pid) ?? ""));
                     }
-                    catch { /* processo saiu ou sem permissão */ }
+                    catch (Exception e) when (FalhaDeProcesso(e)) { /* processo saiu ou sem permissão */ }
                 }
             }
-            catch { }
+            catch (Exception e) when (FalhaDeProcesso(e)) { Diag.Aviso("listar processos Tomcat em /proc", e); }
             return lista;
         }
         if (Windows)
@@ -269,19 +245,19 @@ public static class So
                         {
                             var linha = LinhaComandoWindows(pid);
                             if (string.IsNullOrEmpty(linha) || !linha.Contains("-Dcatalina.base=", StringComparison.Ordinal)) continue;
-                            var args = DividirArgumentos(linha);
+                            var args = JavaApp.DividirArgs(linha);
                             if (EhComandoStopTomcat(args)) continue;
                             var baseNorm = ExtrairCatalinaBase(args);
                             if (baseNorm == null || pr.HasExited) continue;
                             long? inicio = null;
-                            try { inicio = Inicio(pr); } catch { }
+                            try { inicio = Inicio(pr); } catch (Exception e) when (FalhaDeProcesso(e)) { /* sem a hora de início: a identidade fica só no pid */ }
                             lista.Add(new ProcessoTomcat(pid, inicio, baseNorm, pr.ProcessName));
                         }
-                        catch { /* acesso negado ou processo saiu */ }
+                        catch (Exception e) when (FalhaDeProcesso(e) || e is OutOfMemoryException or SEHException) { /* acesso negado ou processo saiu (OutOfMemory: AllocHGlobal da leitura da linha de comando) */ }
                     }
                 }
             }
-            catch { }
+            catch (Exception e) when (FalhaDeProcesso(e)) { Diag.Aviso("listar processos Tomcat no Windows", e); }
         }
         return lista;
     }
@@ -345,13 +321,13 @@ public static class So
                             var alvo = File.ResolveLinkTarget(fd, false)?.Name;
                             if (alvo != null && inodes.Contains(alvo)) return pid;
                         }
-                        catch { }
+                        catch (Exception e) when (FalhaDeProcesso(e)) { /* fd fechou durante a leitura */ }
                     }
                 }
-                catch { }
+                catch (Exception e) when (FalhaDeProcesso(e)) { /* sem permissão em /proc/<pid>/fd (processo de outro usuário) */ }
             }
         }
-        catch { }
+        catch (Exception e) when (FalhaDeProcesso(e)) { Diag.Aviso("pid na porta " + porta + " (/proc)", e); }
         return null;
     }
 
@@ -362,7 +338,10 @@ public static class So
             if (PidNaTabelaTcpWindows(2 /* AF_INET */, porta, 24, 8, 20) is int v4) return v4;
             if (PidNaTabelaTcpWindows(23 /* AF_INET6 */, porta, 56, 20, 52) is int v6) return v6;
         }
-        catch { }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or SEHException or OutOfMemoryException or System.ComponentModel.Win32Exception)
+        {
+            Diag.Aviso("pid na porta " + porta + " (tabela TCP)", e);
+        }
         return null;
     }
 
@@ -451,7 +430,7 @@ public static class So
             using var pr = Process.GetProcessById(pid);
             if (!pr.HasExited) pr.Kill(entireProcessTree: true);
         }
-        catch { }
+        catch (Exception e) when (FalhaDeProcesso(e)) { /* já saiu ou sem permissão: o stop confere depois se ainda vive */ }
     }
 
     static void TaskKill(int pid, bool forcar)

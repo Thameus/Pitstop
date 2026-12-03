@@ -42,8 +42,11 @@ public static class JsonAux
         return double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d != 0 ? (int)d : null;
     }
 
-    /// <summary>JS "x !== false": só o booleano false desliga.</summary>
-    public static bool NaoFalso(JsonNode? o, string chave) =>
-        !(o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv
-          && jv.TryGetValue<bool>(out var b) && !b);
+    /// <summary>
+    /// Leitura única de booleano do JSON: só o literal true/false conta e nunca lança. Ausente, null, texto,
+    /// número ou qualquer outro valor estranho devolve o padrão do campo.
+    /// </summary>
+    public static bool Bool(JsonNode? o, string chave, bool padrao = false) =>
+        o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b)
+            ? b : padrao;
 }

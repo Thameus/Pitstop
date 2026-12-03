@@ -64,22 +64,16 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 $somas = Join-Path $dist 'SHA256SUMS.txt'
 if (Test-Path $somas) { Remove-Item $somas }
 
-# O repositório mantém scripts internos organizados em scripts/. O pacote final continua
+# Layout do pacote: definição única em scripts\release\pacote-layout.json (também embutida no Pitstop.Install.Core
+# e lida pelo smoke-package.ps1). O repositório mantém scripts internos em scripts/; o pacote final continua
 # com instaladores/desinstaladores na raiz para preservar compatibilidade.
-$raizComum = @('.env.exemplo', 'LICENCAS.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE', 'NOTICE', 'AGENTS.md', 'CLAUDE.md')
+$layout = Get-Content (Join-Path $repo 'scripts\release\pacote-layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$raizComum = @($layout.arquivosRaiz)
+$pastasRepo = @($layout.pastasDoRepositorio)
+function Arquivos-DoSo($so) { @($so.arquivos | ForEach-Object { [pscustomobject]@{ Origem = ($_.origem -replace '/', '\'); Destino = $_.destino } }) }
 $porSo = @{
-    'win-x64' = [ordered]@{
-        'instalar.cmd'                         = 'instalar.cmd'
-        'scripts\install\instalar.ps1'        = 'instalar.ps1'
-        'scripts\install\desinstalar.ps1'     = 'desinstalar.ps1'
-        'scripts\install\ferramentas.ps1'     = 'ferramentas.ps1'
-        'pit.cmd'                              = 'pit.cmd'
-    }
-    'linux-x64' = [ordered]@{
-        'scripts\install\instalar.sh'          = 'instalar.sh'
-        'scripts\install\desinstalar.sh'       = 'desinstalar.sh'
-        'pit'                                  = 'pit'
-    }
+    'win-x64'   = Arquivos-DoSo $layout.windows
+    'linux-x64' = Arquivos-DoSo $layout.linux
 }
 
 function Escapar-Mtree([string]$s) {
@@ -194,14 +188,11 @@ foreach ($rid in $Rids) {
         if ($LASTEXITCODE -ne 0) { throw 'signtool verify falhou' }
         Write-Host '   Pitstop.exe e pit.exe assinados'
     }
-    Copy-Item -Recurse (Join-Path $repo 'web') (Join-Path $dir 'web')
-    Copy-Item -Recurse (Join-Path $repo 'docs') (Join-Path $dir 'docs')
-    Copy-Item -Recurse (Join-Path $repo 'third-party') (Join-Path $dir 'third-party')
+    foreach ($pasta in $pastasRepo) { Copy-Item -Recurse (Join-Path $repo $pasta) (Join-Path $dir $pasta) }
     foreach ($f in $raizComum) { Copy-Item (Join-Path $repo $f) $dir }
-    foreach ($item in $porSo[$rid].GetEnumerator()) {
-        Copy-Item (Join-Path $repo $item.Key) (Join-Path $dir $item.Value)
+    foreach ($item in $porSo[$rid]) {
+        Copy-Item (Join-Path $repo $item.Origem) (Join-Path $dir $item.Destino)
     }
-    Copy-Item (Join-Path $repo 'LEIAME.md') (Join-Path $dir 'LEIAME.md')
     Get-ChildItem $app -Filter '*.pdb' -File | Remove-Item
 
     $saida = $null
@@ -219,7 +210,7 @@ foreach ($rid in $Rids) {
     }
     else {
         # Linux: mtree preserva modos 0755/0644 dentro do tar.xz.
-        $exec = @('app/Pitstop', 'app/pit', 'app/createdump', 'instalar.sh', 'desinstalar.sh', 'pit')
+        $exec = @($layout.linux.executaveis)
         $agora = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         $linhas = New-Object System.Collections.Generic.List[string]
         $linhas.Add('#mtree')

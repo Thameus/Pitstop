@@ -16,4 +16,7 @@
   <ItemGroup Condition="'$(PayloadPath)' != ''">
     <EmbeddedResource Include="$(PayloadPath)" LogicalName="Pitstop.Payload.zip" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Pitstop.Install.Core\Pitstop.Install.Core.csproj" />
+  </ItemGroup>
 </Project>

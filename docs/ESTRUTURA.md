@@ -10,6 +10,8 @@ Pitstop/
 │  ├─ Pitstop.Core/
 │  ├─ Pitstop.App/
 │  ├─ Pitstop.Cli/
+│  ├─ Pitstop.Install.Core/
+│  ├─ Pitstop.Updater/
 │  └─ Pitstop.Setup.Windows/
 ├─ web/
 ├─ scripts/
@@ -37,7 +39,7 @@ Pitstop/
 Contém as regras compartilhadas por desktop, web e CLI:
 
 - carregamento e validação de configuração;
-- runner e ciclo de vida dos processos;
+- runner e ciclo de vida dos processos (`Runner.cs` guarda o que é comum: reserva, `Execucao`, parada, status; o que muda por tipo de perfil está em `Estrategia*.cs`, uma classe por tipo, ligada ao registro `Tipos`);
 - Tomcat;
 - Java/Maven;
 - npm;
@@ -63,6 +65,10 @@ Aplicativo Avalonia:
 ### `Pitstop.Cli`
 
 CLI `pit` e modo `pit ui`.
+
+### `Pitstop.Install.Core`
+
+Código de instalação/atualização compartilhado por `Pitstop.Setup.Windows` e `Pitstop.Updater`: extração segura do zip, regra do destino, espera de bloqueadores, retry de IO, troca transacional das pastas do programa (`app`, `web`, `third-party`, `docs`) com rollback, mutex por instalação, registro em "Aplicativos instalados" e o layout do pacote (`scripts/release/pacote-layout.json`, embutido).
 
 ### `Pitstop.Updater`
 
@@ -95,6 +101,7 @@ No pacote final esses arquivos são copiados para a raiz para manter compatibili
 ### `scripts/release/`
 
 - `empacotar.ps1` — empacotamento real;
+- `pacote-layout.json` — definição única do layout do pacote (empacotador, smoke e `Pitstop.Install.Core`);
 - `pitstop-linux.run.sh` — stub do instalador Linux self-extracting.
 
 A raiz mantém `empacotar.ps1` apenas como wrapper compatível.

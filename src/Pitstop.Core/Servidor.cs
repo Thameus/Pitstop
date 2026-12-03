@@ -13,13 +13,26 @@ namespace Pitstop;
 /// Tela (web\ui.html) + API HTTP. Escuta só em 127.0.0.1.
 /// Proteções: Host precisa ser localhost/127.0.0.1:&lt;porta&gt; (DNS rebinding); método que não é GET exige
 /// o cabeçalho X-PIT: 1 (POST vindo de outra página), assim como todo GET que recebe caminho local
-/// (/api/pastas, /api/inspecionar, /api/projetos, /api/mains, /api/scripts); corpo limitado a 1 MB.
+/// (<see cref="GetsProtegidos"/>); a checagem é uma só, antes do roteamento; corpo limitado a 1 MB.
+/// Erros: <see cref="ErroRunner"/> = 400, arquivo/pasta inexistente = 404, qualquer outra exceção = 500.
 /// </summary>
 public sealed class Servidor(Runner runner, int porta)
 {
-    static readonly Regex RotaPerfil = new(@"^/api/p/([\w.-]+)/(log|start|debug|stop|reiniciar|build|sync|preparar|abrir|terminal|limpar)$");
+    static readonly Regex RotaPerfil = new(@"^/api/p/([\w.-]+)/(log|" + string.Join("|", CatalogoAcoes.Ids) + ")$");
     static readonly Regex RotaRenomear = new(@"^/api/p/([\w.-]+)/renomear$");
     static readonly Regex RotaRemover = new(@"^/api/p/([\w.-]+)/remover$");
+    static readonly Regex RotaPerfilUnico = new(@"^/api/p/([\w.-]+)$");
+    static readonly Regex RotaMesclar = new(@"^/api/p/([\w.-]+)/mesclar$");
+    static readonly Regex RotaDuplicar = new(@"^/api/p/([\w.-]+)/duplicar$");
+    /// <summary>
+    /// GETs de /api que recebem caminho/dado local e por isso exigem X-PIT (impede que outra origem sonde o disco).
+    /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, versao e novo (só devolvem a versão do perfis.json e um perfil-modelo, sem caminho local), status, tomcats, tipos, capacidades, ajustes e o SSE de log
+    /// (EventSource não manda cabeçalho). Todo método que não é GET exige X-PIT, em qualquer rota.
+    /// </summary>
+    static readonly HashSet<string> GetsProtegidos = new(StringComparer.Ordinal)
+    {
+        "/api/pastas", "/api/inspecionar", "/api/projetos", "/api/mains", "/api/scripts", "/api/versoes", "/api/perfil-de-projeto",
+    };
     static readonly Dictionary<string, (string Arquivo, string Tipo)> Icones = new()
     {
         ["/favicon.ico"] = ("icone.ico", "image/x-icon"),
@@ -75,6 +88,8 @@ public sealed class Servidor(Runner runner, int porta)
         if (host != "localhost:" + porta && host != "127.0.0.1:" + porta) { res.StatusCode = 403; return; }
         var url = req.Path.Value ?? "/";
         var get = HttpMethods.IsGet(req.Method);
+        // proteção X-PIT central (antes do roteamento): vale para qualquer método que não é GET e para os GETs com caminho local
+        if ((!get || GetsProtegidos.Contains(url)) && req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
         try
         {
             if (get && (url == "/" || url == "/index.html"))
@@ -103,44 +118,52 @@ public sealed class Servidor(Runner runner, int porta)
                 await res.SendFileAsync(arq);
                 return;
             }
-            if (get && url == "/api/cfg") { await Responder(res, 200, Config.Ler()); return; }
+            if (get && url == "/api/cfg")
+            {
+                // a versão também vai no cabeçalho: a tela devolve em salvar/criar/renomear/remover sem mexer no corpo
+                var cfgLida = Config.Ler();
+                res.Headers["X-Versao"] = Config.VersaoDe(cfgLida);
+                await Responder(res, 200, cfgLida);
+                return;
+            }
+            if (get && url == "/api/versao") { await Responder(res, 200, new { versao = Config.Versao() }); return; }
+            // perfil novo do tipo, com as portas livres do perfis.json atual (?tipo=<id>; vazio = Tomcat)
+            if (get && url == "/api/novo")
+            {
+                await Responder(res, 200, OperacoesPerfil.Novo(Tipos.Ler(req.Query["tipo"].ToString())));
+                return;
+            }
             if (get && url == "/api/status") { await Responder(res, 200, await runner.Status()); return; }
             if (get && url == "/api/tomcats") { await Responder(res, 200, Tomcat.Instalados()); return; }
+            if (get && url == "/api/tipos") { await Responder(res, 200, Tipos.Catalogo()); return; }
+            if (get && url == "/api/capacidades") { await Responder(res, 200, CatalogoAcoes.Capacidades()); return; }
             // Navegador local de diretórios. Apenas nomes de pastas, nunca conteúdo dos arquivos.
             // O cabeçalho personalizado impede consulta cross-origin direta pelo navegador.
             if (get && url == "/api/pastas")
             {
-                if (req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
                 await Responder(res, 200, ListarPastas(req.Query["dir"].ToString()));
                 return;
             }
             // Cadastro guiado: inspeciona a pasta indicada sem criar arquivos nem executar comandos.
             if (get && url == "/api/inspecionar")
             {
-                if (req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
                 await Responder(res, 200, InspecaoProjeto.Inspecionar(req.Query["dir"].ToString()));
                 return;
             }
             // ?dir= pasta de projetos do perfil (vazio = PROJETOS_DIR do .env)
             if (get && url == "/api/projetos")
             {
-                if (req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
                 // Repositorios adicionais: apenas os caminhos ja salvos no perfil local.
                 // A API nao aceita uma lista arbitraria de caminhos na query HTTP.
                 var perfilNome = req.Query["perfil"].ToString();
                 var cfg = Config.Ler()["perfis"] as JsonObject;
                 var salvo = Config.NomeValido(perfilNome) ? cfg?[perfilNome] as JsonObject : null;
-                IEnumerable<string> reposSalvos =
-                    (salvo?["projetos"] as JsonArray)?.Select(n => n?.ToString() ?? "") ??
-                    (salvo?["artefatos"] as JsonArray)?.OfType<JsonObject>()
-                        .Select(a => JsonAux.Txt(a, "repo") ?? "") ?? [];
-                await Responder(res, 200, Projetos.Listar(req.Query["dir"].ToString(), reposSalvos));
+                await Responder(res, 200, Projetos.Listar(req.Query["dir"].ToString(), OperacoesPerfil.ReposSalvos(salvo)));
                 return;
             }
             // seletor de classe da tela: classes com main nos fontes do módulo (?modulo=<pasta com pom.xml>)
             if (get && url == "/api/mains")
             {
-                if (req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
                 var mod = req.Query["modulo"].ToString();
                 if (mod == "" || !File.Exists(Path.Combine(mod, "pom.xml"))) { await Responder(res, 400, new { erro = "módulo sem pom.xml: " + mod }); return; }
                 await Responder(res, 200, JavaApp.ClassesMain(mod));
@@ -150,7 +173,6 @@ public sealed class Servidor(Runner runner, int porta)
             // X-PIT impede que uma página de outra origem use o navegador para sondar arquivos locais.
             if (get && url == "/api/scripts")
             {
-                if (req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
                 var nome = req.Query["perfil"].ToString();
                 if (!Config.NomeValido(nome)) throw new ErroRunner("perfil inválido");
                 var perfil = Config.LerPerfil(Config.Ler(), nome);
@@ -162,6 +184,13 @@ public sealed class Servidor(Runner runner, int porta)
             if (get && url == "/api/versoes")
             {
                 await Responder(res, 200, Pacote.Versoes(req.Query["arq"].ToString(), req.Query["ext"].ToString()));
+                return;
+            }
+            // cadastro guiado: o perfil novo que a inspeção da pasta sugere ({ nome, tipo, perfil }); não grava nada
+            if (get && url == "/api/perfil-de-projeto")
+            {
+                var inspecao = InspecaoProjeto.Inspecionar(req.Query["dir"].ToString());
+                await Responder(res, 200, new { nome = inspecao.Nome, tipo = inspecao.Tipo, perfil = OperacoesPerfil.PerfilDeProjeto(inspecao) });
                 return;
             }
             // ajustes globais (.env): campos, valores, sugestões do ambiente e se é a primeira execução
@@ -178,19 +207,56 @@ public sealed class Servidor(Runner runner, int porta)
             var m = RotaPerfil.Match(url);
             if (m.Success && get && m.Groups[2].Value == "log") { await Log(ctx, m.Groups[1].Value); return; }
 
-            if (!get && req.Headers["X-PIT"].ToString() != "1") { res.StatusCode = 403; return; }
             if (HttpMethods.IsPut(req.Method) && url == "/api/cfg")
             {
-                using var sr = new StreamReader(req.Body, Encoding.UTF8);
-                var txt = await sr.ReadToEndAsync();
-                var versao = Config.Gravar(txt.Trim() == "" ? new JsonObject() : JsonNode.Parse(txt));
+                var versao = Config.Gravar(await LerCorpo(req, vazioComoObjeto: true));
                 await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // operações de perfil (OperacoesPerfil): versao = a que a tela leu (X-Versao de GET /api/cfg); conflito = 400
+            if (HttpMethods.IsPost(req.Method) && url == "/api/validar")
+            {
+                OperacoesPerfil.Validar(Objeto(await LerCorpo(req), "perfil"));
+                await Responder(res, 200, new { ok = true });
+                return;
+            }
+            // salvar: corpo { "perfil": {...}, "versao": "..." }
+            if (HttpMethods.IsPut(req.Method) && RotaPerfilUnico.Match(url) is { Success: true } ms)
+            {
+                var corpo = await LerCorpo(req);
+                var versao = OperacoesPerfil.Salvar(ms.Groups[1].Value, Objeto(corpo, "perfil"), JsonAux.Txt(corpo, "versao"));
+                await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // mesclar (cria se não existir): corpo { "dados": {...} }
+            if (HttpMethods.IsPost(req.Method) && RotaMesclar.Match(url) is { Success: true } mm)
+            {
+                var versao = OperacoesPerfil.Mesclar(mm.Groups[1].Value, Objeto(await LerCorpo(req), "dados"));
+                await Responder(res, 200, new { ok = true, versao });
+                return;
+            }
+            // criar: corpo { "nome": "...", "perfil": {...}, "versao": "..." }
+            if (HttpMethods.IsPost(req.Method) && url == "/api/perfis")
+            {
+                var corpo = await LerCorpo(req);
+                var nome = JsonAux.Txt(corpo, "nome") ?? throw new ErroRunner("informe o nome do perfil");
+                var versao = OperacoesPerfil.Criar(nome, Objeto(corpo, "perfil"), JsonAux.Txt(corpo, "versao"));
+                await Responder(res, 200, new { ok = true, versao, nome });
+                return;
+            }
+            // duplicar: corpo { "para": "<nome novo>", "versao": "...", "perfil": {...opcional: o que a tela está editando} }
+            if (HttpMethods.IsPost(req.Method) && RotaDuplicar.Match(url) is { Success: true } md2)
+            {
+                var corpo = await LerCorpo(req);
+                var para = JsonAux.Txt(corpo, "para") ?? throw new ErroRunner("informe o nome novo");
+                var editado = (corpo as JsonObject)?["perfil"] as JsonObject;
+                var versao = OperacoesPerfil.Duplicar(md2.Groups[1].Value, para, JsonAux.Txt(corpo, "versao"), editado);
+                await Responder(res, 200, new { ok = true, versao, nome = para });
                 return;
             }
             if (HttpMethods.IsPut(req.Method) && url == "/api/ajustes")
             {
-                using var sr = new StreamReader(req.Body, Encoding.UTF8);
-                var corpo = JsonNode.Parse(await sr.ReadToEndAsync()) as JsonObject ?? new JsonObject();
+                var corpo = await LerCorpo(req) as JsonObject ?? new JsonObject();
                 Ajustes.Gravar(corpo.ToDictionary(kv => kv.Key, kv => JsonAux.Txt(corpo, kv.Key)));
                 await Responder(res, 200, new { ok = true });
                 return;
@@ -205,8 +271,7 @@ public sealed class Servidor(Runner runner, int porta)
             // renomear: corpo { "para": "<nome novo>" }
             if (HttpMethods.IsPost(req.Method) && RotaRenomear.Match(url) is { Success: true } mr)
             {
-                using var sr = new StreamReader(req.Body, Encoding.UTF8);
-                var corpo = JsonNode.Parse(await sr.ReadToEndAsync());
+                var corpo = await LerCorpo(req);
                 var para = JsonAux.Txt(corpo, "para") ?? throw new ErroRunner("informe o nome novo");
                 var versao = JsonAux.Txt(corpo, "versao") ?? throw new ErroRunner("informe a versão atual de perfis.json");
                 await Responder(res, 200, runner.Renomear(mr.Groups[1].Value, para, versao));
@@ -214,10 +279,9 @@ public sealed class Servidor(Runner runner, int porta)
             }
             if (HttpMethods.IsPost(req.Method) && RotaRemover.Match(url) is { Success: true } md)
             {
-                using var sr = new StreamReader(req.Body, Encoding.UTF8);
-                var corpo = JsonNode.Parse(await sr.ReadToEndAsync());
+                var corpo = await LerCorpo(req);
                 var versao = JsonAux.Txt(corpo, "versao") ?? throw new ErroRunner("informe a versão atual de perfis.json");
-                var apagarBase = BoolJson(corpo, "apagarBase") || BoolJson(corpo, "apagar_base");
+                var apagarBase = Opcoes.ApagarBaseHttp.Any(k => JsonAux.Bool(corpo, k));
                 await Responder(res, 200, runner.Remover(md.Groups[1].Value, versao, apagarBase));
                 return;
             }
@@ -230,8 +294,29 @@ public sealed class Servidor(Runner runner, int porta)
         }
         catch (Exception e)
         {
-            if (!res.HasStarted) await Responder(res, 400, new { erro = e.Message });
+            if (res.HasStarted) return;
+            // erro do usuário = 400; arquivo/pasta que não existe = 404; o resto é falha interna (IO, bug) = 500
+            var codigo = e switch
+            {
+                ErroRunner => 400,
+                FileNotFoundException or DirectoryNotFoundException => 404,
+                _ => 500,
+            };
+            await Responder(res, codigo, new { erro = e.Message });
         }
+    }
+
+    /// <summary>
+    /// Lê o corpo da requisição como JSON. JSON malformado vira <see cref="ErroRunner"/> (400);
+    /// corpo vazio também, exceto com <paramref name="vazioComoObjeto"/> (devolve {}).
+    /// </summary>
+    static async Task<JsonNode?> LerCorpo(HttpRequest req, bool vazioComoObjeto = false)
+    {
+        using var sr = new StreamReader(req.Body, Encoding.UTF8);
+        var txt = await sr.ReadToEndAsync();
+        if (vazioComoObjeto && txt.Trim() == "") return new JsonObject();
+        try { return JsonNode.Parse(txt); }
+        catch (System.Text.Json.JsonException e) { throw new ErroRunner("JSON inválido: " + e.Message); }
     }
 
     /// <summary>SSE do log do perfil: o fim do buffer na hora, depois lotes de 150 ms.</summary>
@@ -302,8 +387,8 @@ public sealed class Servidor(Runner runner, int porta)
         };
     }
 
-    static bool BoolJson(JsonNode? o, string chave) =>
-        o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b;
+    static JsonObject Objeto(JsonNode? corpo, string chave) =>
+        (corpo as JsonObject)?[chave] as JsonObject ?? throw new ErroRunner("informe \"" + chave + "\" (objeto JSON)");
 
     static async Task Responder(HttpResponse res, int codigo, object? corpo)
     {

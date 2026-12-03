@@ -49,7 +49,7 @@ O smoke usa uma raiz temporária e não deve alterar a configuração real do us
 Os cenários adicionais ficam em `tests/external-status-smoke.ps1` e `tests/mcp-smoke.ps1`,
 ambos com dados temporários, sem alterar os perfis do usuário.
 
-O smoke dos pacotes executa o helper integrado `Pitstop.Updater.exe` e também o modo legado `--smoke-update` do Setup. Ele valida troca de arquivos, detecção de bloqueadores e preservação de `.env` e `config/perfis.json`.
+O smoke dos pacotes executa o helper integrado `Pitstop.Updater.exe` e também o modo legado `--smoke-update` do Setup. Ele valida troca de arquivos, detecção de bloqueadores, rollback e preservação de `.env` e `config/perfis.json`. Também aplica `Pitstop-Setup.exe --update` e `Pitstop.Updater.exe` sobre instalações temporárias idênticas e exige árvores idênticas (inclusive `docs/`): os dois usam a mesma troca transacional de `src/Pitstop.Install.Core`.
 
 ## Empacotamento
 
@@ -62,6 +62,8 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 Implementação:
 
 `scripts/release/empacotar.ps1`
+
+O layout do pacote (pastas do programa, arquivos da raiz, scripts de cada sistema, arquivos obrigatórios/proibidos e executáveis do Linux) tem uma única definição: `scripts/release/pacote-layout.json`. Ela é lida pelo `empacotar.ps1`, pelo `tests/smoke-package.ps1` e embutida em `src/Pitstop.Install.Core` (usada pelo Setup e pelo Updater e pelos `Smoke*` do Setup). Para incluir/renomear um arquivo do pacote, edite só esse JSON.
 
 O empacotador:
 

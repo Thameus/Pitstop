@@ -19,6 +19,8 @@ $oldBrowser = $env:RUNNER_ABRIR_NAVEGADOR
 try {
     New-Item -ItemType Directory -Force $tmp | Out-Null
     Copy-Item -Recurse (Join-Path $repo 'web') (Join-Path $tmp 'web')
+    # #88: o stop do Comando segue STOP_TIMEOUT_SEG; o cenário de reinício foi escrito com os 5 s de antes
+    Set-Content -Path (Join-Path $tmp '.env') -Value 'STOP_TIMEOUT_SEG=5' -Encoding utf8
 
     $env:PIT_RAIZ = $tmp
     $env:PIT_SEM_AUTOSTART = '1'

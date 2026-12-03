@@ -10,9 +10,6 @@ using Avalonia.Threading;
 
 namespace Pitstop.App;
 
-/// <summary>Estado do perfil para a tela (mesma regra do estadoDe da web/ui.html).</summary>
-sealed record Estado(string K, string Txt, string Pill, bool Rodando = false, bool Build = false, bool Reinicio = false);
-
 /// <summary>
 /// Janela do Pitstop: lateral de perfis, cabeçalho com estado e ações, números, abas (Log + as do tipo) e painéis.
 /// Mesma função e visual da web/ui.html (design visual do Pitstop), chamando o Runner direto. Fechar no X só esconde: quem
@@ -26,6 +23,8 @@ sealed partial class Janela : Window
     bool deVez;
 
     JsonObject cfg = new();
+    /// <summary>Versão do perfis.json que esta janela leu (devolvida ao salvar, criar, renomear e remover).</summary>
+    string versao = "";
     string atual = "";
     bool sujo, preenchendo, ocupado;
     List<StatusPerfil> status = [];
@@ -48,6 +47,7 @@ sealed partial class Janela : Window
     readonly TextBlock tipoTxt = Ui.Txt("", 13, "Mut");
     readonly TextBlock alvoTxt = Ui.Txt("", 12, "Mut", mono: true);
     readonly Button salvarBtn, iniciarBtn, depurarBtn, pararBtn, reiniciarBtn, buildBtn, syncBtn, abrirBtn, terminalBtn, maisBtn;
+    readonly Dictionary<string, Button> botoes;
     readonly TextBlock pararTxt = new() { Text = "Parar", VerticalAlignment = VerticalAlignment.Center };
     readonly UniformGrid stats = new() { Columns = 4, Rows = 1 };
     readonly StackPanel abas = new() { Orientation = Orientation.Horizontal };
@@ -56,6 +56,8 @@ sealed partial class Janela : Window
     string abaAtual = "log";
     Control corpo = null!;
     Control vazio = null!;
+    Control invalido = null!;
+    TextBlock invalidoTxt = null!;
 
     // avisos e véu do diálogo
     readonly Border toast = new()
@@ -94,20 +96,24 @@ sealed partial class Janela : Window
         salvarBtn.IsVisible = false;
         salvarBtn.Res(Button.BorderBrushProperty, "Acc").Res(Button.ForegroundProperty, "AccTxt");
         salvarBtn.Click += (_, _) => SalvarComAviso();
-        iniciarBtn = Ui.Btn("Iniciar", "pri", "play", "AccFg");
-        depurarBtn = Ui.Btn("Depurar", "", "debug");
+        iniciarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Start)!.Rotulo, "pri", "play", "AccFg");
+        depurarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Debug)!.Rotulo, "", "debug");
         pararBtn = Ui.Btn("", "pri");
         pararBtn.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Icones.Criar("stop", 16, "AccFg"), pararTxt } };
-        reiniciarBtn = Ui.Btn("Reiniciar", "", "reiniciar").Dica("Parar e iniciar novamente no mesmo modo");
-        buildBtn = Ui.Btn("Build", "", "build").Dica("Compilar e atualizar os artefatos");
-        syncBtn = Ui.Btn("Sync", "", "sync").Dica("Sincronizar arquivos alterados com o Tomcat");
-        abrirBtn = Ui.BtnIco("abrir", "Abrir no navegador");
+        reiniciarBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Reiniciar)!.Rotulo, "", "reiniciar").Dica("Parar e iniciar novamente no mesmo modo");
+        buildBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Build)!.Rotulo, "", "build").Dica("Compilar e atualizar os artefatos");
+        syncBtn = Ui.Btn(CatalogoAcoes.Obter(AcaoPerfil.Sync)!.Rotulo, "", "sync").Dica("Sincronizar arquivos alterados com o Tomcat");
+        abrirBtn = Ui.BtnIco("abrir", CatalogoAcoes.Obter(AcaoPerfil.Abrir)!.Rotulo);
         terminalBtn = Ui.BtnIco("terminal", "Abrir terminal na pasta deste perfil");
         maisBtn = Ui.BtnIco("mais", "Mais ações", "fantasma", 18);
         maisBtn.Click += (_, _) => MenuMais();
-        foreach (var (b, a) in new[] { (iniciarBtn, "start"), (depurarBtn, "debug"), (pararBtn, "stop"), (reiniciarBtn, "reiniciar"),
-                                       (buildBtn, "build"), (syncBtn, "sync"), (abrirBtn, "abrir"), (terminalBtn, "terminal") })
-            b.Click += (_, _) => Executar(a);
+        // botão de cada ação do catálogo (CatalogoAcoes); quem aparece e quando vem de lá (PintarCabecalho)
+        botoes = new()
+        {
+            [AcaoPerfil.Start] = iniciarBtn, [AcaoPerfil.Debug] = depurarBtn, [AcaoPerfil.Stop] = pararBtn, [AcaoPerfil.Reiniciar] = reiniciarBtn,
+            [AcaoPerfil.Build] = buildBtn, [AcaoPerfil.Sync] = syncBtn, [AcaoPerfil.Abrir] = abrirBtn, [AcaoPerfil.Terminal] = terminalBtn,
+        };
+        foreach (var (a, b) in botoes) b.Click += (_, _) => Executar(a);
 
         Content = Montar();
         MontarPaineis();
@@ -132,7 +138,8 @@ sealed partial class Janela : Window
         principal.Children.Add(MontarLado());
         corpo = MontarCorpo();
         vazio = MontarVazio();
-        var direita = new Grid { Children = { corpo, vazio } };
+        invalido = MontarInvalido();
+        var direita = new Grid { Children = { corpo, vazio, invalido } };
         Grid.SetColumn(direita, 1);
         principal.Children.Add(direita);
         raiz.Children.Add(principal);
@@ -249,6 +256,23 @@ sealed partial class Janela : Window
         return dock;
     }
 
+    /// <summary>Perfil de tipo inválido: só a mensagem e a exclusão, sem abrir o editor de nenhum tipo.</summary>
+    Control MontarInvalido()
+    {
+        invalidoTxt = Ui.Paragrafo("", 14);
+        var excluir = new Button { Content = "Excluir perfil", HorizontalAlignment = HorizontalAlignment.Left };
+        excluir.Classes.Add("b");
+        excluir.Click += (_, _) => _ = Excluir();
+        var sp = new StackPanel { MaxWidth = 720, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(40) };
+        sp.Children.Add(new TextBlock { Text = "Perfil inválido", FontSize = 28, FontWeight = FontWeight.SemiBold }.Res(TextBlock.ForegroundProperty, "Fg"));
+        sp.Children.Add(invalidoTxt);
+        sp.Children.Add(Ui.Paragrafo("Corrija o tipo no perfis.json ou exclua o perfil aqui (a versão anterior fica em perfis.json.bak).", 12));
+        sp.Children.Add(excluir);
+        var host = new Grid { IsVisible = false };
+        host.Children.Add(sp);
+        return host;
+    }
+
     /// <summary>Sem perfis (primeira vez): cartões grandes com os tipos, no lugar do corpo.</summary>
     Control MontarVazio()
     {
@@ -257,17 +281,17 @@ sealed partial class Janela : Window
         sp.Children.Add(Ui.Paragrafo("Um perfil é uma coisa que o Pitstop sobe e para: um Tomcat com os wars dos seus projetos, uma aplicação Java " +
                                      "com main, um pacote pronto, um script npm ou um comando personalizado. Cada tipo pede só os caminhos de que precisa.", 14));
         var grade = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
-        foreach (var (tipo, icone, nome, desc, _) in Tipos)
+        foreach (var info in Tipos.Todos)
         {
             var linha = new StackPanel { Spacing = 12 };
-            linha.Children.Add(Ui.IconeTipo(icone, false, 40).Also(b => b.HorizontalAlignment = HorizontalAlignment.Left));
-            linha.Children.Add(Ui.Txt(nome, 15, "Fg", FontWeight.SemiBold));
-            linha.Children.Add(Ui.Paragrafo(desc, 12));
+            linha.Children.Add(Ui.IconeTipo(info.Icone, false, 40).Also(b => b.HorizontalAlignment = HorizontalAlignment.Left));
+            linha.Children.Add(Ui.Txt(info.Nome, 15, "Fg", FontWeight.SemiBold));
+            linha.Children.Add(Ui.Paragrafo(info.Descricao, 12));
             var b = new Button { Content = linha, Width = 220, MinHeight = 156, Margin = new Thickness(0, 0, 12, 12), Padding = new Thickness(18),
                 HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Top };
             b.Classes.Add("b");
             b.CornerRadius = new CornerRadius(14);
-            var t = tipo;
+            var t = info.Tipo;
             b.Click += (_, _) => _ = Criar(NovoPerfil(t));
             grade.Children.Add(b);
         }
@@ -301,26 +325,16 @@ sealed partial class Janela : Window
         paineis.Children.Add(painel);
     }
 
-    static readonly Dictionary<string, string[]> AbasDoTipo = new()
-    {
-        ["tomcat"] = ["log", "artefatos", "servidor"],
-        ["war"] = ["log", "wars", "servidor"],
-        ["java"] = ["log", "app"],
-        ["zip"] = ["log", "zip"],
-        ["npm"] = ["log", "npm"],
-        ["comando"] = ["log", "comando"],
-    };
-
     /// <summary>Abas do tipo do perfil atual, na ordem; a escolhida fica lembrada.</summary>
     void PintarAbas()
     {
         abas.Children.Clear();
-        foreach (var id in AbasDoTipo[TipoAtual]) abas.Children.Add(abasPorId[id].Aba);
+        foreach (var id in TipoAtual.Info().Abas) abas.Children.Add(abasPorId[id].Aba);
     }
 
     void EscolherAba(string id)
     {
-        if (!AbasDoTipo[TipoAtual].Contains(id)) id = "log";
+        if (!TipoAtual.Info().Abas.Contains(id)) id = "log";
         abaAtual = id;
         foreach (var (k, (aba, painel)) in abasPorId)
         {
@@ -432,35 +446,6 @@ sealed partial class Janela : Window
 
     static string ComRam(string ram) => ram.Length == 0 ? "" : " · " + ram;
 
-    static Estado EstadoDe(StatusPerfil? st)
-    {
-        if (st == null) return new("parado", "parado", "Parado");
-        if (st.Execucao is { } e)
-        {
-            if (e.Falha) return new("erro", "falha", "Falha · " + e.LinhaFalha, Rodando: true);
-            if (e.Tipo == "externo") return e.Pronto == null
-                ? new("ocupado", "subindo", "Iniciando externamente…", Rodando: true)
-                : new("externo", "no ar", "No ar · iniciado pelo terminal ou outra instância", Rodando: true);
-            if (e.Tipo == "reinicio") return new("ocupado", "reiniciando", "Reiniciando…", Rodando: true, Reinicio: true);
-            if (e.Tipo == "build") return new("ocupado", "build", "Build em andamento · " + Dur(Agora.Ms - e.Desde), Build: true);
-            if (e.Pronto == null) return new("ocupado", "subindo", e.Tipo == "debug" ? "Subindo em debug…" : "Subindo…", Rodando: true);
-            return e.Tipo == "debug"
-                ? new("debug", "debug", "Debug · porta " + st.PortaDebug, Rodando: true)
-                : new("noar", "no ar", "No ar · subiu em " + Dur(e.Pronto.Value - e.Desde), Rodando: true);
-        }
-        if (st.EmUso)
-        {
-            if (st.Tipo is "java" or "comando")
-                return new("externo", "externo", "Executando externamente", Rodando: true);
-            return new("portaocupada", "porta ocupada", "Porta " + st.Porta + " ocupada por outro processo", Rodando: true);
-        }
-        var u = st.Ultimo;
-        if (u?.Falha == true) return new("erro", "falha", "Falha · " + u.LinhaFalha);
-        if (u != null && u.Tipo != "build" && u.Parado == false) return new("erro", "caiu", "Caiu · código " + u.Codigo);
-        var motivo = u?.Motivo == "auto-duracao" ? " · auto-parado após duração" : "";
-        return new("parado", "parado", u is { Tipo: "build", Ok: false } && u.Cancelado != true ? "Parado · último build falhou" : "Parado" + motivo);
-    }
-
     async void AtualizarStatus()
     {
         PintarRodape();
@@ -473,7 +458,7 @@ sealed partial class Janela : Window
             PintarCabecalho();
             PintarStatusPaineis();
         }
-        catch (Exception) { /* perfis.json inválido: o erro aparece ao salvar/recarregar */ }
+        catch (Exception e) { Diag.Aviso("atualizar status da janela", e); }   // perfis.json inválido também cai aqui: o erro aparece ao salvar/recarregar; async void não pode lançar
         finally { consultando = false; }
     }
 

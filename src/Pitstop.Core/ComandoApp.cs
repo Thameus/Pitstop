@@ -6,7 +6,6 @@ namespace Pitstop;
 /// <summary>Executor genérico do perfil "comando": shell, script temporário, ambiente e validação.</summary>
 public static class ComandoApp
 {
-    public const int StopTimeoutSeg = 5;
     public const int ProntoTimeoutSeg = 60;
 
     public sealed record Preparado(ProcessStartInfo Info, string Script, string ProcessoShell);
@@ -194,7 +193,10 @@ public static class ComandoApp
                     var f = Path.Combine(dir.Trim().Trim('"'), nome);
                     if (File.Exists(f)) return Path.GetFullPath(f);
                 }
-                catch { }
+                catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
+                {
+                    // entrada inválida ou ilegível do PATH (aspas, caractere proibido): a busca segue pelas outras
+                }
             }
         return null;
     }
@@ -251,7 +253,8 @@ public static class ComandoApp
 
     public static void ApagarScript(string caminho)
     {
-        try { if (File.Exists(caminho)) File.Delete(caminho); } catch { }
+        try { if (File.Exists(caminho)) File.Delete(caminho); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("script temporário não apagado: " + caminho, e); }
     }
 
     public static void AbrirTerminal(Perfil p) => Proc.AbrirTerminal(p.Pasta);
@@ -318,7 +321,8 @@ public sealed class LogArquivoComando : IDisposable
     public void Dispose()
     {
         lock (trava) writer.Dispose();
-        try { Rotacionar(Path.GetDirectoryName(Caminho)!, MaxArquivos); } catch { }
+        try { Rotacionar(Path.GetDirectoryName(Caminho)!, MaxArquivos); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("rotação dos logs do comando", e); }
     }
 
     public static string Diretorio(Perfil p) => Path.Combine(p.Cache, "logs");
@@ -332,28 +336,7 @@ public sealed class LogArquivoComando : IDisposable
 
     public static IEnumerable<string> LerUltimo(Perfil p, int maxLinhas = 1500)
     {
-        var arq = Arquivos(p).FirstOrDefault();
-        if (arq == null) return [];
-        return LerUltimasLinhas(arq, maxLinhas);
-    }
-
-    /// <summary>Lê as últimas linhas de um arquivo de log mesmo enquanto outro processo grava nele (Windows/Linux).</summary>
-    public static string[] LerUltimasLinhas(string caminho, int maxLinhas = 1500)
-    {
-        try
-        {
-            if (!File.Exists(caminho)) return [];
-            using var fs = new FileStream(caminho, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-            var fila = new Queue<string>(Math.Min(maxLinhas, 1024));
-            while (sr.ReadLine() is { } linha)
-            {
-                if (fila.Count >= maxLinhas) fila.Dequeue();
-                fila.Enqueue(linha);
-            }
-            return fila.ToArray();
-        }
-        catch { return []; }
+        return Diag.LerFim(Arquivos(p).FirstOrDefault(), maxLinhas);
     }
 
     static void Rotacionar(string dir, int manter)
@@ -362,6 +345,7 @@ public sealed class LogArquivoComando : IDisposable
         var arquivos = Directory.GetFiles(dir, "*.log")
             .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
         foreach (var velho in arquivos.Skip(Math.Max(0, manter)))
-            try { File.Delete(velho); } catch { }
+            try { File.Delete(velho); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("log antigo não apagado: " + velho, e); }
     }
 }

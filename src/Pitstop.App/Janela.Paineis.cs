@@ -175,7 +175,7 @@ sealed partial class Janela
                     Header = "Portas avançadas",
                     Content = Ui.Grade(4,
                         Ui.Campo("Debug (JPDA)", F(fServ, "portaDebug")),
-                        Ui.Campo("Shutdown", F(fServ, "portaShutdown", "HTTP − 75")),
+                        Ui.Campo("Shutdown", F(fServ, "portaShutdown", "HTTP − " + TipoPerfil.Tomcat.Info().ShutdownDelta)),
                         Ui.Campo("JMX", F(fServ, "portaJmx", "desligado")),
                         Ui.Campo("AJP", F(fServ, "portaAjp", "desligado"))),
                 }),
@@ -215,7 +215,7 @@ sealed partial class Janela
                 Ui.Campo("VM args", F(fApp, "vmArgs", "ex.: -Xms256m -Xmx512m")),
                 Ui.Campo("Argumentos do programa", F(fApp, "args")),
                 Ui.Grade(2,
-                    Ui.Campo("Debug (JDWP)", F(fApp, "portaDebug", "5006")),
+                    Ui.Campo("Debug (JDWP)", F(fApp, "portaDebug", TipoPerfil.Java.Info().PortaDebug.ToString()!)),
                     Ui.Campo("PATH adicional (bibliotecas nativas; relativo ao módulo; separar por ;)", F(fApp, "pathExtra"))),
                 Ui.Campo("Pronto quando o log corresponder (regex; vazio = 3 s depois de iniciar)", F(fApp, "prontoLog")),
                 Ui.Campo("Falha quando o log contiver (texto literal)", F(fApp, "falhaLog")),
@@ -243,7 +243,7 @@ sealed partial class Janela
                 Ui.Campo("VM args", F(fZip, "vmArgs", "ex.: -Xms256m -Xmx512m")),
                 Ui.Campo("Argumentos do programa", F(fZip, "args")),
                 Ui.Grade(2,
-                    Ui.Campo("Debug (JDWP)", F(fZip, "portaDebug", "5006")),
+                    Ui.Campo("Debug (JDWP)", F(fZip, "portaDebug", TipoPerfil.Zip.Info().PortaDebug.ToString()!)),
                     Ui.Campo("PATH adicional (relativo à pasta de trabalho; separar por ;)", F(fZip, "pathExtra"))),
                 Ui.Campo("Pronto quando o log corresponder (regex; vazio = 3 s depois de iniciar)", F(fZip, "prontoLog")),
                 Ui.Campo("Falha quando o log contiver (texto literal)", F(fZip, "falhaLog")),
@@ -255,7 +255,7 @@ sealed partial class Janela
         var pasta = F(fNpm, "pasta", "pasta com o package.json");
         pasta.LostFocus += (_, _) => AtualizarNpm();
         pasta.TextChanged += (_, _) => { if (!pasta.IsFocused) AtualizarNpm(); };
-        var script = F(fNpm, "script", "start");
+        var script = F(fNpm, "script", TipoPerfil.Npm.Info().Script!);
         script.TextChanged += (_, _) => PintarLinhaNpm();
         var args = F(fNpm, "args", "ex.: --port 4201");
         args.TextChanged += (_, _) => PintarLinhaNpm();
@@ -274,7 +274,7 @@ sealed partial class Janela
                 npmLinha),
             Ui.Bloco("Servidor", null, null,
                 Ui.Grade(2,
-                    Ui.Campo("Porta HTTP (a que o script abre)", F(fNpm, "porta", "4200")),
+                    Ui.Campo("Porta HTTP (a que o script abre)", F(fNpm, "porta", TipoPerfil.Npm.Info().Porta.ToString()!)),
                     Ui.Campo("URL do perfil", F(fNpm, "url"))),
                  Ui.Campo("Pronto quando o log corresponder (regex)", F(fNpm, "prontoLog", "vazio = Compiled successfully (Angular/webpack), ready in (Vite)")),
                  Ui.Campo("Falha quando o log contiver (texto literal)", F(fNpm, "falhaLog")),
@@ -343,52 +343,50 @@ sealed partial class Janela
             EscolherAba(prefs.Aba ?? "log");
             switch (tipo)
             {
-                case "zip":
+                case TipoPerfil.Zip:
                     Encher(fZip, p);
                     fZip["javaHome"].PlaceholderText = PadraoJava;
                     AtualizarZipInfo();
                     break;
-                case "war":
+                case TipoPerfil.War:
                     Encher(fServ, p);
                     PlaceholdersServidor();
                     PintarWars(p["artefatos"] as JsonArray);
                     break;
-                case "npm":
+                case TipoPerfil.Npm:
                     Encher(fNpm, p);
-                    fNpm["url"].PlaceholderText = "http://localhost:" + (JsonAux.Num(p, "porta") ?? 4200) + "/";
+                    fNpm["url"].PlaceholderText = "http://localhost:" + tipo.Info().PortaOu(JsonAux.Num(p, "porta")) + "/";
                     scriptsDe = null;
                     AtualizarNpm();
                     break;
-                case "java":
+                case TipoPerfil.Java:
                     Encher(fApp, p);
-                    compilarAntes.IsChecked = JsonAux.NaoFalso(p, "compilarAntes");
+                    compilarAntes.IsChecked = JsonAux.Bool(p, "compilarAntes", true);
                     fApp["javaHome"].PlaceholderText = PadraoJava;
                     fApp["javaHomeBuild"].PlaceholderText = PadraoJava;
                     fApp["mavenHome"].PlaceholderText = PadraoMaven;
                     fApp["trabalho"].PlaceholderText = "vazio = " + (JsonAux.Txt(p, "modulo") ?? "pasta do módulo");
                     AtualizarMains();
                     break;
-                case "comando":
+                case TipoPerfil.Comando:
                     Encher(fComando, p);
                     fComando["pasta"].PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "HOME do usuário");
-                    comandoAbrirPronto.IsChecked = p["abrirNavegadorPronto"]?.GetValue<bool>() == true;
-                    comandoAutoIniciar.IsChecked = p["autoIniciar"]?.GetValue<bool>() == true;
+                    comandoAbrirPronto.IsChecked = JsonAux.Bool(p, "abrirNavegadorPronto");
+                    comandoAutoIniciar.IsChecked = JsonAux.Bool(p, "autoIniciar");
                     break;
                 default:
                     Encher(fServ, p);
                     PlaceholdersServidor();
                     projetosDir.Text = JsonAux.Txt(p, "projetosDir") ?? "";
                     novoProjetoDir.Text = "";
-                    prepararTomcat.IsChecked = p["prepararAoIniciar"]?.GetValue<bool>() == true;
-                    syncTomcatAuto.IsChecked = p["syncAutomatico"]?.GetValue<bool>() == true;
-                    diretoTomcat.IsChecked = p["publicacaoDireta"]?.GetValue<bool>() == true;
-                    reloadTomcat.IsChecked = p["reloadAutomatico"]?.GetValue<bool>() == true;
+                    prepararTomcat.IsChecked = JsonAux.Bool(p, "prepararAoIniciar");
+                    syncTomcatAuto.IsChecked = JsonAux.Bool(p, "syncAutomatico");
+                    diretoTomcat.IsChecked = JsonAux.Bool(p, "publicacaoDireta");
+                    reloadTomcat.IsChecked = JsonAux.Bool(p, "reloadAutomatico");
                     projetosDir.PlaceholderText = "vazio = " + (JsonAux.Txt(cfg, "projetosDir") ?? "defina em Ajustes");
                     DepoisDeSalvar(p);
-                    // perfil antigo sem "projetos": deduz pelos artefatos
-                    var repos = p["projetos"] is JsonArray pj
-                        ? pj.Select(x => x?.GetValue<string>() ?? "")
-                        : (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Select(a => JsonAux.Txt(a, "repo") ?? "");
+                    // perfil de formato antigo (sem "projetos") já chega migrado do Config.Ler
+                    var repos = (p["projetos"] as JsonArray ?? new JsonArray()).Select(x => x?.GetValue<string>() ?? "");
                     selProj = new HashSet<string>(repos.Where(r => r != ""), StringComparer.OrdinalIgnoreCase);
                     // outro perfil pode apontar outra pasta de projetos: procura de novo antes de pintar
                     if ((projetosDir.Text ?? "").Trim() != descobertosDe) Redescobrir(false);
@@ -411,7 +409,7 @@ sealed partial class Janela
     /// <summary>Artefatos gravados do perfil Tomcat, por repo|módulo (os cartões usam o gravado sobre o descoberto).</summary>
     void DepoisDeSalvar(JsonObject p)
     {
-        if (TipoDe(p) != "tomcat") return;
+        if (TipoDe(p) != TipoPerfil.Tomcat) return;
         artsPerfil = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
             .GroupBy(a => Chave(JsonAux.Txt(a, "repo") ?? "", JsonAux.Txt(a, "modulo")))
             .ToDictionary(g => g.Key, g => g.Last());
@@ -438,12 +436,12 @@ sealed partial class Janela
         }
         switch (tipo)
         {
-            case "zip":
-                p["tipo"] = "zip";
+            case TipoPerfil.Zip:
+                p["tipo"] = TipoPerfil.Zip.Id();
                 Campos(fZip);
                 break;
-            case "war":
-                p["tipo"] = "war";
+            case TipoPerfil.War:
+                p["tipo"] = TipoPerfil.War.Id();
                 Campos(fServ);
                 var ws = new JsonArray();
                 foreach (var c in cartoesWar)
@@ -454,17 +452,17 @@ sealed partial class Janela
                 }
                 p["artefatos"] = ws;
                 break;
-            case "npm":
-                p["tipo"] = "npm";
+            case TipoPerfil.Npm:
+                p["tipo"] = TipoPerfil.Npm.Id();
                 Campos(fNpm);
                 break;
-            case "java":
-                p["tipo"] = "java";
+            case TipoPerfil.Java:
+                p["tipo"] = TipoPerfil.Java.Id();
                 Campos(fApp);
                 p["compilarAntes"] = compilarAntes.IsChecked == true;
                 break;
-            case "comando":
-                p["tipo"] = "comando";
+            case TipoPerfil.Comando:
+                p["tipo"] = TipoPerfil.Comando.Id();
                 Campos(fComando);
                 p["abrirNavegadorPronto"] = comandoAbrirPronto.IsChecked == true;
                 p["autoIniciar"] = comandoAutoIniciar.IsChecked == true;
@@ -493,45 +491,12 @@ sealed partial class Janela
         return p;
     }
 
-    static void Validar(JsonObject p)
-    {
-        if (JsonAux.Num(p, "autoPararAposSeg") is int autoParar && autoParar <= 0)
-            throw new ErroRunner("auto-parada precisa ser maior que zero");
-        switch (TipoDe(p))
-        {
-            case "java":
-                if (JsonAux.Txt(p, "mainClass") == null) throw new ErroRunner("informe a classe main");
-                if (JsonAux.Txt(p, "modulo") == null) throw new ErroRunner("informe o módulo Maven da aplicação");
-                return;
-            case "npm":
-                if (JsonAux.Txt(p, "pasta") == null) throw new ErroRunner("informe a pasta do package.json");
-                if (JsonAux.Txt(p, "script") == null) throw new ErroRunner("informe o script do package.json");
-                return;
-            case "zip":
-                if (JsonAux.Txt(p, "pacote") == null) throw new ErroRunner("informe o pacote (.zip ou .jar)");
-                return;
-            case "comando":
-                if (JsonAux.Txt(p, "comando") == null) throw new ErroRunner("informe o comando");
-                if (JsonAux.Num(p, "porta") is int cp && cp is < 1 or > 65535) throw new ErroRunner("porta precisa estar entre 1 e 65535");
-                if (JsonAux.Num(p, "timeoutExecucaoSeg") is int ct && ct <= 0) throw new ErroRunner("tempo limite precisa ser maior que zero");
-                return;
-        }
-        var portas = Numericos.Select(k => JsonAux.Num(p, k)).OfType<int>().ToList();
-        if (portas.Distinct().Count() != portas.Count) throw new ErroRunner("portas repetidas no perfil");
-        var arts = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
-        if (TipoDe(p) == "war" && arts.Any(a => JsonAux.Txt(a, "war") == null)) throw new ErroRunner("war sem arquivo (aba Pacotes)");
-        // war sem contexto = nome do arquivo (app.war -> /app), igual ao runner
-        var ctx = arts.Where(a => JsonAux.NaoFalso(a, "ativo"))
-            .Select(a => (JsonAux.Txt(a, "contexto") ?? (JsonAux.Txt(a, "war") is { } w ? "/" + Path.GetFileNameWithoutExtension(w) : "")).Trim('/').Replace('/', '#')).ToList();
-        if (ctx.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ctx.Count) throw new ErroRunner("dois artefatos marcados com o mesmo contexto");
-    }
-
     // ---------------------------------------------------------------- projetos e artefatos (Tomcat)
 
     async void Redescobrir(bool lembrar, string? ok = null)
     {
         if (lembrar) LembrarArtefatos();
-        var dir = TipoAtual == "tomcat" ? (projetosDir.Text ?? "").Trim() : "";
+        var dir = TipoAtual == TipoPerfil.Tomcat ? (projetosDir.Text ?? "").Trim() : "";
         var perfil = atual;
         try
         {
@@ -605,7 +570,7 @@ sealed partial class Janela
         var c = new CartaoArt { Repo = d.Repo, Modulo = d.Modulo };
         var fixo = JsonAux.Txt(salvo, "docBase");
         var nome = d.Modulo != "" ? d.Modulo : p.Nome;
-        c.Ativo = Ui.Chk("", salvo != null && JsonAux.NaoFalso(salvo, "ativo"));
+        c.Ativo = Ui.Chk("", salvo != null && JsonAux.Bool(salvo, "ativo", true));
         c.Ctx = Ui.Inp("/contexto", 36);
         c.Ctx.Width = 180;
         c.Ctx.Text = JsonAux.Txt(salvo, "contexto") ?? d.Contexto;
@@ -707,7 +672,7 @@ sealed partial class Janela
         cartoesWar.Clear();
         var l = (arts ?? new JsonArray()).OfType<JsonObject>().ToList();
         if (l.Count == 0) { warsBox.Children.Add(Vazio("Nenhum war. Use Adicionar war.")); return; }
-        foreach (var a in l) NovoCartaoWar(JsonAux.NaoFalso(a, "ativo"), JsonAux.Txt(a, "war") ?? "", JsonAux.Txt(a, "contexto") ?? "");
+        foreach (var a in l) NovoCartaoWar(JsonAux.Bool(a, "ativo", true), JsonAux.Txt(a, "war") ?? "", JsonAux.Txt(a, "contexto") ?? "");
     }
 
     void NovoCartaoWar(bool ativo, string war, string contexto)
@@ -852,7 +817,7 @@ sealed partial class Janela
     /// <summary>O que vai rodar, com o comando do script por baixo (ex.: npm run start → ng serve).</summary>
     void PintarLinhaNpm()
     {
-        var sc = (fNpm["script"].Text ?? "").Trim() is { Length: > 0 } s ? s : "start";
+        var sc = (fNpm["script"].Text ?? "").Trim() is { Length: > 0 } s ? s : TipoPerfil.Npm.Info().Script!;
         var args = (fNpm["args"].Text ?? "").Trim();
         var achado = scripts.FirstOrDefault(x => x.Nome == sc);
         var temPasta = !string.IsNullOrEmpty(scriptsDe);
@@ -867,8 +832,8 @@ sealed partial class Janela
     void PintarStatusPaineis()
     {
         var st = StatusAtual;
-        if (st == null || st.Tipo != "tomcat") return;
-        if (TipoAtual == "war")
+        if (st == null || st.Erro != null || !st.Info.EhTomcat) return;
+        if (TipoAtual == TipoPerfil.War)
         {
             foreach (var c in cartoesWar)
             {

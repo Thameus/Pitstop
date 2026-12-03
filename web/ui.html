@@ -196,6 +196,11 @@ details summary{cursor:pointer;font-size:12px;color:var(--mut);width:max-content
 /* aviso */
 #msg{position:fixed;right:24px;bottom:24px;z-index:9;max-width:520px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--surf);box-shadow:var(--sombra);font-size:14px;display:flex;align-items:center;gap:10px}
 #msg:empty{display:none}
+body.invalido .corpo{display:none}
+#invalidoBox[hidden]{display:none}
+#invalidoBox{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:680px;margin:0 auto;padding:40px;gap:12px}
+#invalidoBox h1{font-size:28px;letter-spacing:-.02em;margin:0}
+#invalidoBox p{color:var(--mut);line-height:1.6;margin:0}
 #vazio{flex:1;display:flex;flex-direction:column;justify-content:center;max-width:680px;margin:0 auto;padding:40px}
 #vazio h1{font-size:28px;letter-spacing:-.02em;margin:0 0 10px}
 #vazio p{color:var(--mut);line-height:1.6;margin:0}
@@ -249,12 +254,12 @@ body.semPerfis .corpo{display:none}
       <div class="menu" id="novoMenu" role="menu" aria-label="Tipo do perfil novo" hidden>
         <div class="rot" aria-hidden="true">Novo perfil</div>
         <button role="menuitem" class="tipo" id="novoDetectar"><span class="ic">⌕</span><span class="txt"><b>Detectar projeto pela pasta</b><span>Maven, Java ou npm automaticamente</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="tomcat"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg></span><span class="txt"><b>Tomcat</b><span>WARs explodidos dos projetos</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="java"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v4a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16M9 3.5c0 1.5 1.5 1.5 1.5 3M12.5 3.5c0 1.5 1.5 1.5 1.5 3"/></svg></span><span class="txt"><b>Aplicação Java</b><span>classe main de um módulo Maven</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="war"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/><path d="M8 6l8 4"/></svg></span><span class="txt"><b>Tomcat (war)</b><span>WAR pronto de uma release</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="zip"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M11 3v2h2v2h-2v2h2v2h-2"/><rect x="10" y="13" width="3" height="4" rx="1"/></svg></span><span class="txt"><b>Pacote Java</b><span>.zip ou .jar pronto, java -jar</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="npm"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M13 15h3.5"/></svg></span><span class="txt"><b>npm</b><span>script do package.json</span></span></button>
-        <button role="menuitem" class="tipo" data-novo="comando"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span><span class="txt"><b>Comando</b><span>comando ou processo local genérico</span></span></button>
+        <button role="menuitem" class="tipo" data-novo="tomcat"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg></span><span class="txt"><b></b><span></span></span></button>
+        <button role="menuitem" class="tipo" data-novo="java"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h11v4a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16M9 3.5c0 1.5 1.5 1.5 1.5 3M12.5 3.5c0 1.5 1.5 1.5 1.5 3"/></svg></span><span class="txt"><b></b><span></span></span></button>
+        <button role="menuitem" class="tipo" data-novo="war"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/><path d="M8 6l8 4"/></svg></span><span class="txt"><b></b><span></span></span></button>
+        <button role="menuitem" class="tipo" data-novo="zip"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M11 3v2h2v2h-2v2h2v2h-2"/><rect x="10" y="13" width="3" height="4" rx="1"/></svg></span><span class="txt"><b></b><span></span></span></button>
+        <button role="menuitem" class="tipo" data-novo="npm"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.5 9.5l3 2.5-3 2.5M13 15h3.5"/></svg></span><span class="txt"><b></b><span></span></span></button>
+        <button role="menuitem" class="tipo" data-novo="comando"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span><span class="txt"><b></b><span></span></span></button>
       </div>
     </div>
     <nav id="perfis" aria-labelledby="rotPerfis"></nav>
@@ -281,14 +286,14 @@ body.semPerfis .corpo{display:none}
         <div class="acoes">
           <button class="btn oculto" id="salvar" title="Ctrl+S">Salvar</button>
           <button class="btn pri" data-a="start"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a.6.6 0 0 0 .9.5l10.4-6.5a.6.6 0 0 0 0-1L8.9 5a.6.6 0 0 0-.9.5z"/></svg>Iniciar</button>
-          <button class="btn" data-a="debug" data-tipo="tomcat java war zip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="8" y="7" width="8" height="12" rx="4"/><path d="M12 7V4M8 12H4M20 12h-4M8.5 16.5 5 18.5M15.5 16.5l3.5 2"/></svg>Depurar</button>
+          <button class="btn" data-a="debug"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="8" y="7" width="8" height="12" rx="4"/><path d="M12 7V4M8 12H4M20 12h-4M8.5 16.5 5 18.5M15.5 16.5l3.5 2"/></svg>Depurar</button>
           <button class="btn pri" data-a="stop"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span id="txtStop">Parar</span></button>
           <button class="btn" data-a="reiniciar" title="Para e sobe de novo no mesmo modo (debug continua debug)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>Reiniciar</button>
           <span class="vsep" aria-hidden="true"></span>
-          <button class="btn" data-a="build" data-tipo="tomcat java npm war zip" title="Tomcat: comando de build dos artefatos. App Java: regera o classpath e compila a cadeia inteira. npm: comando de build do projeto"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>Build</button>
-          <button class="btn" data-a="sync" data-tipo="tomcat" title="Copia estáticos (JSP/JS/CSS) e target/classes para a pasta explodida"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9"/><path d="M18.5 3v4.5H14M5.5 21v-4.5H10"/></svg>Sync</button>
-          <button class="btn ico" data-a="abrir" data-tipo="tomcat npm war comando" aria-label="Abrir no navegador" title="Abrir no navegador"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
-          <button class="btn ico" data-a="terminal" data-tipo="comando" aria-label="Abrir terminal" title="Abrir terminal na pasta do perfil"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></button>
+          <button class="btn" data-a="build" title="Tomcat: comando de build dos artefatos. App Java: regera o classpath e compila a cadeia inteira. npm: comando de build do projeto"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>Build</button>
+          <button class="btn" data-a="sync" title="Copia estáticos (JSP/JS/CSS) e target/classes para a pasta explodida"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9"/><path d="M18.5 3v4.5H14M5.5 21v-4.5H10"/></svg>Sync</button>
+          <button class="btn ico" data-a="abrir" aria-label="Abrir no navegador" title="Abrir no navegador"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></button>
+          <button class="btn ico" data-a="terminal" aria-label="Abrir terminal" title="Abrir terminal na pasta do perfil"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></button>
           <div class="mais">
             <button class="btn ico fantasma" id="maisBtn" aria-label="Mais ações" aria-haspopup="menu" aria-expanded="false" aria-controls="maisMenu"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
             <div class="menu" id="maisMenu" role="menu" hidden>
@@ -306,13 +311,13 @@ body.semPerfis .corpo{display:none}
       <div class="stats" id="stats"></div>
       <div class="abas" role="tablist" aria-label="Seções do perfil">
         <button class="aba" role="tab" id="t-log" data-aba="log" aria-controls="p-log">Log</button>
-        <button class="aba" role="tab" id="t-artefatos" data-aba="artefatos" data-tipo="tomcat" aria-controls="p-artefatos">Artefatos</button>
-        <button class="aba" role="tab" id="t-wars" data-aba="wars" data-tipo="war" aria-controls="p-wars">Pacotes</button>
-        <button class="aba" role="tab" id="t-servidor" data-aba="servidor" data-tipo="tomcat war" aria-controls="p-servidor">Servidor</button>
-        <button class="aba" role="tab" id="t-app" data-aba="app" data-tipo="java" aria-controls="p-app">Aplicação</button>
-        <button class="aba" role="tab" id="t-zip" data-aba="zip" data-tipo="zip" aria-controls="p-zip">Pacote</button>
-        <button class="aba" role="tab" id="t-npm" data-aba="npm" data-tipo="npm" aria-controls="p-npm">Projeto</button>
-        <button class="aba" role="tab" id="t-comando" data-aba="comando" data-tipo="comando" aria-controls="p-comando">Comando</button>
+        <button class="aba" role="tab" id="t-artefatos" data-aba="artefatos" aria-controls="p-artefatos">Artefatos</button>
+        <button class="aba" role="tab" id="t-wars" data-aba="wars" aria-controls="p-wars">Pacotes</button>
+        <button class="aba" role="tab" id="t-servidor" data-aba="servidor" aria-controls="p-servidor">Servidor</button>
+        <button class="aba" role="tab" id="t-app" data-aba="app" aria-controls="p-app">Aplicação</button>
+        <button class="aba" role="tab" id="t-zip" data-aba="zip" aria-controls="p-zip">Pacote</button>
+        <button class="aba" role="tab" id="t-npm" data-aba="npm" aria-controls="p-npm">Projeto</button>
+        <button class="aba" role="tab" id="t-comando" data-aba="comando" aria-controls="p-comando">Comando</button>
       </div>
     </header>
 
@@ -330,7 +335,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-artefatos" role="tabpanel" aria-labelledby="t-artefatos" data-tipo="tomcat" hidden>
+    <section class="painel" id="p-artefatos" role="tabpanel" aria-labelledby="t-artefatos" hidden>
       <div class="bloco">
         <div class="bloco-cab">
           <h2>Projetos <small id="projInfo"></small></h2>
@@ -363,7 +368,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-wars" role="tabpanel" aria-labelledby="t-wars" data-tipo="war" hidden>
+    <section class="painel" id="p-wars" role="tabpanel" aria-labelledby="t-wars" hidden>
       <div class="bloco">
         <div class="bloco-cab">
           <h2>Wars <small>· extraídos no cache do perfil na primeira subida; o Build extrai de novo</small></h2>
@@ -373,7 +378,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-servidor" role="tabpanel" aria-labelledby="t-servidor" data-tipo="tomcat war" hidden>
+    <section class="painel" id="p-servidor" role="tabpanel" aria-labelledby="t-servidor" hidden>
       <div class="bloco">
         <h2>Instalação</h2>
         <div class="grade">
@@ -394,7 +399,7 @@ body.semPerfis .corpo{display:none}
         <details><summary>Portas avançadas</summary>
           <div class="grade" style="margin-top:12px">
             <label class="campo">Debug (JPDA)<input class="inp num" id="portaDebug" type="number" min="1" max="65535"></label>
-            <label class="campo">Shutdown<input class="inp num" id="portaShutdown" type="number" min="1" max="65535" placeholder="HTTP − 75"></label>
+            <label class="campo">Shutdown<input class="inp num" id="portaShutdown" type="number" min="1" max="65535" placeholder=""></label>
             <label class="campo">JMX<input class="inp num" id="portaJmx" type="number" min="1" max="65535" placeholder="desligado"></label>
             <label class="campo">AJP<input class="inp num" id="portaAjp" type="number" min="1" max="65535" placeholder="desligado"></label>
           </div>
@@ -412,7 +417,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-app" role="tabpanel" aria-labelledby="t-app" data-tipo="java" hidden>
+    <section class="painel" id="p-app" role="tabpanel" aria-labelledby="t-app" hidden>
       <div class="bloco">
         <h2>Aplicação Java <small>· java.exe direto, classpath do Maven com os módulos do repo em target\classes</small></h2>
         <label class="campo">Classe main <small id="j_mainsInfo"></small><input class="inp" id="j_mainClass" list="j_mains" placeholder="ex.: com.exemplo.App — clique ou digite para filtrar"></label>
@@ -430,7 +435,7 @@ body.semPerfis .corpo{display:none}
         <label class="campo">Argumentos da VM<input class="inp" id="j_vmArgs" placeholder="ex.: -Xms256m -Xmx512m"></label>
         <label class="campo">Argumentos do programa<input class="inp" id="j_args" placeholder=""></label>
         <div class="grade">
-          <label class="campo">Debug (JDWP)<input class="inp num" id="j_portaDebug" type="number" min="1" max="65535" placeholder="5006"></label>
+          <label class="campo">Debug (JDWP)<input class="inp num" id="j_portaDebug" type="number" min="1" max="65535"></label>
           <label class="campo">Pastas extras no PATH (relativas ao módulo; separar por ;)<input class="inp" id="j_pathExtra"></label>
         </div>
         <label class="campo">Pronto quando o log tiver (regex; vazio = 3 s depois de subir)<input class="inp" id="j_prontoLog"></label>
@@ -440,7 +445,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-zip" role="tabpanel" aria-labelledby="t-zip" data-tipo="zip" hidden>
+    <section class="painel" id="p-zip" role="tabpanel" aria-labelledby="t-zip" hidden>
       <div class="bloco">
         <h2>Pacote <small>· java -jar do pacote pronto, sem Maven; o zip é extraído no cache do perfil</small></h2>
         <label class="campo">Pacote (.zip ou .jar) <small id="z_versoesInfo"></small><input class="inp" id="z_pacote" list="z_versoes" placeholder="arquivo .zip ou .jar — clique para ver as versões"></label>
@@ -459,7 +464,7 @@ body.semPerfis .corpo{display:none}
         <label class="campo">Argumentos da VM<input class="inp" id="z_vmArgs" placeholder="ex.: -Xms256m -Xmx512m"></label>
         <label class="campo">Argumentos do programa<input class="inp" id="z_args"></label>
         <div class="grade">
-          <label class="campo">Debug (JDWP)<input class="inp num" id="z_portaDebug" type="number" min="1" max="65535" placeholder="5006"></label>
+          <label class="campo">Debug (JDWP)<input class="inp num" id="z_portaDebug" type="number" min="1" max="65535"></label>
           <label class="campo">Pastas extras no PATH (relativas à pasta de trabalho; separar por ;)<input class="inp" id="z_pathExtra"></label>
         </div>
         <label class="campo">Pronto quando o log tiver (regex; vazio = 3 s depois de subir)<input class="inp" id="z_prontoLog"></label>
@@ -468,12 +473,12 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-npm" role="tabpanel" aria-labelledby="t-npm" data-tipo="npm" hidden>
+    <section class="painel" id="p-npm" role="tabpanel" aria-labelledby="t-npm" hidden>
       <div class="bloco">
         <h2>Projeto npm <small>· npm run &lt;script&gt; na pasta do package.json</small></h2>
         <label class="campo">Pasta do package.json<input class="inp" id="n_pasta" placeholder="pasta com o package.json"></label>
         <div class="grade">
-          <label class="campo"><span>Script <small id="n_scriptsInfo"></small></span><input class="inp" id="n_script" list="n_scripts" placeholder="start"></label>
+          <label class="campo"><span>Script <small id="n_scriptsInfo"></small></span><input class="inp" id="n_script" list="n_scripts"></label>
           <label class="campo">Argumentos (vão depois do --, para o programa do script)<input class="inp" id="n_args" placeholder="ex.: --port 4201"></label>
         </div>
         <datalist id="n_scripts"></datalist>
@@ -482,7 +487,7 @@ body.semPerfis .corpo{display:none}
       <div class="bloco">
         <h2>Servidor</h2>
         <div class="grade">
-          <label class="campo">Porta HTTP (a que o script abre)<input class="inp num" id="n_porta" type="number" min="1" max="65535" placeholder="4200"></label>
+          <label class="campo">Porta HTTP (a que o script abre)<input class="inp num" id="n_porta" type="number" min="1" max="65535"></label>
           <label class="campo">URL do perfil<input class="inp" id="n_url"></label>
         </div>
         <label class="campo">Pronto quando o log tiver (regex)<input class="inp" id="n_prontoLog" placeholder="vazio = Compiled successfully (Angular/webpack), ready in (Vite)"></label>
@@ -499,7 +504,7 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
 
-    <section class="painel" id="p-comando" role="tabpanel" aria-labelledby="t-comando" data-tipo="comando" hidden>
+    <section class="painel" id="p-comando" role="tabpanel" aria-labelledby="t-comando" hidden>
       <div class="bloco">
         <h2>Comando <small>· mesma sessão de shell, em sequência, para no primeiro erro</small></h2>
         <label class="campo">Comando(s)<textarea class="inp" id="c_comando" rows="7" placeholder="um comando por linha"></textarea></label>
@@ -524,6 +529,12 @@ body.semPerfis .corpo{display:none}
       </div>
     </section>
   </main>
+  <section id="invalidoBox" hidden>
+    <h1>Perfil inválido</h1>
+    <p id="invalidoTxt"></p>
+    <p>Corrija o tipo no perfis.json ou exclua o perfil aqui (a versão anterior fica em perfis.json.bak).</p>
+    <div><button class="btn perigo" id="delInvalido" type="button">Excluir perfil</button></div>
+  </section>
   <section id="vazio" hidden>
     <h1>Crie seu primeiro perfil</h1>
     <p>Um perfil é uma coisa que o Pitstop sobe e para: um Tomcat com os wars dos seus projetos, uma aplicação Java com main,
@@ -586,6 +597,15 @@ async function api(met, url, body) {
                                 body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.erro || r.status);
+  return j;
+}
+// versão do perfis.json que esta tela leu (cabeçalho X-Versao de GET /api/cfg): volta em salvar, criar, duplicar, renomear e remover
+let versao = '';
+async function lerCfg() {
+  const r = await fetch('/api/cfg', { headers: { 'X-PIT': '1' } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erro || r.status);
+  versao = r.headers.get('X-Versao') || '';
   return j;
 }
 let tMsg = 0;
@@ -702,9 +722,10 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pintarTema
 
 // ------------------------------------------------ carga
 async function carregar(sel) {
-  cfg = await api('GET', '/api/cfg');
+  cfg = await lerCfg();
   const nomes = Object.keys(cfg.perfis);
   document.body.classList.toggle('semPerfis', !nomes.length);
+  document.body.classList.remove('invalido'); $('#invalidoBox').hidden = true;
   $('#vazio').hidden = nomes.length > 0;
   if (!nomes.length) {
     atual = null; sujo = false; pintarSujo();
@@ -716,6 +737,7 @@ async function carregar(sel) {
   atual = pref && cfg.perfis[pref] ? pref : nomes[0];
   sujo = false; pintarSujo();
   pintarPerfis();
+  if (mostrarInvalido()) { atualizarStatus(); return; }
   preencher();
   conectarLog();
   atualizarStatus();
@@ -750,13 +772,54 @@ const camposZip = ['pacote', 'jar', 'trabalho', 'conf', 'confDestino', 'javaHome
 const camposComando = ['comando', 'pasta', 'shell', 'shellPersonalizado', 'envArquivo', 'porta', 'url', 'prontoLog', 'falhaLog', 'timeoutExecucaoSeg', 'autoPararAposSeg', 'env'];
 // perfil "war": Servidor igual ao Tomcat, sem a pasta de projetos (os wars vêm prontos)
 const camposWar = campos.filter(c => c !== 'projetosDir');
-const TIPOS = { tomcat: 'Tomcat', java: 'app Java', npm: 'npm', war: 'Tomcat · WAR pronto', zip: 'pacote Java', comando: 'Comando' };
-const tipoDe = p => p && TIPOS[p.tipo] ? p.tipo : 'tomcat';
+// Registro único de tipos de perfil, vindo do Core (GET /api/tipos): nomes, abas, ações aceitas e padrões (portas, script)
+let TIPOS = {};
+// Catálogo de ações do Core (GET /api/capacidades): quem aceita cada ação, rótulos, textos de resultado, regras de visibilidade e a regra do nome de perfil
+let ACOES = {}, NOME = null;
+const tipoDe = p => {
+  const id = p && p.tipo ? p.tipo : 'tomcat';
+  if (!TIPOS[id]) throw new Error('tipo de perfil desconhecido: "' + id + '" (válidos: ' + Object.keys(TIPOS).join(', ') + ')');
+  return id;
+};
+const portaDe = p => p.porta || TIPOS[tipoDe(p)].porta;
+const portaDebugDe = p => p.portaDebug || TIPOS[tipoDe(p)].portaDebug;
+const shutdownDe = p => p.portaShutdown || portaDe(p) - TIPOS[tipoDe(p)].shutdownDelta;
+// perfil de tipo desconhecido (perfis.json editado à mão): vira "inválido" só ele, sem abrir o editor de tipo nenhum
+const erroTipo = p => p && p.tipo && !TIPOS[p.tipo]
+  ? 'tipo de perfil desconhecido: "' + p.tipo + '" (válidos: ' + Object.keys(TIPOS).join(', ') + ')' : null;
+function mostrarInvalido() {
+  const erro = atual ? erroTipo(cfg.perfis[atual]) : null;
+  document.body.classList.toggle('invalido', !!erro);
+  $('#invalidoBox').hidden = !erro;
+  if (erro) { $('#invalidoTxt').textContent = 'perfil ' + atual + ': ' + erro; if (fonte) { fonte.close(); fonte = null; } }
+  return !!erro;
+}
+async function carregarTipos() {
+  TIPOS = Object.fromEntries((await api('GET', '/api/tipos')).tipos.map(t => [t.id, t]));
+  const por = (lista, chave) => Object.values(TIPOS).filter(t => t[lista].includes(chave)).map(t => t.id).join(' ');
+  // o que só aparece em certos tipos (abas, painéis, botões de ação): quem aceita vem do registro
+  $$('.aba').forEach(b => b.dataset.tipo = por('abas', b.dataset.aba));
+  $$('.painel').forEach(x => { if (x.id !== 'p-log') x.dataset.tipo = por('abas', x.id.slice(2)); });
+  const cap = await api('GET', '/api/capacidades');
+  ACOES = Object.fromEntries(cap.acoes.map(a => [a.id, a]));
+  NOME = { ...cap.nome, padrao: new RegExp(cap.nome.padrao, 'u'), reservado: new RegExp(cap.nome.reservado, 'iu') };
+  cap.acoes.filter(a => a.botao).forEach(a => { const b = $('[data-a=' + a.id + ']'); if (b) b.dataset.tipo = a.tipos.join(' '); });
+  $$('[data-novo]').forEach(b => {
+    const t = TIPOS[b.dataset.novo];
+    b.querySelector('b').textContent = t.nome;
+    b.querySelector('.txt span').textContent = t.descricao;
+  });
+  $('#j_portaDebug').placeholder = TIPOS.java.portaDebug;
+  $('#z_portaDebug').placeholder = TIPOS.zip.portaDebug;
+  $('#n_porta').placeholder = TIPOS.npm.porta;
+  $('#n_script').placeholder = TIPOS.npm.script;
+  $('#portaShutdown').placeholder = 'HTTP − ' + TIPOS.tomcat.shutdownDelta;
+}
 function preencher() {
   const p = cfg.perfis[atual];
   document.body.dataset.tipo = tipoDe(p);
   $('#nome').textContent = atual;   // <title> fica fixo: a tray acha a janela --app pelo título
-  $('#tipoTxt').textContent = TIPOS[tipoDe(p)];
+  $('#tipoTxt').textContent = TIPOS[tipoDe(p)].nomeCurto;
   escolherAba(lsGet('pit.aba') || 'log');
   if (tipoDe(p) === 'zip') {
     camposZip.forEach(c => $('#z_' + c).value = p[c] == null ? '' : p[c]);
@@ -770,7 +833,7 @@ function preencher() {
     pintarWars(p.artefatos || []);
   } else if (tipoDe(p) === 'npm') {
     camposNpm.forEach(c => $('#n_' + c).value = p[c] == null ? '' : p[c]);
-    $('#n_url').placeholder = 'http://localhost:' + (p.porta || 4200) + '/';
+    $('#n_url').placeholder = 'http://localhost:' + portaDe(p) + '/';
     carregarScripts();
     pintarLinha();
   } else if (tipoDe(p) === 'java') {
@@ -800,8 +863,8 @@ function preencher() {
     $('#p_reload').checked = p.reloadAutomatico === true;
     artsPerfil = {};
     (p.artefatos || []).forEach(a => artsPerfil[chave(a.repo, a.modulo)] = a);
-    // perfil antigo sem "projetos": deduz pelos artefatos
-    selProj = new Set((p.projetos || (p.artefatos || []).map(a => a.repo)).map(r => r.toLowerCase()));
+    // perfil de formato antigo (sem "projetos") já chega migrado do servidor (Config.Ler)
+    selProj = new Set((p.projetos || []).map(r => r.toLowerCase()));
     projetosPendentes = [];
     // outro perfil pode apontar outra pasta de projetos: procura de novo antes de pintar
     if ((p.projetosDir || '') !== descobertosDe || descobertosPerfil !== atual) redescobrir('', false);   // sem lembrar: os cartões na tela são do perfil anterior
@@ -813,8 +876,7 @@ function preencher() {
 // ------------------------------------------------ abas
 function escolherAba(id) {
   const tipo = tipoDe(cfg.perfis[atual]);
-  const validas = { java: ['log', 'app'], npm: ['log', 'npm'], tomcat: ['log', 'artefatos', 'servidor'],
-                    war: ['log', 'wars', 'servidor'], zip: ['log', 'zip'], comando: ['log', 'comando'] }[tipo];
+  const validas = TIPOS[tipo].abas;
   if (!validas.includes(id)) id = 'log';
   $$('.aba').forEach(b => {
     const ativa = b.dataset.aba === id;
@@ -839,32 +901,10 @@ $('.abas').addEventListener('keydown', e => {
 });
 
 // ------------------------------------------------ perfis (lateral) e estado
-function estadoDe(st) {
-  if (!st) return { k: 'parado', txt: 'parado', pill: 'Parado' };
-  const e = st.execucao;
-  if (e) {
-    if (e.falha) return { k: 'erro', txt: 'falha', pill: 'Falha · ' + e.linhaFalha, rodando: true };
-    if (e.tipo === 'externo') return e.pronto === null || e.pronto === undefined
-      ? { k: 'ocupado', txt: 'subindo', pill: 'Iniciando externamente…', rodando: true, fora: true }
-      : { k: 'externo', txt: 'no ar', pill: 'No ar · iniciado pelo terminal ou outra instância', rodando: true, fora: true };
-    if (e.tipo === 'reinicio') return { k: 'ocupado', txt: 'reiniciando', pill: 'Reiniciando…', rodando: true, reinicio: true };
-    if (e.tipo === 'build') return { k: 'ocupado', txt: 'build', pill: 'Build em andamento · ' + dur(Date.now() - e.desde), build: true };
-    if (!e.pronto) return { k: 'ocupado', txt: 'subindo', pill: e.tipo === 'debug' ? 'Subindo em debug…' : 'Subindo…', rodando: true };
-    return e.tipo === 'debug'
-      ? { k: 'debug', txt: 'debug', pill: 'Debug · porta ' + st.portaDebug, rodando: true }
-      : { k: 'noar', txt: 'no ar', pill: 'No ar · subiu em ' + dur(e.pronto - e.desde), rodando: true };
-  }
-  if (st.emUso) {
-    if (st.tipo === 'java' || st.tipo === 'comando')
-      return { k: 'externo', txt: 'externo', pill: 'Executando externamente', rodando: true, fora: true };
-    return { k: 'portaocupada', txt: 'porta ocupada', pill: 'Porta ' + st.porta + ' ocupada por outro processo', rodando: true, fora: true };
-  }
-  const u = st.ultimo;
-  if (u && u.falha) return { k: 'erro', txt: 'falha', pill: 'Falha · ' + u.linhaFalha };
-  if (u && u.tipo !== 'build' && u.parado === false) return { k: 'erro', txt: 'caiu', pill: 'Caiu · código ' + u.codigo };
-  const motivo = u && u.motivo === 'auto-duracao' ? 'auto-parado após duração' : '';
-  return { k: 'parado', txt: 'parado', pill: u && u.tipo === 'build' && !u.ok && !u.cancelado ? 'Parado · último build falhou' : 'Parado' + (motivo ? ' · ' + motivo : '') };
-}
+// Estado do perfil: a regra é uma só, no Core (Estados.EstadoDe); /api/status entrega pronto em `estado` (k, rotulo, texto, rodando, build, reinicio, livre).
+// Só o perfil que ainda não tem status (lista recém-carregada) usa o parado abaixo.
+const ESTADO_PARADO = { k: 'parado', rotulo: 'parado', texto: 'Parado', rodando: false, build: false, reinicio: false, livre: true };
+const estadoDe = st => (st && st.estado) || ESTADO_PARADO;
 function pintarPerfis() {
   const nav = $('#perfis');
   nav.textContent = '';
@@ -875,12 +915,21 @@ function pintarPerfis() {
     b.className = 'perfil';
     b.type = 'button';
     if (n === atual) b.setAttribute('aria-current', 'page');
+    if (erroTipo(p)) {
+      const bi = document.createElement('button');
+      bi.className = 'perfil'; bi.type = 'button';
+      if (n === atual) bi.setAttribute('aria-current', 'page');
+      bi.innerHTML = `<i class="dot k-erro"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc('inválido · tipo desconhecido: ' + p.tipo)}</span></span><span class="est">inválido</span>`;
+      bi.onclick = () => selecionar(n);
+      nav.appendChild(bi);
+      return;
+    }
     const t = tipoDe(p);
-    const meta = t === 'java' ? 'app Java' : t === 'npm' ? 'npm · :' + (p.porta || 4200)
+    const meta = t === 'java' ? 'app Java' : t === 'npm' ? 'npm · :' + portaDe(p)
       : t === 'zip' ? 'pacote · ' + (versaoDe(p.pacote) || 'Java')
       : t === 'comando' ? 'comando' + (p.porta ? ' · :' + p.porta : '')
-      : (t === 'war' ? 'war' : 'Tomcat') + ' · :' + (p.porta || 8080);
-     b.innerHTML = `<i class="dot k-${est.k}"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc(meta)}</span></span><span class="est">${esc(est.txt + comRam(memoriaTexto(statusTodos.find(s => s.nome === n))))}</span>`;
+      : (t === 'war' ? 'war' : 'Tomcat') + ' · :' + portaDe(p);
+     b.innerHTML = `<i class="dot k-${est.k}"></i><span class="txt"><span class="nm">${esc(n)}</span><span class="mt">${esc(meta)}</span></span><span class="est">${esc(est.rotulo + comRam(memoriaTexto(statusTodos.find(s => s.nome === n))))}</span>`;
     b.onclick = () => selecionar(n);
     nav.appendChild(b);
   });
@@ -892,7 +941,9 @@ async function selecionar(n) {
   }
   atual = n; lsSet('pit.perfil', atual);
   sujo = false; pintarSujo();
-  pintarPerfis(); preencher(); conectarLog(); atualizarStatus();
+  pintarPerfis();
+  if (mostrarInvalido()) { atualizarStatus(); return; }
+  preencher(); conectarLog(); atualizarStatus();
 }
 function memoriaTexto(st) {
   const e = st && st.execucao;
@@ -903,42 +954,37 @@ function memoriaTexto(st) {
 }
 function comRam(t) { return t ? ' · ' + t : ''; }
 function pintarCabecalho() {
-  if (!atual || !cfg.perfis[atual]) return;
+  if (!atual || !cfg.perfis[atual] || erroTipo(cfg.perfis[atual])) return;
   const p = cfg.perfis[atual];
   const st = statusTodos.find(s => s.nome === atual);
   const est = estadoDe(st);
-  const tipo = tipoDe(p), java = tipo === 'java';
+  const tipo = tipoDe(p), info = TIPOS[tipo], java = tipo === 'java';
   $('#pillDot').className = 'dot k-' + est.k;
-  $('#pillTxt').textContent = est.pill + comRam(memoriaTexto(st));
+  $('#pillTxt').textContent = est.texto + comRam(memoriaTexto(st));
   $('#alvo').textContent = java ? (p.mainClass || 'sem classe main')
     : tipo === 'zip' ? (p.pacote ? base(p.pacote) + (versaoDe(p.pacote) ? ' · ' + versaoDe(p.pacote) : '') : 'sem pacote')
-    : tipo === 'npm' ? 'npm run ' + (p.script || 'start') + (p.pasta ? ' · ' + base(p.pasta) : '')
+    : tipo === 'npm' ? 'npm run ' + (p.script || info.script) + (p.pasta ? ' · ' + base(p.pasta) : '')
     : tipo === 'comando' ? ((p.comando || '').replace(/\r/g, '').split('\n').find(x => x.trim()) || 'sem comando').trim()
     : (p.url || (st && st.url) || '');
-  // ações conforme o estado (design visual do Pitstop § Componentes): uma primária por vez
-  const livre = !est.rodando && !est.build;
-  $('#buildMenu').hidden = tipo === 'comando';
-  $('#buildMenu').disabled = !livre || (tipo === 'npm' && !p.build);
-  $('#syncMenu').hidden = tipo !== 'tomcat';
-  $('#syncMenu').disabled = !!est.build;
-  $('[data-a=start]').classList.toggle('oculto', !livre);
-  $('[data-a=debug]').classList.toggle('oculto', !livre);
-  $('[data-a=stop]').classList.toggle('oculto', livre);
-  $('[data-a=reiniciar]').classList.toggle('oculto', !est.rodando || !!est.reinicio);
-  $('#txtStop').textContent = est.build ? 'Cancelar build' : 'Parar';
-  if (!ocupado) {
-    $('[data-a=build]').disabled = !livre || (tipo === 'npm' && !p.build);
-    $('[data-a=sync]').disabled = !!est.build;
-    $('[data-a=abrir]').disabled = !est.rodando;
-    $('[data-a=terminal]').disabled = false;
-  }
-  $('[data-a=abrir]').classList.toggle('oculto', tipo === 'comando' && !p.url);
+  // ações conforme o estado (catálogo de ações do Core; design visual do Pitstop § Componentes): uma primária por vez
+  const livre = est.livre;
+  const semBuildNpm = tipo === 'npm' && !p.build;
+  const atende = q => ({ sempre: true, livre: est.livre, ocupado: !est.livre, reiniciavel: est.rodando && !est.reinicio, rodando: est.rodando, semBuild: !est.build })[q];
+  Object.values(ACOES).filter(a => a.botao).forEach(a => {
+    const b = $('[data-a=' + a.id + ']');
+    b.classList.toggle('oculto', !atende(a.mostrar) || (a.id === 'abrir' && info.abrirSoComUrl && !p.url));
+    const pode = atende(a.habilitar) && !(a.id === 'build' && semBuildNpm);
+    if (!ocupado) b.disabled = !pode;
+    const menu = $('#' + a.id + 'Menu');   // buildMenu e syncMenu (menu ⋯) seguem o mesmo botão
+    if (menu) { menu.hidden = !a.tipos.includes(tipo); menu.disabled = !pode; }
+  });
+  $('#txtStop').textContent = est.build ? 'Cancelar build' : ACOES.stop.rotulo;
   $('#ren').disabled = !livre;
   $('#ren').title = livre ? '' : 'Pare o perfil antes de renomear';
   $('[data-a=build]').title = est.build ? 'Build em andamento'
     : !livre ? 'Pare o perfil antes do build (o Windows trava os arquivos em uso)'
     : java ? 'Regera o classpath e compila a cadeia inteira'
-    : tipo === 'war' || tipo === 'zip' ? 'Extrai o pacote de novo (descarta o que o app gravou na extração)'
+    : info.pacotePronto ? 'Extrai o pacote de novo (descarta o que o app gravou na extração)'
     : tipo === 'npm' ? (p.build ? p.build + ' (em ' + base(p.pasta) + ')' : 'Sem comando de build (aba Projeto)')
     : 'Build dos artefatos ativos';
   const u = st && st.ultimo && st.ultimo.tipo === 'build' ? st.ultimo : null;
@@ -947,16 +993,16 @@ function pintarCabecalho() {
   const ultimoComando = !uc ? '—' : uc.ok ? 'ok · ' + dur(uc.duracao) : (uc.motivo || ('código ' + uc.codigo));
   const wars = (p.artefatos || []).filter(a => a.ativo !== false && a.war);
   const stats = java
-    ? [['Debug', p.portaDebug || 5006], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Módulo', base(p.modulo) || '—'], ['Última compilação', ub]]
+    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Módulo', base(p.modulo) || '—'], ['Última compilação', ub]]
     : tipo === 'zip'
-    ? [['Debug', p.portaDebug || 5006], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Versão', versaoDe(p.pacote) || '—'], ['Última extração', ub]]
+    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Versão', versaoDe(p.pacote) || '—'], ['Última extração', ub]]
     : tipo === 'war'
-    ? [['HTTP', p.porta || 8080], ['Debug', p.portaDebug || 5005], ['Versão', [...new Set(wars.map(a => versaoDe(a.war)))].join(', ') || '—'], ['Última extração', ub]]
+    ? [['HTTP', portaDe(p)], ['Debug', portaDebugDe(p)], ['Versão', [...new Set(wars.map(a => versaoDe(a.war)))].join(', ') || '—'], ['Última extração', ub]]
     : tipo === 'npm'
-    ? [['HTTP', p.porta || 4200], ['Script', p.script || 'start'], ['Node', base(p.nodeHome) || 'PATH'], ['Último build', ub]]
+    ? [['HTTP', portaDe(p)], ['Script', p.script || info.script], ['Node', base(p.nodeHome) || 'PATH'], ['Último build', ub]]
     : tipo === 'comando'
     ? [['Pasta', base(st && st.pasta) || base(p.pasta || cfg.projetosDir) || 'HOME'], ['Shell', p.shell || 'auto'], ['Porta', p.porta || '—'], ['Última execução', ultimoComando]]
-    : [['HTTP', p.porta || 8080], ['Shutdown', p.portaShutdown || (p.porta || 8080) - 75], ['Debug', p.portaDebug || 5005], ['Último build', ub]];
+    : [['HTTP', portaDe(p)], ['Shutdown', shutdownDe(p)], ['Debug', portaDebugDe(p)], ['Último build', ub]];
   $('#stats').innerHTML = stats.map(([r, v]) => `<div class="stat"><span>${esc(r)}</span><b title="${esc(v)}">${esc(v)}</b></div>`).join('');
 }
 
@@ -1113,7 +1159,7 @@ function coletar() {
   const gravado = cfg.perfis[atual] || {};
   p.projetos = descobertaOk ? descobertos.filter(x => selProj.has(x.repo.toLowerCase())).map(x => x.repo) : (gravado.projetos || []);
   if (descobertaOk) {
-    const visiveis = $('#arts .art').map(lerCartao);
+    const visiveis = $$('#arts .art').map(lerCartao);
     const chaves = new Set(visiveis.map(a => chave(a.repo, a.modulo)));
     const indisponiveis = Object.values(artsPerfil).filter(a =>
       selProj.has(a.repo.toLowerCase()) && !chaves.has(chave(a.repo, a.modulo)));
@@ -1121,42 +1167,12 @@ function coletar() {
   } else p.artefatos = gravado.artefatos || [];
   return p;
 }
-function validar(p) {
-  if (p.autoPararAposSeg != null && p.autoPararAposSeg <= 0) throw new Error('auto-parada precisa ser maior que zero');
-  if (p.tipo === 'java') {
-    if (!p.mainClass) throw new Error('informe a classe main');
-    if (!p.modulo) throw new Error('informe o módulo Maven da aplicação');
-    return;
-  }
-  if (p.tipo === 'npm') {
-    if (!p.pasta) throw new Error('informe a pasta do package.json');
-    if (!p.script) throw new Error('informe o script do package.json');
-    return;
-  }
-  if (p.tipo === 'zip') {
-    if (!p.pacote) throw new Error('informe o pacote (.zip ou .jar)');
-    return;
-  }
-  if (p.tipo === 'comando') {
-    if (!p.comando || !p.comando.trim()) throw new Error('informe o comando');
-    if (p.porta != null && (p.porta < 1 || p.porta > 65535)) throw new Error('porta precisa estar entre 1 e 65535');
-    if (p.timeoutExecucaoSeg != null && p.timeoutExecucaoSeg <= 0) throw new Error('tempo limite precisa ser maior que zero');
-    if (p.url && !/^https?:\/\//i.test(p.url)) throw new Error('URL precisa ser http:// ou https://');
-    return;
-  }
-  const portas = ['porta', 'portaDebug', 'portaJmx', 'portaShutdown', 'portaAjp'].filter(k => p[k]).map(k => p[k]);
-  if (new Set(portas).size !== portas.length) throw new Error('portas repetidas no perfil');
-  if (p.tipo === 'war' && p.artefatos.some(a => !a.war)) throw new Error('war sem arquivo (aba Pacotes)');
-  // war sem contexto = nome do arquivo (app.war -> /app), igual ao servidor
-  const ctx = p.artefatos.filter(a => a.ativo).map(a => a.contexto || (a.war ? '/' + base(a.war).replace(/\.war$/i, '') : ''));
-  if (new Set(ctx.map(c => c.replace(/^\/+|\/+$/g, '').replace(/\//g, '#').toLowerCase())).size !== ctx.length) throw new Error('dois artefatos marcados com o mesmo contexto');
-}
 async function salvar() {
-  if (!atual) return;
+  if (!atual || erroTipo(cfg.perfis[atual])) return;
   const p = coletar();
-  validar(p);
+  // o servidor valida (OperacoesPerfil.Validar), confere a versão e grava; recusa = erro e o arquivo fica como estava
+  versao = (await api('PUT', '/api/p/' + encodeURIComponent(atual), { perfil: p, versao })).versao;
   cfg.perfis[atual] = p;
-  cfg._versao = (await api('PUT', '/api/cfg', cfg)).versao;   // a próxima gravação desta tela passa na conferência
   artsPerfil = {};
   (p.artefatos || []).forEach(a => artsPerfil[chave(a.repo, a.modulo)] = a);
   sujo = false; pintarSujo();
@@ -1165,7 +1181,7 @@ async function salvar() {
 }
 
 // edição pendente: "Salvar" aparece no cabeçalho; trocar de perfil salva antes
-function marcarSujo() { if (!sujo) { sujo = true; pintarSujo(); } }
+function marcarSujo() { if (!sujo && !(atual && erroTipo(cfg.perfis[atual]))) { sujo = true; pintarSujo(); } }
 function pintarSujo() { $('#salvar').classList.toggle('oculto', !sujo); }
 const editou = e => { if (e.target.id !== 'todos') marcarSujo(); };   // "mostrar sem war" é só filtro de tela
 $$('.painel:not(#p-log)').forEach(p => { p.addEventListener('input', editou); p.addEventListener('change', editou); });
@@ -1283,25 +1299,18 @@ async function atualizarStatus() {
 }
 
 // ------------------------------------------------ eventos
+// aviso de sucesso de uma ação: a primeira regra do catálogo que casa com o tipo; {copiados} vira o número de arquivos
+const mensagemAcao = (def, tipo, r) => ((def.resultados.find(x => x.tipos.includes(tipo)) || {}).texto || def.resultado).replace('{copiados}', r.copiados ?? 0);
 $$('[data-a]').forEach(b => b.onclick = async () => {
   if (ocupado) return;
   ocupado = true; b.disabled = true;
-  const a = b.dataset.a;
-  const nomes = { start: 'iniciar', debug: 'depurar', stop: 'parar', reiniciar: 'reiniciar', build: 'build', sync: 'sync', abrir: 'abrir', terminal: 'abrir terminal' };
-  msg(nomes[a] + '…', 'busy');
+  const def = ACOES[b.dataset.a];
+  msg(def.verbo + '…', 'busy');
   try {
-    if (a !== 'abrir' && a !== 'stop') await salvar();
-    const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + a);
-    const pacote = ['war', 'zip'].includes(tipoDe(cfg.perfis[atual]));
-    msg(a === 'sync' ? r.copiados + ' arquivo(s) copiado(s)'
-      : a === 'build' ? (pacote ? 'extraindo o pacote de novo — acompanhe no log' : 'build iniciado — acompanhe no log')
-      : (a === 'start' || a === 'debug') && pacote ? 'subindo — extrai o pacote se preciso (acompanhe no log)'
-      : a === 'reiniciar' ? 'reiniciando — para e sobe no mesmo modo (acompanhe no log)'
-      : (a === 'start' || a === 'debug') && tipoDe(cfg.perfis[atual]) === 'java' ? 'pedido: compila o que mudou e sobe — acompanhe no log'
-      : a === 'start' && tipoDe(cfg.perfis[atual]) === 'npm' ? 'npm subindo — fica no ar quando compilar (acompanhe no log)'
-      : a === 'start' && tipoDe(cfg.perfis[atual]) === 'comando' ? 'comando iniciado — acompanhe no log'
-      : nomes[a] + ': ok', 'on');
-    if (a === 'build' || a === 'start' || a === 'debug' || a === 'reiniciar') escolherAba('log');
+    if (def.salvaAntes) await salvar();
+    const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + def.id);
+    msg(mensagemAcao(def, tipoDe(cfg.perfis[atual]), r), 'on');
+    if (def.abreLog) escolherAba('log');
   } catch (e) { msg(e.message, 'err'); }
   ocupado = false; b.disabled = false;
   atualizarStatus();
@@ -1341,22 +1350,8 @@ $('#projetosDir').addEventListener('change', () => redescobrir(''));
 $('#filtro').oninput = filtrarDepois;
 $('#limpar').onclick = async () => { await api('POST', '/api/p/' + encodeURIComponent(atual) + '/limpar'); linhas = []; repintar(); };
 // "+" ao lado de PERFIS: escolhe o tipo, depois o nome. Tomcat novo começa com a pasta de projetos do .env
-// primeira porta livre a partir de "inicio", de 10 em 10, entre as que os perfis já usam
-function portaLivre(inicio) {
-  const usadas = new Set();
-  Object.values(cfg.perfis).forEach(p => ['porta', 'portaDebug', 'portaShutdown', 'portaJmx', 'portaAjp'].forEach(k => { if (p[k]) usadas.add(+p[k]); }));
-  let p = inicio;
-  while (usadas.has(p) || usadas.has(p - 75)) p += 10;
-  return p;
-}
-const NOVOS = {
-  tomcat: () => ({ porta: portaLivre(8080), portaDebug: portaLivre(5005), prepararAoIniciar: true, syncAutomatico: true, projetos: [], artefatos: [] }),
-  java: () => ({ tipo: 'java', portaDebug: portaLivre(5006), compilarAntes: true }),
-  npm: () => ({ tipo: 'npm', script: 'start', porta: portaLivre(4200), build: 'npm run build' }),
-  war: () => ({ tipo: 'war', porta: portaLivre(8080), portaDebug: portaLivre(5005), artefatos: [] }),
-  zip: () => ({ tipo: 'zip', portaDebug: portaLivre(5006) }),
-  comando: () => ({ tipo: 'comando', shell: 'auto' }),
-};
+// perfil novo do tipo: o servidor monta (Tipos.NovoPerfil) com as portas livres do perfis.json atual
+const novoDe = id => api('GET', '/api/novo?tipo=' + encodeURIComponent(id));
 function fecharNovo(foco) {
   if ($('#novoMenu').hidden) return;
   $('#novoMenu').hidden = true; $('#novoBtn').setAttribute('aria-expanded', 'false');
@@ -1369,24 +1364,20 @@ $('#novoBtn').onclick = e => {
   $('#novoBtn').setAttribute('aria-expanded', String(abrir));
   if (abrir) $('#novoMenu button').focus();
 };
-$$('[data-novo]').forEach(b => b.onclick = () => { fecharNovo(); criar(NOVOS[b.dataset.novo]()); });
+$$('[data-novo]').forEach(b => b.onclick = async () => {
+  fecharNovo();
+  try { criar(await novoDe(b.dataset.novo)); } catch (e) { msg(e.message, 'err'); }
+});
 $('#novoDetectar').onclick = () => {
   fecharNovo();
   const input = document.createElement('input');
   input.addEventListener('change', async () => {
     try {
-      const dado = await api('GET', '/api/inspecionar?dir=' + encodeURIComponent(input.value));
-      if (dado.tipo === 'npm') {
-        await criar({ ...NOVOS.npm(), pasta: dado.pasta, script: dado.script || 'start' }, 'Novo projeto npm', dado.nome);
-      } else if (dado.tipo === 'tomcat') {
-        const grupos = dado.projetos || [];
-        const arts = grupos.flatMap(g => (g.artefatos || []).map(a =>
-          ({ repo: a.repo, modulo: a.modulo, contexto: a.contexto, build: a.build, sync: a.sync, ativo: true })));
-        await criar({ ...NOVOS.tomcat(), projetosDir: dado.pasta,
-          projetos: grupos.map(g => g.repo), artefatos: arts }, 'Novo projeto Tomcat', dado.nome);
-      } else if (dado.tipo === 'java') {
-        await criar({ ...NOVOS.java(), modulo: dado.pasta }, 'Nova aplicação Java', dado.nome);
-      } else msg('tipo de projeto não reconhecido', 'err');
+      // o servidor inspeciona a pasta e já devolve o perfil novo (OperacoesPerfil.PerfilDeProjeto)
+      const dado = await api('GET', '/api/perfil-de-projeto?dir=' + encodeURIComponent(input.value));
+      const titulos = { npm: 'Novo projeto npm', tomcat: 'Novo projeto Tomcat', java: 'Nova aplicação Java' };
+      if (titulos[dado.tipo]) await criar(dado.perfil, titulos[dado.tipo], dado.nome);
+      else msg('tipo de projeto não reconhecido', 'err');
     } catch (e) { msg('não consegui detectar o projeto: ' + e.message, 'err'); }
   }, { once: true });
   abrirSeletorPasta(input);
@@ -1555,7 +1546,7 @@ async function carregarScripts() {
 }
 // o que vai rodar, com o comando do script por baixo (ex.: npm run start → ng serve)
 function pintarLinha() {
-  const sc = $('#n_script').value.trim() || 'start', args = $('#n_args').value.trim();
+  const sc = $('#n_script').value.trim() || TIPOS.npm.script, args = $('#n_args').value.trim();
   const achado = scripts.find(x => x.nome === sc);
   const el = $('#n_linha');
   el.className = 'doc' + (scriptsDe && !achado ? ' falta' : '');
@@ -1614,27 +1605,21 @@ function dialogo({ titulo, texto, icone, rotulo, valor = '', botao, perigo = fal
 const icoTipo = t => $('[data-novo=' + t + '] .ic').innerHTML;
 const ICO_LIXO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3"/></svg>';
 // nome vira chave do json, pasta (base/cache) e argumento do pit
-const nomeReservadoWindows = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
-const validarNome = n => n.length < 1 || n.length > 64 || n.startsWith('.') || n.endsWith('.')
-  || !/^[\p{L}\p{N}_.-]+$/u.test(n) || nomeReservadoWindows.test(n)
-  ? 'Use até 64 letras/números e - . _; não comece/termine com ponto'
+// a regra (tamanho, caracteres, ponto no início/fim, nomes reservados do Windows) vem do servidor (NOME, de /api/capacidades): vale o que Config.NomeValido decide
+const validarNome = n => n.length < 1 || n.length > NOME.max || !NOME.padrao.test(n) || NOME.reservado.test(n) ? NOME.mensagem
   : cfg.perfis[n] ? 'Já existe um perfil ' + n : '';
-const TITULO_NOVO = { tomcat: 'Novo perfil Tomcat', java: 'Nova aplicação Java', npm: 'Novo perfil npm',
-                      war: 'Novo Tomcat com war pronto', zip: 'Novo pacote Java', comando: 'Novo perfil Comando' };
 
 $('#dup').onclick = () => {
   fecharMais();
-  const c = coletar();
-  ['porta', 'portaDebug', 'portaJmx', 'portaAjp'].forEach(k => { if (c[k]) c[k] += 1; });
-  delete c.portaShutdown; delete c.url;
-  criar(c, 'Duplicar ' + atual, atual + '-copia');
+  // o servidor troca as portas e tira shutdown/url (OperacoesPerfil.Duplicar); aqui vai o que está na tela
+  criar(coletar(), 'Duplicar ' + atual, atual + '-copia', atual);
 };
-async function criar(p, titulo, sugestao = '') {
+async function criar(p, titulo, sugestao = '', duplicaDe = null) {
   const tipo = tipoDe(p);
 
   if (tipo === 'comando' && !p.comando) {
     const n = await dialogo({
-      titulo: titulo || TITULO_NOVO[tipo], icone: icoTipo(tipo),
+      titulo: titulo || TIPOS[tipo].tituloNovo, icone: icoTipo(tipo),
       texto: 'O nome aparece na lateral, na bandeja e no pit up <nome>.',
       rotulo: 'Nome do perfil', valor: sugestao, botao: 'Continuar', validar: validarNome, permitirIgual: true,
     });
@@ -1646,22 +1631,21 @@ async function criar(p, titulo, sugestao = '') {
     });
     if (!comando) return;
     p.comando = comando;
-    cfg.perfis[n] = p;
-    try { cfg._versao = (await api('PUT', '/api/cfg', cfg)).versao; }
-    catch (e) { delete cfg.perfis[n]; msg(e.message, 'err'); return; }
+    try { versao = (await api('POST', '/api/perfis', { nome: n, perfil: p, versao })).versao; }
+    catch (e) { msg(e.message, 'err'); return; }
     lsSet('pit.perfil', n);
     carregar(n);
     return;
   }
 
   const n = await dialogo({
-    titulo: titulo || TITULO_NOVO[tipo], icone: icoTipo(tipo),
+    titulo: titulo || TIPOS[tipo].tituloNovo, icone: icoTipo(tipo),
     texto: 'O nome aparece na lateral, na bandeja e no pit up <nome>.',
     rotulo: 'Nome do perfil', valor: sugestao, botao: 'Criar perfil', validar: validarNome, permitirIgual: true,
     acao: async n => {
-      cfg.perfis[n] = p;
-      try { cfg._versao = (await api('PUT', '/api/cfg', cfg)).versao; }
-      catch (e) { delete cfg.perfis[n]; throw e; }
+      versao = (duplicaDe
+        ? await api('POST', '/api/p/' + encodeURIComponent(duplicaDe) + '/duplicar', { para: n, perfil: p, versao })
+        : await api('POST', '/api/perfis', { nome: n, perfil: p, versao })).versao;
     },
   });
   if (!n) return;
@@ -1679,7 +1663,7 @@ async function renomear() {
     titulo: 'Renomear perfil', icone: icoTipo(tipoDe(cfg.perfis[velho])),
     texto: 'A pasta do perfil (base do Tomcat ou cache) e o log vão junto.',
     rotulo: 'Nome do perfil', valor: velho, botao: 'Renomear', validar: validarNome,
-     acao: n => api('POST', '/api/p/' + encodeURIComponent(velho) + '/renomear', { para: n, versao: cfg._versao }),
+     acao: n => api('POST', '/api/p/' + encodeURIComponent(velho) + '/renomear', { para: n, versao }),
   });
   if (!n) return;
   lsSet('pit.perfil', n);
@@ -1688,6 +1672,7 @@ async function renomear() {
 }
 $('#ren').onclick = renomear;
 $('#nome').ondblclick = renomear;
+$('#delInvalido').onclick = () => $('#del').onclick();
 $('#del').onclick = async () => {
   fecharMais();
   const alvo = atual;
@@ -1695,7 +1680,7 @@ $('#del').onclick = async () => {
     titulo: 'Excluir ' + alvo + '?', icone: ICO_LIXO, perigo: true, botao: 'Excluir perfil',
     texto: 'Sai do perfis.json (a versão anterior fica em perfis.json.bak). Por padrão a pasta da base é mantida.',
     opcao: 'Apagar também a pasta da base (bases/' + alvo + ')',
-    acao: (_, apagarBase) => api('POST', '/api/p/' + encodeURIComponent(alvo) + '/remover', { versao: cfg._versao, apagarBase }),
+    acao: (_, apagarBase) => api('POST', '/api/p/' + encodeURIComponent(alvo) + '/remover', { versao, apagarBase }),
   });
   if (ok) carregar();
 };
@@ -1733,9 +1718,16 @@ $('#vazioAjustes').onclick = abrirAjustes;
 (async () => {
   $('#endereco').textContent = 'v3 · ' + location.host;
   pintarTema();
+  const tiposOk = await carregarTipos().then(() => true, e => {
+    msg('não consegui o catálogo de tipos e ações (/api/tipos, /api/capacidades): ' + e.message + ' — tentando de novo', 'err');
+    return false;
+  });
   api('GET', '/api/tomcats').then(l => $('#tomcats').innerHTML = l.map(t => `<option value="${esc(t)}">`).join('')).catch(() => {});
   // A descoberta dos projetos acontece ao abrir um perfil Tomcat, sem bloquear os demais tipos.
-  await carregar();
+  if (tiposOk) await carregar();
+  else {
+    const tentar = setInterval(() => carregarTipos().then(() => { clearInterval(tentar); msg('catálogo de tipos carregado', 'on'); return carregar(); }, () => {}), 3000);
+  }
   api('GET', '/api/ajustes').then(a => { if (a.primeiraVez) abrirAjustes(); }).catch(() => {});
   setInterval(atualizarStatus, 3000);
 })().catch(e => msg(e.message, 'err'));

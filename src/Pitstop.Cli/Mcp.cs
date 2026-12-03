@@ -15,44 +15,59 @@ public static class Mcp
     const string Vazio = """{"type":"object","properties":{}}""";
     const string Perfil = """{"type":"object","properties":{"perfil":{"type":"string"}},"required":["perfil"]}""";
     const string Dir = """{"type":"object","properties":{"dir":{"type":"string"}}}""";
-    static object T(string n, string d, string schema)
+    /// <summary>O que a ferramenta faz: vira as anotações do MCP. Parâmetro obrigatório de <see cref="T"/>: ferramenta nova não nasce readOnly por esquecimento.</summary>
+    readonly record struct Efeito(bool Mutavel, bool Destrutiva)
     {
-        var mutavel = n is "pitstop_save_profile" or "pitstop_delete_profile" or
-            "pitstop_rename_profile" or "pitstop_action" or "pitstop_update_settings" or
-            "pitstop_show_window" or "pitstop_shutdown";
-        var destrutiva = n is "pitstop_delete_profile" or "pitstop_action" or "pitstop_shutdown";
-        return new
-        {
-            name = n, description = d, inputSchema = JsonNode.Parse(schema)!,
-            annotations = new
-            {
-                readOnlyHint = !mutavel, destructiveHint = destrutiva,
-                idempotentHint = !mutavel, openWorldHint = false
-            }
-        };
+        public static readonly Efeito Leitura = new(false, false);
+        public static readonly Efeito Altera = new(true, false);
+        public static readonly Efeito Destroi = new(true, true);
     }
+
+    static object T(string n, string d, string schema, Efeito efeito) => new
+    {
+        name = n, description = d, inputSchema = JsonNode.Parse(schema)!,
+        annotations = new
+        {
+            readOnlyHint = !efeito.Mutavel, destructiveHint = efeito.Destrutiva,
+            idempotentHint = !efeito.Mutavel, openWorldHint = false
+        }
+    };
+
+    /// <summary>pitstop_action: mutável/destrutiva se alguma ação do catálogo for; o enum e a descrição também vêm de lá.</summary>
+    static readonly Efeito EfeitoAcao = new(CatalogoAcoes.AlgumaMutavel, CatalogoAcoes.AlgumaDestrutiva);
+
+    static readonly string EsquemaAcao = new JsonObject
+    {
+        ["type"] = "object",
+        ["properties"] = new JsonObject
+        {
+            ["perfil"] = new JsonObject { ["type"] = "string" },
+            ["acao"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(CatalogoAcoes.Ids.Select(i => (JsonNode)JsonValue.Create(i)).ToArray()) },
+        },
+        ["required"] = new JsonArray("perfil", "acao"),
+    }.ToJsonString();
 
     public static readonly object[] Ferramentas =
     [
-        T("pitstop_status", "Consulta perfis, execução, URLs e estado dos serviços; não altera nada.", Vazio),
-        T("pitstop_profiles", "Lista os nomes e tipos de perfis configurados sem mostrar todos os detalhes.", Vazio),
-        T("pitstop_profile", "Lê os detalhes do perfil indicado (pode conter caminhos e variáveis privadas).", Perfil),
-        T("pitstop_save_profile", "Cria ou altera campos de um perfil, preservando demais campos. Pode configurar comandos executáveis; obtenha aprovação do usuário.", """{"type":"object","properties":{"perfil":{"type":"string"},"dados":{"type":"object"}},"required":["perfil","dados"]}"""),
-        T("pitstop_delete_profile", "Remove o perfil da configuração pela operação segura central; por padrão preserva base/cache/dados, com opção apagarBase para remover também bases/<perfil>. Recusa execução/ownership externo; confirme antes.", """{"type":"object","properties":{"perfil":{"type":"string"},"apagarBase":{"type":"boolean","description":"Quando true, apaga também a pasta física da base em bases/<perfil>."}},"required":["perfil"]}"""),
-        T("pitstop_rename_profile", "Renomeia um perfil parado, preservando dados quando possível e recusando alterações externas concorrentes.", """{"type":"object","properties":{"perfil":{"type":"string"},"novo":{"type":"string"}},"required":["perfil","novo"]}"""),
-        T("pitstop_action", "Ações de perfil pela API local: start, debug, stop, reiniciar, build, sync, preparar, abrir, terminal ou limpar. Confirme ações destrutivas.", """{"type":"object","properties":{"perfil":{"type":"string"},"acao":{"type":"string","enum":["start","debug","stop","reiniciar","build","sync","preparar","abrir","terminal","limpar"]}},"required":["perfil","acao"]}"""),
-        T("pitstop_logs", "Lê as últimas linhas do log da instância Pitstop em execução, sem acompanhar indefinidamente.", """{"type":"object","properties":{"perfil":{"type":"string"},"linhas":{"type":"integer","minimum":1,"maximum":200}},"required":["perfil"]}"""),
-        T("pitstop_projects", "Descobre repositórios Maven e módulos WAR (dir opcional).", Dir),
-        T("pitstop_inspect", "Inspeciona uma pasta para sugerir novos perfis Maven ou npm; não executa nada.", """{"type":"object","properties":{"dir":{"type":"string"}},"required":["dir"]}"""),
-        T("pitstop_folders", "Navega por pastas locais sem listar conteúdo de arquivos.", Dir),
-        T("pitstop_tomcats", "Lista instalações Tomcat identificadas na máquina.", Vazio),
-        T("pitstop_java_mains", "Descobre classes Java com main no módulo indicado.", """{"type":"object","properties":{"modulo":{"type":"string"}},"required":["modulo"]}"""),
-        T("pitstop_npm_scripts", "Lista scripts npm de um perfil salvo.", Perfil),
-        T("pitstop_package_versions", "Descobre versões disponíveis de pacote WAR/JAR/ZIP.", """{"type":"object","properties":{"arq":{"type":"string"},"ext":{"type":"string"}},"required":["arq"]}"""),
-        T("pitstop_settings", "Lê ajustes globais locais (podem conter caminhos privados).", Vazio),
-        T("pitstop_update_settings", "Altera somente os ajustes globais fornecidos, validando pelo Pitstop; requer aprovação.", """{"type":"object","properties":{"valores":{"type":"object"}},"required":["valores"]}"""),
-        T("pitstop_show_window", "Pede à instância desktop para exibir sua janela.", Vazio),
-        T("pitstop_shutdown", "Encerra a instância Pitstop e seus perfis. Ação destrutiva; confirmar.", """{"type":"object","properties":{"rapido":{"type":"boolean"}}}""")
+        T("pitstop_status", "Consulta perfis, execução, URLs e estado dos serviços; não altera nada.", Vazio, Efeito.Leitura),
+        T("pitstop_profiles", "Lista os nomes e tipos de perfis configurados sem mostrar todos os detalhes.", Vazio, Efeito.Leitura),
+        T("pitstop_profile", "Lê os detalhes do perfil indicado (pode conter caminhos e variáveis privadas).", Perfil, Efeito.Leitura),
+        T("pitstop_save_profile", "Cria ou altera campos de um perfil, preservando demais campos. Pode configurar comandos executáveis; obtenha aprovação do usuário.", """{"type":"object","properties":{"perfil":{"type":"string"},"dados":{"type":"object"}},"required":["perfil","dados"]}""", Efeito.Altera),
+        T("pitstop_delete_profile", "Remove o perfil da configuração pela operação segura central; por padrão preserva base/cache/dados, com opção apagarBase para remover também bases/<perfil>. Recusa execução/ownership externo; confirme antes.", """{"type":"object","properties":{"perfil":{"type":"string"},"apagarBase":{"type":"boolean","description":"Quando true, apaga também a pasta física da base em bases/<perfil>."}},"required":["perfil"]}""", Efeito.Destroi),
+        T("pitstop_rename_profile", "Renomeia um perfil parado, preservando dados quando possível e recusando alterações externas concorrentes.", """{"type":"object","properties":{"perfil":{"type":"string"},"novo":{"type":"string"}},"required":["perfil","novo"]}""", Efeito.Altera),
+        T("pitstop_action", "Ações de perfil pela API local: " + CatalogoAcoes.Lista() + ". Confirme ações destrutivas.", EsquemaAcao, EfeitoAcao),
+        T("pitstop_logs", "Lê as últimas linhas do log da instância Pitstop em execução, sem acompanhar indefinidamente.", """{"type":"object","properties":{"perfil":{"type":"string"},"linhas":{"type":"integer","minimum":1,"maximum":200}},"required":["perfil"]}""", Efeito.Leitura),
+        T("pitstop_projects", "Descobre repositórios Maven e módulos WAR (dir opcional).", Dir, Efeito.Leitura),
+        T("pitstop_inspect", "Inspeciona uma pasta para sugerir novos perfis Maven ou npm; não executa nada.", """{"type":"object","properties":{"dir":{"type":"string"}},"required":["dir"]}""", Efeito.Leitura),
+        T("pitstop_folders", "Navega por pastas locais sem listar conteúdo de arquivos.", Dir, Efeito.Leitura),
+        T("pitstop_tomcats", "Lista instalações Tomcat identificadas na máquina.", Vazio, Efeito.Leitura),
+        T("pitstop_java_mains", "Descobre classes Java com main no módulo indicado.", """{"type":"object","properties":{"modulo":{"type":"string"}},"required":["modulo"]}""", Efeito.Leitura),
+        T("pitstop_npm_scripts", "Lista scripts npm de um perfil salvo.", Perfil, Efeito.Leitura),
+        T("pitstop_package_versions", "Descobre versões disponíveis de pacote WAR/JAR/ZIP.", """{"type":"object","properties":{"arq":{"type":"string"},"ext":{"type":"string"}},"required":["arq"]}""", Efeito.Leitura),
+        T("pitstop_settings", "Lê ajustes globais locais (podem conter caminhos privados).", Vazio, Efeito.Leitura),
+        T("pitstop_update_settings", "Altera somente os ajustes globais fornecidos, validando pelo Pitstop; requer aprovação.", """{"type":"object","properties":{"valores":{"type":"object"}},"required":["valores"]}""", Efeito.Altera),
+        T("pitstop_show_window", "Pede à instância desktop para exibir sua janela.", Vazio, Efeito.Altera),
+        T("pitstop_shutdown", "Encerra a instância Pitstop e seus perfis. Ação destrutiva; confirmar.", """{"type":"object","properties":{"rapido":{"type":"boolean"}}}""", Efeito.Destroi)
     ];
 
     public static string CatalogoJson() => JsonSerializer.Serialize(new
@@ -68,7 +83,7 @@ public static class Mcp
     {
         var entrada = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         Console.OutputEncoding = new UTF8Encoding(false);
-        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + Env.Num("RUNNER_PORTA", 9999)), Timeout = TimeSpan.FromSeconds(20) };
+        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + Ajustes.Porta), Timeout = TimeSpan.FromSeconds(20) };
         string? linha;
         while ((linha = await entrada.ReadLineAsync()) != null)
         {
@@ -174,7 +189,7 @@ public static class Mcp
     static async Task<string> Acao(HttpClient http, JsonElement args)
     {
         var acao = Campo(args, "acao");
-        if (!new[] { "start", "debug", "stop", "reiniciar", "build", "sync", "preparar", "abrir", "terminal", "limpar" }.Contains(acao))
+        if (CatalogoAcoes.Obter(acao) is null)
             throw new ArgumentException("ação não permitida: " + acao);
         return await Pedir(http, HttpMethod.Post, "/api/p/" + Nome(args) + "/" + acao, "{}");
     }
@@ -186,10 +201,11 @@ public static class Mcp
     {
         var cfg = await LerConfig(http);
         var perfis = cfg["perfis"]?.AsObject() ?? new JsonObject();
-        return JsonSerializer.Serialize(perfis.Select(p => new
+        // perfil de tipo inválido aparece com o erro; os outros listam normalmente
+        return JsonSerializer.Serialize(perfis.Select(p =>
         {
-            nome = p.Key,
-            tipo = p.Value?["tipo"]?.ToString() ?? "tomcat"
+            try { return new JsonObject { ["nome"] = p.Key, ["tipo"] = Tipos.De(p.Value as JsonObject, p.Key).Id() }; }
+            catch (ErroRunner ex) { return new JsonObject { ["nome"] = p.Key, ["tipo"] = null, ["invalido"] = true, ["erro"] = ex.Message }; }
         }));
     }
 
@@ -201,39 +217,27 @@ public static class Mcp
         return perfil.ToJsonString();
     }
 
-    static async Task<string> Renomear(HttpClient http, string nome, string novo)
-    {
-        var cfg = await LerConfig(http);
-        var versao = JsonAux.Txt(cfg, "_versao") ?? throw new InvalidOperationException("a configuração não informou sua versão");
-        return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/renomear",
-            JsonSerializer.Serialize(new { para = novo, versao }));
-    }
+    /// <summary>Versão atual do perfis.json, para renomear e remover (a conferência contra edição concorrente vale durante a operação).</summary>
+    static async Task<string> VersaoAtual(HttpClient http) =>
+        JsonAux.Txt(JsonNode.Parse(await Pedir(http, HttpMethod.Get, "/api/versao")), "versao")
+        ?? throw new InvalidOperationException("o Pitstop não informou a versão da configuração");
 
+    static async Task<string> Renomear(HttpClient http, string nome, string novo) =>
+        await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/renomear",
+            JsonSerializer.Serialize(new { para = novo, versao = await VersaoAtual(http) }));
+
+    /// <summary>Cria o perfil ou altera só os campos enviados: o merge é feito pelo Pitstop em cima do arquivo atual.</summary>
     static async Task<string> SalvarPerfil(HttpClient http, string nome, JsonElement dados)
     {
         if (dados.ValueKind != JsonValueKind.Object) throw new ArgumentException("dados precisam ser um objeto JSON");
-        var cfg = await LerConfig(http);
-        var perfis = cfg["perfis"]!.AsObject();
-        var chave = Uri.UnescapeDataString(nome);
-        var novos = JsonNode.Parse(dados.GetRawText())!.AsObject();
-        if (perfis[chave] is JsonObject existente)
-        {
-            foreach (var (campo, valor) in novos)
-                existente[campo] = valor?.DeepClone();
-        }
-        else perfis[chave] = novos;
-        return await Pedir(http, HttpMethod.Put, "/api/cfg", cfg.ToJsonString());
+        return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/mesclar", "{\"dados\":" + dados.GetRawText() + "}");
     }
 
     static async Task<string> ExcluirPerfil(HttpClient http, string nome, JsonElement args)
     {
-        var chave = Uri.UnescapeDataString(nome);
-        var cfg = await LerConfig(http);
-        if (cfg["perfis"]?[chave] == null) throw new ArgumentException("perfil não encontrado");
-        var versao = JsonAux.Txt(cfg, "_versao") ?? throw new InvalidOperationException("a configuração não informou sua versão");
         var apagarBase = Campo(args, "apagarBase").Equals("true", StringComparison.OrdinalIgnoreCase);
         return await Pedir(http, HttpMethod.Post, "/api/p/" + nome + "/remover",
-            JsonSerializer.Serialize(new { versao, apagarBase }));
+            JsonSerializer.Serialize(new { versao = await VersaoAtual(http), apagarBase }));
     }
 
     static async Task<string> Pedir(HttpClient http, HttpMethod metodo, string rota, string? json = null)
