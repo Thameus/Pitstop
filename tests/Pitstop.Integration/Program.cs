@@ -1762,6 +1762,9 @@ try
         Checar(lido86["perfis"]!["npm"]!["projetos"] == null && ((System.Text.Json.Nodes.JsonArray)lido86["perfis"]!["novo"]!["projetos"]!).Count == 1, "#86 migração só no Tomcat sem projetos");
         Checar(File.ReadAllText(arquivo86) == antigo86, "#86 ler não regrava o arquivo");
 
+        File.WriteAllText(arquivo86, "{\"perfis\":{\"nulo\":{\"projetos\":null,\"artefatos\":[{\"repo\":\"C:/p/a\"}]}}}");
+        Checar(string.Join("|", ((System.Text.Json.Nodes.JsonArray)Config.Ler()["perfis"]!["nulo"]!["projetos"]!).Select(x => (string)x!)) == "C:/p/a", "#86 projetos null migra como ausente");
+
         // HTTP
         File.WriteAllText(arquivo86, "{\n  \"perfis\": {\n    \"base86\": { \"tipo\": \"comando\", \"comando\": \"echo um\", \"porta\": 9300 },\n"
             + "    \"tc86\": { \"porta\": 8080, \"portaDebug\": 5005, \"portaShutdown\": 8005, \"url\": \"http://localhost:8080/x/\", \"artefatos\": [] }\n  }\n}\n");
@@ -1794,6 +1797,10 @@ try
             foreach (var (metodo, rota) in new[] { (HttpMethod.Post, "/api/validar"), (HttpMethod.Put, "/api/p/base86"), (HttpMethod.Post, "/api/perfis"),
                 (HttpMethod.Post, "/api/p/base86/duplicar"), (HttpMethod.Post, "/api/p/base86/mesclar"), (HttpMethod.Get, "/api/perfil-de-projeto?dir=x") })
                 Checar((await Pedir86(metodo, rota, "{}", xpit: false)).Codigo == 403, $"#86 {metodo} {rota} sem X-PIT deveria ser 403");
+
+            foreach (var (metodo, rota) in new[] { (HttpMethod.Post, "/api/validar"), (HttpMethod.Put, "/api/p/base86"), (HttpMethod.Post, "/api/perfis"), (HttpMethod.Post, "/api/p/base86/duplicar"), (HttpMethod.Post, "/api/p/base86/mesclar") })
+                Checar((await Pedir86(metodo, rota, "{ não é json")).Codigo == 400, $"#86 {metodo} {rota} com JSON inválido deveria ser 400");
+            Checar((await Pedir86(HttpMethod.Post, "/api/p/nao-existe/duplicar", "{\"para\":\"z86\",\"versao\":" + Esc86(await Versao86()) + ",\"perfil\":{\"porta\":1}}")).Codigo == 400 && !Nomes86().Contains("z86", StringComparison.Ordinal), "#86 duplicar de origem inexistente é recusado mesmo com perfil no corpo");
 
             // validar
             var (codV1, corpoV1, _) = await Pedir86(HttpMethod.Post, "/api/validar", """{"perfil":{"tipo":"npm","script":"dev"}}""");

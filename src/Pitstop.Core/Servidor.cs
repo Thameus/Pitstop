@@ -26,7 +26,7 @@ public sealed class Servidor(Runner runner, int porta)
     static readonly Regex RotaDuplicar = new(@"^/api/p/([\w.-]+)/duplicar$");
     /// <summary>
     /// GETs de /api que recebem caminho/dado local e por isso exigem X-PIT (impede que outra origem sonde o disco).
-    /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, status, tomcats, tipos, capacidades, ajustes e o SSE de log
+    /// Rota nova que lê caminho local entra aqui. Fora da lista: cfg, versao e novo (só devolvem a versão do perfis.json e um perfil-modelo, sem caminho local), status, tomcats, tipos, capacidades, ajustes e o SSE de log
     /// (EventSource não manda cabeçalho). Todo método que não é GET exige X-PIT, em qualquer rota.
     /// </summary>
     static readonly HashSet<string> GetsProtegidos = new(StringComparer.Ordinal)

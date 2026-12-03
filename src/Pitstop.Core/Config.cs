@@ -174,7 +174,7 @@ public static class Config
         if (cfg["perfis"] is not JsonObject perfis) return;
         foreach (var (_, node) in perfis)
         {
-            if (node is not JsonObject p || p.ContainsKey("projetos") || p["artefatos"] is not JsonArray artefatos) continue;
+            if (node is not JsonObject p || p["projetos"] is not null || p["artefatos"] is not JsonArray artefatos) continue;
             if (!string.IsNullOrEmpty(JsonAux.Txt(p, "tipo")) && JsonAux.Txt(p, "tipo") != TipoPerfil.Tomcat.Id()) continue;
             var repos = artefatos.OfType<JsonObject>().Select(a => JsonAux.Txt(a, "repo") ?? "")
                 .Where(r => r != "").Distinct(StringComparer.OrdinalIgnoreCase);

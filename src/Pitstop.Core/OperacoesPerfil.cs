@@ -109,7 +109,8 @@ public static class OperacoesPerfil
         return Config.Alterar(versao, cfg =>
         {
             var perfis = Perfis(cfg);
-            var fonte = perfilEditado ?? perfis[origem] as JsonObject ?? throw new ErroRunner("perfil não existe: " + origem);
+            var salvo = perfis[origem] as JsonObject ?? throw new ErroRunner("perfil não existe: " + origem);
+            var fonte = perfilEditado ?? salvo;
             if (perfis.ContainsKey(novo)) throw new ErroRunner("Já existe um perfil " + novo);
             perfis[novo] = PerfilDuplicado(cfg, fonte);
         });
