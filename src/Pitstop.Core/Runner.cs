@@ -823,41 +823,42 @@ public sealed class Runner
     {
         try
         {
+            var def = CatalogoAcoes.Obter(acao) ?? throw new ErroRunner("ação desconhecida: " + acao);
             // durante a saída um start/build novo seria morto logo em seguida
-            if (Saindo && acao != "stop" && acao != "limpar") throw new ErroRunner("runner encerrando");
-            switch (acao)
+            if (Saindo && !def.DuranteSaida) throw new ErroRunner("runner encerrando");
+            switch (def.Id)
             {
-                case "start":
-                case "debug":
-                    await Iniciar(nome, acao == "debug").ConfigureAwait(false);
+                case AcaoPerfil.Start:
+                case AcaoPerfil.Debug:
+                    await Iniciar(nome, def.Id == AcaoPerfil.Debug).ConfigureAwait(false);
                     break;
-                case "stop":
+                case AcaoPerfil.Stop:
                     await Parar(nome).ConfigureAwait(false);
                     break;
-                case "reiniciar":
+                case AcaoPerfil.Reiniciar:
                     ReservarReinicio(nome);
                     break;
-                case "build":
+                case AcaoPerfil.Build:
                     // validação e reserva na hora (erro = 400 na tela, balão na tray); o build segue em segundo plano
                     var reserva = await ReservarBuild(nome).ConfigureAwait(false);
                     _ = RodarBuild(nome, reserva, false).ContinueWith(t => Log(nome, "[pit] ERRO " + t.Exception!.InnerException?.Message),
                         TaskContinuationOptions.OnlyOnFaulted);
                     break;
-                case "sync":
+                case AcaoPerfil.Sync:
                     return new ResultadoAcao { Copiados = Sync(nome) };
-                case "preparar":
+                case AcaoPerfil.Preparar:
                     var pp = Config.LerPerfil(Config.Ler(), nome);
                     if (!pp.Info.Aceita(AcaoPerfil.Preparar)) throw new ErroRunner("perfil Comando não tem ação Preparar");
                     return new ResultadoAcao { Publicado = pp.Info.Estrategia.Preparar(pp) };
-                case "limpar":
+                case AcaoPerfil.Limpar:
                     Logs.Limpar(nome);
                     break;
-                case "abrir":
+                case AcaoPerfil.Abrir:
                     var url = Config.LerPerfil(Config.Ler(), nome).Url
                               ?? throw new ErroRunner("perfil sem URL (aplicação Java abre a própria janela)");
                     Proc.AbrirUrl(url);
                     break;
-                case "terminal":
+                case AcaoPerfil.Terminal:
                     var pt = Config.LerPerfil(Config.Ler(), nome);
                     if (!pt.Info.TemTerminal) throw new ErroRunner("Abrir terminal se aplica ao perfil Comando");
                     ComandoApp.AbrirTerminal(pt);

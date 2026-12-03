@@ -1562,6 +1562,172 @@ try
         Console.WriteLine("OK #82 X-PIT central (inclui /api/versoes) e erros 400/404/500");
     }
 
+    // #85: catálogo único de ações (id, tipos aceitos, rótulo, resultado, mutável/destrutiva) e estado do perfil numa função só.
+    {
+        var ids85 = CatalogoAcoes.Ids.ToArray();
+        Checar(ids85.SequenceEqual(AcaoPerfil.Todas) && ids85.Length == 10 && ids85.Distinct().Count() == 10
+            && ids85[0] == "start" && ids85[^1] == "limpar", "#85 ids do catálogo na ordem de sempre: " + string.Join(",", ids85));
+        // toda ação que um tipo lista existe no catálogo; Aceita vem do catálogo (universais + as listadas)
+        foreach (var t85 in Tipos.Todos)
+        {
+            foreach (var a85 in t85.Acoes) Checar(CatalogoAcoes.Obter(a85) != null, $"#85 {t85.Id} lista ação fora do catálogo: {a85}");
+            foreach (var def85 in CatalogoAcoes.Todas)
+                Checar(t85.Aceita(def85.Id) == (def85.Universal || t85.Acoes.Contains(def85.Id)), $"#85 Aceita({t85.Id}, {def85.Id})");
+            foreach (var u85 in new[] { "start", "stop", "reiniciar", "limpar" })
+                Checar(t85.Aceita(u85), $"#85 {t85.Id} aceita a ação universal {u85}");
+        }
+        Checar(!TipoPerfil.Npm.Info().Aceita("debug") && TipoPerfil.Comando.Info().Aceita("terminal") && !TipoPerfil.Tomcat.Info().Aceita("terminal")
+            && !TipoPerfil.Tomcat.Info().Aceita("nao-existe") && CatalogoAcoes.Obter("nao-existe") is null && CatalogoAcoes.Obter(null) is null,
+            "#85 ação fora do catálogo não é aceita por tipo nenhum");
+        // mutável / destrutiva
+        Checar(CatalogoAcoes.Todas.Where(a => a.Destrutiva).Select(a => a.Id).Order().SequenceEqual(new[] { "limpar", "reiniciar", "stop" })
+            && !CatalogoAcoes.Obter("abrir")!.Mutavel && CatalogoAcoes.Obter("start")!.Mutavel && CatalogoAcoes.AlgumaMutavel && CatalogoAcoes.AlgumaDestrutiva,
+            "#85 mutável/destrutiva do catálogo");
+        // textos de resultado (os mesmos da tela web; o "comando iniciado" que só a web tinha agora vale para a janela também)
+        string Msg85(string acao, TipoPerfil tipo, int? copiados = null) => CatalogoAcoes.Obter(acao)!.Mensagem(tipo.Info(), copiados);
+        Checar(Msg85("start", TipoPerfil.Comando) == "comando iniciado — acompanhe no log"
+            && Msg85("start", TipoPerfil.Npm) == "npm subindo — fica no ar quando compilar (acompanhe no log)"
+            && Msg85("start", TipoPerfil.Java) == "pedido: compila o que mudou e sobe — acompanhe no log"
+            && Msg85("debug", TipoPerfil.Zip) == "subindo — extrai o pacote se preciso (acompanhe no log)"
+            && Msg85("start", TipoPerfil.War) == "subindo — extrai o pacote se preciso (acompanhe no log)"
+            && Msg85("start", TipoPerfil.Tomcat) == "iniciar: ok"
+            && Msg85("build", TipoPerfil.Zip) == "extraindo o pacote de novo — acompanhe no log"
+            && Msg85("build", TipoPerfil.Npm) == "build iniciado — acompanhe no log"
+            && Msg85("reiniciar", TipoPerfil.Tomcat) == "reiniciando — para e sobe no mesmo modo (acompanhe no log)"
+            && Msg85("sync", TipoPerfil.Tomcat, 3) == "3 arquivo(s) copiado(s)"
+            && Msg85("terminal", TipoPerfil.Comando) == "abrir terminal: ok" && Msg85("abrir", TipoPerfil.Npm) == "abrir: ok" && Msg85("stop", TipoPerfil.Java) == "parar: ok",
+            "#85 textos de resultado das ações");
+
+        // regra do nome de perfil que a web recebe == Config.NomeValido
+        var padrao85 = new System.Text.RegularExpressions.Regex(NomePerfil.Padrao, System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var reservado85 = new System.Text.RegularExpressions.Regex(NomePerfil.Reservado, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        foreach (var nome85 in new[] { "a", "meu-app", "app.v2", "Ação_1", "ünï", "x".PadRight(64, 'x'), "x".PadRight(65, 'x'), "", ".a", "a.", "a b", "a/b", "a\\b", "..", "con", "COM1", "nul.txt", "lpt9", "com10", "console", "a+b", "日本語" })
+        {
+            var web85 = nome85.Length is > 0 and <= NomePerfil.Max && padrao85.IsMatch(nome85) && !reservado85.IsMatch(nome85);
+            Checar(web85 == Config.NomeValido(nome85), $"#85 regra de nome da web difere da do servidor para \"{nome85}\"");
+        }
+
+        // estado do perfil: uma função, três textos (cabeçalho, lateral, bandeja) e a cor
+        var agora85 = 1_000_000L;
+        StatusPerfil S85(TipoPerfil tipo, StatusExecucao? e = null, Ultimo? u = null, bool emUso = false, string? erro = null) =>
+            new() { Nome = "p", Tipo = tipo.Info().Familia, Info = tipo.Info(), Porta = 8080, PortaDebug = 5005, EmUso = emUso, Execucao = e, Ultimo = u, Erro = erro };
+        StatusExecucao E85(TipoExecucao t, long? pronto = null, bool falha = false) => new() { Tipo = t, Pid = 1, Desde = agora85 - 5000, Pronto = pronto, Falha = falha, LinhaFalha = falha ? "ERRO x" : null };
+        void Estado85(string rotulo, StatusPerfil? st, string k, string txt, string pill, string bandeja, string cor, bool rodando = false, bool build = false, bool reinicio = false)
+        {
+            var est = Estados.EstadoDe(st, agora85);
+            Checar(est.K == k && est.Rotulo == txt && est.Texto == pill && est.Bandeja == bandeja && est.Cor == cor && est.Rodando == rodando && est.Build == build && est.Reinicio == reinicio,
+                $"#85 estado {rotulo}: {JsonAux.Serializar(est)}");
+        }
+        Estado85("sem status", null, "parado", "parado", "Parado", "parado", "off");
+        Estado85("inválido", S85(TipoPerfil.Tomcat, erro: "tipo ruim"), "erro", "inválido", "Perfil inválido · tipo ruim", "inválido: tipo ruim", "err");
+        Estado85("falha", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Tomcat, agora85 - 2000, true)), "erro", "falha", "Falha · ERRO x", "falha: ERRO x", "err", rodando: true);
+        Estado85("externo subindo", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Externo)), "ocupado", "subindo", "Iniciando externamente…", "iniciando externamente", "warn", rodando: true);
+        Estado85("externo no ar", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Externo, agora85 - 1000)), "externo", "no ar", "No ar · iniciado pelo terminal ou outra instância", "no ar (iniciado externamente)", "dbg", rodando: true);
+        Estado85("reinício", S85(TipoPerfil.Java, E85(TipoExecucao.Reinicio)), "ocupado", "reiniciando", "Reiniciando…", "reiniciando", "warn", rodando: true, reinicio: true);
+        Estado85("build", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Build)), "ocupado", "build", "Build em andamento · 5s", "build 5s", "warn", build: true);
+        Estado85("subindo", S85(TipoPerfil.Npm, E85(TipoExecucao.Npm)), "ocupado", "subindo", "Subindo…", "subindo", "warn", rodando: true);
+        Estado85("subindo em debug", S85(TipoPerfil.Java, E85(TipoExecucao.Debug)), "ocupado", "subindo", "Subindo em debug…", "subindo (debug)", "warn", rodando: true);
+        Estado85("no ar", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Tomcat, agora85 - 2000)), "noar", "no ar", "No ar · subiu em 3s", "no ar", "ok", rodando: true);
+        Estado85("debug", S85(TipoPerfil.Tomcat, E85(TipoExecucao.Debug, agora85 - 2000)), "debug", "debug", "Debug · porta 5005", "debug :5005", "dbg", rodando: true);
+        Estado85("externo (java)", S85(TipoPerfil.Java, emUso: true), "externo", "externo", "Executando externamente", "executando externamente", "dbg", rodando: true);
+        Estado85("externo (comando)", S85(TipoPerfil.Comando, emUso: true), "externo", "externo", "Executando externamente", "executando externamente", "dbg", rodando: true);
+        Estado85("porta ocupada", S85(TipoPerfil.Tomcat, emUso: true), "portaocupada", "porta ocupada", "Porta 8080 ocupada por outro processo", "porta 8080 ocupada", "warn", rodando: true);
+        Estado85("última execução falhou", S85(TipoPerfil.Tomcat, u: new Ultimo { Tipo = TipoExecucao.Tomcat, Falha = true, LinhaFalha = "ERRO y" }), "erro", "falha", "Falha · ERRO y", "falha: ERRO y", "err");
+        Estado85("caiu", S85(TipoPerfil.Tomcat, u: new Ultimo { Tipo = TipoExecucao.Tomcat, Parado = false, Codigo = 3 }), "erro", "caiu", "Caiu · código 3", "caiu (código 3)", "err");
+        Estado85("auto-parado", S85(TipoPerfil.Tomcat, u: new Ultimo { Tipo = TipoExecucao.Tomcat, Parado = true, Motivo = "auto-duracao" }), "parado", "parado", "Parado · auto-parado após duração", "parado", "off");
+        Estado85("último build falhou", S85(TipoPerfil.Tomcat, u: new Ultimo { Tipo = TipoExecucao.Build, Ok = false }), "parado", "parado", "Parado · último build falhou", "parado", "off");
+        Estado85("build cancelado", S85(TipoPerfil.Tomcat, u: new Ultimo { Tipo = TipoExecucao.Build, Ok = false, Cancelado = true }), "parado", "parado", "Parado", "parado", "off");
+        // quando cada botão aparece / habilita
+        var parado85 = Estados.EstadoDe(S85(TipoPerfil.Tomcat), agora85);
+        var noar85 = Estados.EstadoDe(S85(TipoPerfil.Tomcat, E85(TipoExecucao.Tomcat, agora85 - 2000)), agora85);
+        var reinicio85 = Estados.EstadoDe(S85(TipoPerfil.Tomcat, E85(TipoExecucao.Reinicio)), agora85);
+        var build85 = Estados.EstadoDe(S85(TipoPerfil.Tomcat, E85(TipoExecucao.Build)), agora85);
+        Checar(parado85.Livre && parado85.Atende(Quando.Livre) && !parado85.Atende(Quando.Ocupado) && !parado85.Atende(Quando.Reiniciavel) && !parado85.Atende(Quando.Rodando)
+            && noar85.Atende(Quando.Ocupado) && noar85.Atende(Quando.Reiniciavel) && noar85.Atende(Quando.Rodando) && noar85.Atende(Quando.SemBuild)
+            && !reinicio85.Atende(Quando.Reiniciavel) && reinicio85.Atende(Quando.Rodando)
+            && build85.Atende(Quando.Ocupado) && !build85.Atende(Quando.SemBuild) && !build85.Atende(Quando.Rodando) && build85.Atende(Quando.Sempre),
+            "#85 Quando: livre, ocupado, reiniciável, rodando, sem build");
+        Checar(CatalogoAcoes.Todas.Where(a => a.Botao).Select(a => a.Id).SequenceEqual(new[] { "start", "debug", "stop", "reiniciar", "build", "sync", "abrir", "terminal" }),
+            "#85 botões do cabeçalho: os de sempre (preparar e limpar não ganharam botão)");
+        var estJson85 = JsonAux.Serializar(Estados.EstadoDe(S85(TipoPerfil.Tomcat, E85(TipoExecucao.Tomcat, agora85 - 2000)), agora85));
+        Checar(estJson85.Contains("\"k\":\"noar\"", StringComparison.Ordinal) && estJson85.Contains("\"cor\":\"ok\"", StringComparison.Ordinal)
+            && estJson85.Contains("\"livre\":false", StringComparison.Ordinal), "#85 JSON do estado: " + estJson85);
+
+        // runner: ação fora do catálogo continua recusada (e vai para o log do perfil)
+        var runner85 = new Runner();
+        var recusou85 = false;
+        try { await runner85.Acao("qualquer", "nao-existe"); } catch (ErroRunner ex) { recusou85 = ex.Message == "ação desconhecida: nao-existe"; }
+        Checar(recusou85, "#85 Runner.Acao recusa ação fora do catálogo");
+
+        // HTTP: /api/capacidades (sem X-PIT, como /api/tipos), estado dentro de /api/status, ação desconhecida recusada
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), "{\n  \"perfis\": {\n    \"Cat85\": { \"tipo\": \"comando\", \"comando\": \"echo teste\" }\n  }\n}\n");
+        var l85 = new TcpListener(IPAddress.Loopback, 0); l85.Start(); var porta85 = ((IPEndPoint)l85.LocalEndpoint).Port; l85.Stop();
+        var srv85 = new Servidor(runner85, porta85);
+        Checar(await srv85.Iniciar(), "#85 servidor HTTP isolado deveria iniciar");
+        try
+        {
+            using var http85 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + porta85) };
+            async Task<(int Codigo, string Corpo)> Pedir85(HttpMethod metodo, string rota, bool xpit = true)
+            {
+                using var rq = new HttpRequestMessage(metodo, rota);
+                if (xpit) rq.Headers.Add("X-PIT", "1");
+                if (metodo != HttpMethod.Get) rq.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                using var rs = await http85.SendAsync(rq);
+                return ((int)rs.StatusCode, await rs.Content.ReadAsStringAsync());
+            }
+            var (codCap, corpoCap) = await Pedir85(HttpMethod.Get, "/api/capacidades", xpit: false);
+            var cap85 = System.Text.Json.Nodes.JsonNode.Parse(corpoCap)!;
+            var acoes85 = cap85["acoes"]!.AsArray();
+            Checar(codCap == 200 && acoes85.Select(a => (string)a!["id"]!).SequenceEqual(ids85), "#85 GET /api/capacidades: " + corpoCap);
+            var debug85 = acoes85.Single(a => (string)a!["id"]! == "debug")!;
+            Checar(debug85["tipos"]!.AsArray().Select(t => (string)t!).Order().SequenceEqual(new[] { "java", "tomcat", "war", "zip" }) && (bool)debug85["botao"]! && (string)debug85["mostrar"]! == "livre",
+                "#85 /api/capacidades: debug aceito por tomcat, war, java e zip, botão só com o perfil livre: " + debug85);
+            var stop85 = acoes85.Single(a => (string)a!["id"]! == "stop")!;
+            Checar((bool)stop85["destrutiva"]! && stop85["tipos"]!.AsArray().Count == Tipos.Todos.Count && (string)stop85["rotulo"]! == "Parar", "#85 /api/capacidades: stop destrutiva, todos os tipos");
+            var start85 = acoes85.Single(a => (string)a!["id"]! == "start")!;
+            Checar(start85["resultados"]!.AsArray().Any(r => (string)r!["texto"]! == "comando iniciado — acompanhe no log" && r["tipos"]!.AsArray().Select(t => (string)t!).SequenceEqual(new[] { "comando" })),
+                "#85 /api/capacidades: texto de resultado do start por tipo");
+            Checar((string)cap85["nome"]!["mensagem"]! == NomePerfil.Mensagem && (int)cap85["nome"]!["max"]! == 64, "#85 /api/capacidades: regra do nome de perfil");
+
+            var (codSt, corpoSt) = await Pedir85(HttpMethod.Get, "/api/status", xpit: false);
+            Checar(codSt == 200 && corpoSt.Contains("\"estado\":{\"k\":\"parado\",\"rotulo\":\"parado\",\"texto\":\"Parado\",\"bandeja\":\"parado\"", StringComparison.Ordinal), "#85 /api/status traz o estado de cada perfil: " + corpoSt);
+
+            // ação fora do catálogo: a rota nem existe (404); sem X-PIT continua barrada como antes (403)
+            var (codDes, _) = await Pedir85(HttpMethod.Post, "/api/p/Cat85/nao-existe");
+            Checar(codDes == 404, $"#85 ação desconhecida deveria ser 404, veio {codDes}");
+            var (codSemPit, _) = await Pedir85(HttpMethod.Post, "/api/p/Cat85/nao-existe", xpit: false);
+            Checar(codSemPit == 403, $"#85 POST sem X-PIT continua 403, veio {codSemPit}");
+            var (codAb, corpoAb) = await Pedir85(HttpMethod.Post, "/api/p/Cat85/abrir");
+            Checar(codAb == 400 && corpoAb.Contains("sem URL", StringComparison.Ordinal), $"#85 abrir sem URL segue 400: {codAb} {corpoAb}");
+        }
+        finally
+        {
+            await srv85.Parar();
+        }
+
+        // MCP: enum, allowlist e anotações saem do catálogo; ferramenta sem efeito declarado nem compila
+        var tools85 = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(Pitstop.Cli.Mcp.Ferramentas))!.AsArray();
+        var acaoTool85 = tools85.Single(t => (string)t!["name"]! == "pitstop_action")!;
+        var enum85 = acaoTool85["inputSchema"]!["properties"]!["acao"]!["enum"]!.AsArray().Select(x => (string)x!).ToArray();
+        Checar(enum85.SequenceEqual(ids85), "#85 MCP: enum de pitstop_action = catálogo");
+        Checar((string)acaoTool85["description"]! == "Ações de perfil pela API local: start, debug, stop, reiniciar, build, sync, preparar, abrir, terminal ou limpar. Confirme ações destrutivas.",
+            "#85 MCP: descrição de pitstop_action lista as ações do catálogo");
+        Checar(!(bool)acaoTool85["annotations"]!["readOnlyHint"]! && (bool)acaoTool85["annotations"]!["destructiveHint"]!, "#85 MCP: pitstop_action é mutável e destrutiva");
+        var somenteLeitura85 = new[] { "pitstop_status", "pitstop_profiles", "pitstop_profile", "pitstop_logs", "pitstop_projects", "pitstop_inspect", "pitstop_folders", "pitstop_tomcats",
+            "pitstop_java_mains", "pitstop_npm_scripts", "pitstop_package_versions", "pitstop_settings" };
+        var altera85 = new[] { "pitstop_save_profile", "pitstop_rename_profile", "pitstop_update_settings", "pitstop_show_window" };
+        var destroi85 = new[] { "pitstop_delete_profile", "pitstop_shutdown" };
+        Checar(tools85.Count == somenteLeitura85.Length + altera85.Length + destroi85.Length + 1, "#85 MCP: toda ferramenta tem o efeito conferido neste teste");
+        foreach (var t85 in tools85)
+        {
+            var n85 = (string)t85!["name"]!;
+            var ro = (bool)t85["annotations"]!["readOnlyHint"]!; var des = (bool)t85["annotations"]!["destructiveHint"]!;
+            if (n85 == "pitstop_action") continue;
+            Checar(somenteLeitura85.Contains(n85) ? ro && !des : altera85.Contains(n85) ? !ro && !des : destroi85.Contains(n85) && !ro && des, $"#85 MCP: anotações de {n85}");
+        }
+        Console.WriteLine("OK #85 catálogo único de ações e estados: tipos aceitos, textos, estado do perfil, /api/capacidades, /api/status, runner e MCP");
+    }
+
     InstalacaoTestes.Executar(Checar);
 
     Console.WriteLine("INTEGRATION OK");

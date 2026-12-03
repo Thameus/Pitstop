@@ -1,7 +1,5 @@
 # Decisões
 
-Registro de decisões do projeto: data, pergunta, decisão, motivo.
-
 ## 2026-11-18 — Pasta padrão de instalação no Linux
 
 - **Pergunta:** a pasta padrão de instalação no Linux deve mudar de `~/.local/share/pitstop` (minúsculo) para `Pitstop`, como no Windows?
@@ -19,6 +17,15 @@ Registro de decisões do projeto: data, pergunta, decisão, motivo.
 - **Pergunta:** como tratar os alertas 4 e 5 de path do CodeQL e proteger as rotas GET que recebem caminhos locais?
 - **Decisão:** `/api/pastas`, `/api/inspecionar`, `/api/projetos`, `/api/mains` e `/api/scripts` exigem o cabeçalho `X-PIT: 1`. Os alertas 4 e 5 do CodeQL são falsos positivos: o servidor escuta só em loopback, valida o Host e não habilita CORS.
 - **Motivo:** o cabeçalho customizado impede que uma página externa dispare essas leituras de caminhos pelo navegador, e as demais proteções já tornam o fluxo de dados alcançável apenas localmente.
+
+## 2026-12-03 — #85 catálogo único de ações e estados (PR #98)
+
+- **Pergunta**: a bandeja deve seguir a mesma regra de estado da janela e da web, mesmo mudando dois casos visíveis (perfil que caiu; porta em uso por fora com última execução com falha)?
+  **Decisão**: sim, alinhada com a janela/web.
+  **Motivo**: uma regra só em `Estados.EstadoDe`; a divergência anterior era inconsistência, não comportamento desejado.
+- **Pergunta**: Preparar e Limpar ganham botão no cabeçalho dos tipos que os aceitam?
+  **Decisão**: não neste PR (`Botao = false` no catálogo).
+  **Motivo**: o pedido era nenhuma mudança visual além das descritas; continuam na API e no MCP.
 
 ## 2026-12-03 — Separador único de argumentos (#88)
 
