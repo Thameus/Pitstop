@@ -48,7 +48,7 @@ public static class OperacoesPerfil
         var arts = (p["artefatos"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToList();
         if (tipo == TipoPerfil.War && arts.Any(a => JsonAux.Txt(a, "war") == null)) throw new ErroRunner("war sem arquivo (aba Pacotes)");
         // war sem contexto = nome do arquivo (app.war -> /app), igual ao runner
-        var ctx = arts.Where(a => JsonAux.NaoFalso(a, "ativo"))
+        var ctx = arts.Where(a => JsonAux.Bool(a, "ativo", true))
             .Select(a => (JsonAux.Txt(a, "contexto") ?? (JsonAux.Txt(a, "war") is { } w ? "/" + Path.GetFileNameWithoutExtension(w) : "")).Trim('/').Replace('/', '#')).ToList();
         if (ctx.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ctx.Count) throw new ErroRunner("dois artefatos marcados com o mesmo contexto");
     }

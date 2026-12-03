@@ -281,7 +281,7 @@ public sealed class Servidor(Runner runner, int porta)
             {
                 var corpo = await LerCorpo(req);
                 var versao = JsonAux.Txt(corpo, "versao") ?? throw new ErroRunner("informe a versão atual de perfis.json");
-                var apagarBase = Opcoes.ApagarBaseHttp.Any(k => BoolJson(corpo, k));
+                var apagarBase = Opcoes.ApagarBaseHttp.Any(k => JsonAux.Bool(corpo, k));
                 await Responder(res, 200, runner.Remover(md.Groups[1].Value, versao, apagarBase));
                 return;
             }
@@ -389,9 +389,6 @@ public sealed class Servidor(Runner runner, int porta)
 
     static JsonObject Objeto(JsonNode? corpo, string chave) =>
         (corpo as JsonObject)?[chave] as JsonObject ?? throw new ErroRunner("informe \"" + chave + "\" (objeto JSON)");
-
-    static bool BoolJson(JsonNode? o, string chave) =>
-        o is JsonObject obj && obj.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b;
 
     static async Task Responder(HttpResponse res, int codigo, object? corpo)
     {

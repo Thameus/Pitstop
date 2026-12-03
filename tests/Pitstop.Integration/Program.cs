@@ -2091,6 +2091,7 @@ try
     }
 
     InstalacaoTestes.Executar(Checar);
+    BooleanosJsonTestes.Executar(Checar);
 
     Console.WriteLine("INTEGRATION OK");
 }

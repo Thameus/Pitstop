@@ -488,10 +488,10 @@ public static class Config
             ProntoUrl = JsonAux.Txt(p, "prontoUrl"),
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             Artefatos = todos.Where(a => a.Ativo).ToList(),
-            PrepararAoIniciar = p["prepararAoIniciar"]?.GetValue<bool>() == true,
-            SyncAutomatico = p["syncAutomatico"]?.GetValue<bool>() == true,
-            PublicacaoDireta = p["publicacaoDireta"]?.GetValue<bool>() == true,
-            ReloadAutomatico = p["reloadAutomatico"]?.GetValue<bool>() == true,
+            PrepararAoIniciar = JsonAux.Bool(p, "prepararAoIniciar"),
+            SyncAutomatico = JsonAux.Bool(p, "syncAutomatico"),
+            PublicacaoDireta = JsonAux.Bool(p, "publicacaoDireta"),
+            ReloadAutomatico = JsonAux.Bool(p, "reloadAutomatico"),
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
         };
     }
@@ -507,7 +507,7 @@ public static class Config
 
     static Artefato LerArtefato(JsonObject a) => new()
     {
-        Ativo = JsonAux.NaoFalso(a, "ativo"),
+        Ativo = JsonAux.Bool(a, "ativo", true),
         Repo = JsonAux.Txt(a, "repo") ?? "",
         Modulo = JsonAux.Txt(a, "modulo") ?? "",
         Contexto = JsonAux.Txt(a, "contexto") ?? "",
@@ -532,7 +532,7 @@ public static class Config
         var c = ctx.Trim('/');
         return new Artefato
         {
-            Ativo = JsonAux.NaoFalso(a, "ativo"),
+            Ativo = JsonAux.Bool(a, "ativo", true),
             Contexto = ctx,
             War = war,
             Extracao = Pacote.Destino(Path.Combine(cache, "war"), c == "" ? "ROOT" : c.Replace('/', '#'), war),
@@ -571,7 +571,7 @@ public static class Config
             Args = JsonAux.Txt(p, "args") ?? "",
             PathExtra = JsonAux.Txt(p, "pathExtra") ?? "",
             PortaDebug = TipoPerfil.Java.Info().PortaDebugOu(JsonAux.Num(p, "portaDebug")),
-            CompilarAntes = JsonAux.NaoFalso(p, "compilarAntes"),
+            CompilarAntes = JsonAux.Bool(p, "compilarAntes", true),
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
@@ -619,9 +619,6 @@ public static class Config
     /// </summary>
     const string ProntoNpm = @"(?i)compiled successfully|compiled with warnings|ready in \d|Local:\s+https?://";
 
-    static bool Sim(JsonObject p, string chave) =>
-        p.TryGetPropertyValue(chave, out var v) && v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b;
-
     /// <summary>Perfil "comando": usa a pasta do perfil, depois a pasta global de projetos e por fim o HOME.</summary>
     static Perfil PerfilComando(JsonObject cfg, string nome, JsonObject p)
     {
@@ -656,8 +653,8 @@ public static class Config
             Url = JsonAux.Txt(p, "url"),
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
-            AbrirNavegadorPronto = Sim(p, "abrirNavegadorPronto"),
-            AutoIniciar = Sim(p, "autoIniciar"),
+            AbrirNavegadorPronto = JsonAux.Bool(p, "abrirNavegadorPronto"),
+            AutoIniciar = JsonAux.Bool(p, "autoIniciar"),
             TimeoutExecucaoSeg = JsonAux.Num(p, "timeoutExecucaoSeg"),
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
             Cache = cache,
