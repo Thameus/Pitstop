@@ -43,7 +43,7 @@ public static class MemoriaProcessos
             if (snapshot == null) return new(null, "indisponivel");
             return Medir(pid, identidade, snapshot);
         }
-        catch { return new(null, "indisponivel"); }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { return new(null, "indisponivel"); /* saiu ou sem acesso: estado explícito, não zero */ }
     }
 
     /// <summary>Soma a raiz e os descendentes do snapshot. Filho que sumiu é ignorado; só a raiz ilegível invalida.</summary>
@@ -55,7 +55,7 @@ public static class MemoriaProcessos
             using var raiz = Process.GetProcessById(pid);
             return Medir(pid, raiz.StartTime, arvore);
         }
-        catch { return new(null, "indisponivel"); }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { return new(null, "indisponivel"); /* saiu ou sem acesso: estado explícito, não zero */ }
     }
 
     static ResultadoMemoria Medir(int pid, DateTime identidade, ArvoreProcessos arvore)
@@ -99,7 +99,7 @@ public static class MemoriaProcessos
                 if (pid == raiz && identidade.StartTime != identidadeRaiz.StartTime) return new(null, "indisponivel");
                 total = checked(total + checked(identidade.RssPaginas * Environment.SystemPageSize));
             }
-            catch { return new(null, "indisponivel"); }
+            catch (OverflowException) { return new(null, "indisponivel"); /* soma estourou: sem número confiável */ }
             if (arvore.Filhos.TryGetValue(pid, out var descendentes)) foreach (var filho in descendentes) fila.Enqueue(filho);
         }
         return new(total, "disponivel");
@@ -120,7 +120,7 @@ public static class MemoriaProcessos
             stat = new(long.Parse(campos[19]), long.Parse(campos[21]));
             return true;
         }
-        catch { return false; }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { return false; /* /proc/<pid>/stat sumiu ou veio fora do formato: processo saiu */ }
     }
 
     static ResultadoMemoria MedirWindows(int raiz, DateTime identidadeRaiz, ArvoreProcessos arvore)
@@ -136,7 +136,7 @@ public static class MemoriaProcessos
                 if (pid == raiz && p.StartTime != identidadeRaiz) return new(null, "indisponivel");
                 total = checked(total + p.WorkingSet64);
             }
-            catch
+            catch (Exception e) when (So.FalhaDeProcesso(e))
             {
                 if (pid == raiz) return new(null, "indisponivel");
                 continue; // filho que terminou (ou sem acesso) depois do snapshot: ignorado
@@ -181,7 +181,11 @@ public static class MemoriaProcessos
             }
             return filhos;
         }
-        catch { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Diag.Aviso("capturar árvore de processos (/proc)", e);
+            return null;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

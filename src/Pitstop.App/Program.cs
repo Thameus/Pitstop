@@ -80,24 +80,5 @@ static class Instancia
 /// <summary>logs/pitstop.log; o mesmo erro repetido entra no máximo a cada 5 min.</summary>
 static class Registro
 {
-    static readonly object Trava = new();
-    static string ultimo = "";
-    static DateTime em = DateTime.MinValue;
-
-    public static void Erro(object? erro)
-    {
-        try
-        {
-            var txt = (erro?.ToString() ?? "").Trim();
-            lock (Trava)
-            {
-                if (txt == ultimo && (DateTime.Now - em).TotalMinutes < 5) return;
-                ultimo = txt;
-                em = DateTime.Now;
-                Directory.CreateDirectory(Raiz.Logs);
-                File.AppendAllText(Path.Combine(Raiz.Logs, "pitstop.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {txt}{Environment.NewLine}");
-            }
-        }
-        catch { }
-    }
+    public static void Erro(object? erro) => Diag.Registrar(erro?.ToString() ?? "");
 }
