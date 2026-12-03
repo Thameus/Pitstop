@@ -433,7 +433,7 @@ try
         },
     };
     File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"), configAuto.ToJsonString());
-    var runnerAuto = new Runner();
+    var runnerAuto = new Runner(stopTimeoutSeg: 5);   // #88: o stop do Comando segue STOP_TIMEOUT_SEG; o cenário foi escrito com os 5 s de antes
     await runnerAuto.Iniciar("auto-fixture", false);
     Ultimo? ultimoAuto = null;
     await EsperarAsync(async () =>
@@ -536,6 +536,22 @@ try
         }, timeoutMs: 30000);
         Checar(ultimoFalha?.Motivo == "auto-duracao", "auto-parada deve tentar de novo após falha e encerrar o processo (motivo=" + ultimoFalha?.Motivo + ")");
         Console.WriteLine("OK #43 auto-parada com falha reverte Parando e repete com recuo");
+
+        // #88: o stop do Comando espera STOP_TIMEOUT_SEG (aqui 1 s injetado), não 5 s fixos
+        var perfilPrazo = (System.Text.Json.Nodes.JsonObject)perfilFalha.DeepClone();
+        perfilPrazo.Remove("autoPararAposSeg");
+        File.WriteAllText(arquivoPerfis, new System.Text.Json.Nodes.JsonObject { ["perfis"] = new System.Text.Json.Nodes.JsonObject { ["cmd-prazo"] = perfilPrazo } }.ToJsonString());
+        var runnerPrazo = new Runner((_, _) => { /* o processo resiste ao stop */ }, stopTimeoutSeg: 1);
+        var logsPrazo = new List<string>();
+        runnerPrazo.Logs.Direto = l => { lock (logsPrazo) logsPrazo.Add(l); };
+        await runnerPrazo.Iniciar("cmd-prazo", false);
+        var pidPrazo = (await runnerPrazo.Status()).Single(s => s.Nome == "cmd-prazo").Execucao!.Pid;
+        try { await runnerPrazo.Parar("cmd-prazo"); } catch (ErroRunner) { /* esperado: o kill injetado não mata */ }
+        lock (logsPrazo)
+            Checar(logsPrazo.Any(l => l.Contains("não encerrou em 1s", StringComparison.Ordinal)),
+                "#88 stop do Comando deve usar o prazo do Runner (STOP_TIMEOUT_SEG), não 5 s fixos");
+        So.Encerrar(pidPrazo, true);
+        Console.WriteLine("OK #88 prazo de parada do Comando segue STOP_TIMEOUT_SEG");
 
         // falhaLog já casado: o timer de 3 s não pode marcar pronto
         using var procFalha = Process.GetCurrentProcess();
@@ -923,11 +939,11 @@ try
             MatarSeVivo(procJvm4.Id);
 
             // Cenário 5: divisão de argumentos, exclusão de Bootstrap stop e proteção contra colisão de prefixo de base.
-            var argsComEspaco = So.DividirArgumentos("\"C:\\Program Files\\Java\\bin\\java.exe\" \"-Dcatalina.base=C:\\meus perfis\\app\" org.apache.catalina.startup.Bootstrap start");
+            var argsComEspaco = JavaApp.DividirArgs("\"C:\\Program Files\\Java\\bin\\java.exe\" \"-Dcatalina.base=C:\\meus perfis\\app\" org.apache.catalina.startup.Bootstrap start");
             Checar(So.ExtrairCatalinaBase(argsComEspaco)?.EndsWith("app", StringComparison.OrdinalIgnoreCase) == true &&
                 !So.EhComandoStopTomcat(argsComEspaco),
                 "#54 parser de argumentos deve extrair -Dcatalina.base com espaço sem marcar como stop");
-            var argsStop = So.DividirArgumentos("java -Dcatalina.base=/tmp/app org.apache.catalina.startup.Bootstrap stop");
+            var argsStop = JavaApp.DividirArgs("java -Dcatalina.base=/tmp/app org.apache.catalina.startup.Bootstrap stop");
             Checar(So.EhComandoStopTomcat(argsStop), "#54 Bootstrap stop deve ser ignorado na descoberta de servidor");
             var snapFalso = new[]
             {

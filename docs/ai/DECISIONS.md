@@ -19,3 +19,21 @@ Registro de decisões do projeto: data, pergunta, decisão, motivo.
 - **Pergunta:** como tratar os alertas 4 e 5 de path do CodeQL e proteger as rotas GET que recebem caminhos locais?
 - **Decisão:** `/api/pastas`, `/api/inspecionar`, `/api/projetos`, `/api/mains` e `/api/scripts` exigem o cabeçalho `X-PIT: 1`. Os alertas 4 e 5 do CodeQL são falsos positivos: o servidor escuta só em loopback, valida o Host e não habilita CORS.
 - **Motivo:** o cabeçalho customizado impede que uma página externa dispare essas leituras de caminhos pelo navegador, e as demais proteções já tornam o fluxo de dados alcançável apenas localmente.
+
+## 2026-12-03 — Separador único de argumentos (#88)
+
+- **Pergunta:** `JavaApp.DividirArgs` (aceita aspa simples no início do argumento) e `So.DividirArgumentos` (só aspas duplas) devem virar uma função só?
+- **Decisão:** uma função só, `JavaApp.DividirArgs`. `So.DividirArgumentos` foi removida e a leitura da linha de comando das JVMs usa a unificada.
+- **Motivo:** uma regra de aspas só; a aspa simples é inofensiva na linha de comando de JVMs lida do sistema.
+
+## 2026-12-03 — Timeout de parada do Comando usa STOP_TIMEOUT_SEG (#88)
+
+- **Pergunta:** o stop do perfil Comando (fixo em 5 s) deve seguir `STOP_TIMEOUT_SEG` do `.env` como os outros tipos?
+- **Decisão:** sim. O prazo de parada (e o do kill forçado) do Comando é `Config.StopTimeout` (padrão 20 s). `ProntoTimeoutSeg` (60 s) continua fixo.
+- **Motivo:** uma política de timeout só; quem configurou o `.env` espera que valha para todos os tipos.
+
+## 2026-12-03 — Booleanos do JSON: unificar só depois do #85 (#88)
+
+- **Pergunta:** unificar `GetValue<bool>()`, `Sim` e `JsonAux.NaoFalso` já no #88?
+- **Decisão:** não. Fica como está; a unificação é um acompanhamento a fazer depois que o #85 for mesclado.
+- **Motivo:** `GetValue<bool>()` lança com valor não booleano e `Sim` não; unificar muda comportamento e `Servidor.cs` (#85) tem uma cópia.

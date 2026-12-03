@@ -1,29 +1,39 @@
+using System.Text;
+
 namespace Pitstop;
 
 /// <summary>
-/// Registro de falhas que o runner contorna (arquivo que não apagou, leitura que virou "vazio"): grava em
-/// logs/pitstop.log, o mesmo arquivo do <c>Registro.Erro</c> da janela. Nunca lança: registrar não pode piorar a falha.
-/// Repetição idêntica em menos de 5 minutos é ignorada (um laço de status não enche o arquivo).
+/// Registro de falhas que o runner contorna (arquivo que não apagou, leitura que virou "vazio") em logs/pitstop.log.
+/// É o único escritor desse arquivo (a janela chama <see cref="Registrar"/> pelo <c>Registro.Erro</c>): uma trava só.
+/// Nunca lança: registrar não pode piorar a falha. A mesma mensagem não entra de novo em menos de 5 minutos
+/// (guardada por mensagem, então duas falhas alternadas, como dois perfis com pit.pid ilegível, não enchem o arquivo).
 /// </summary>
 public static class Diag
 {
+    static readonly TimeSpan Janela = TimeSpan.FromMinutes(5);
     static readonly object Trava = new();
-    static string ultimo = "";
-    static DateTime em = DateTime.MinValue;
+    static readonly Dictionary<string, DateTime> Vistas = new();
 
-    public static void Aviso(string onde, Exception e)
+    public static void Aviso(string onde, Exception e) =>
+        Registrar("[aviso] " + onde + ": " + e.GetType().Name + ": " + e.Message);
+
+    public static void Registrar(string texto)
     {
         try
         {
-            var txt = onde + ": " + e.GetType().Name + ": " + e.Message;
+            texto = texto.Trim();
+            var agora = DateTime.Now;
             lock (Trava)
             {
-                if (txt == ultimo && (DateTime.Now - em).TotalMinutes < 5) return;
-                ultimo = txt;
-                em = DateTime.Now;
+                if (Vistas.TryGetValue(texto, out var quando) && agora - quando < Janela) return;
+                foreach (var velha in Vistas.Where(kv => agora - kv.Value >= Janela).Select(kv => kv.Key).ToList())
+                    Vistas.Remove(velha);
+                Vistas[texto] = agora;
                 Directory.CreateDirectory(Raiz.Logs);
-                File.AppendAllText(Path.Combine(Raiz.Logs, "pitstop.log"),
-                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [aviso] {txt}{Environment.NewLine}");
+                // ReadWrite: a janela e o CLI são processos distintos escrevendo no mesmo arquivo
+                using var fs = new FileStream(Path.Combine(Raiz.Logs, "pitstop.log"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var linha = Encoding.UTF8.GetBytes($"{agora:yyyy-MM-dd HH:mm:ss} {texto}{Environment.NewLine}");
+                fs.Write(linha, 0, linha.Length);
             }
         }
         catch (Exception) { /* sem onde registrar (disco cheio, sem permissão): o chamador já contornou a falha original */ }

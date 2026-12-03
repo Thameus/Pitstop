@@ -136,7 +136,7 @@ public static class PidArquivo
             File.WriteAllText(Caminho(p), pidPai + "|" + inicio);
             GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
         }
-        catch { /* sem arquivo só perde o stop de outra instância */ }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
 
         var rastreamento = new List<EntradaArvore>();
         if (inicio is long ini) rastreamento.Add(new EntradaArvore(pidPai, ini, nomePai));

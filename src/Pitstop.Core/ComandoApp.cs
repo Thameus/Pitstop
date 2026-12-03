@@ -6,7 +6,6 @@ namespace Pitstop;
 /// <summary>Executor genérico do perfil "comando": shell, script temporário, ambiente e validação.</summary>
 public static class ComandoApp
 {
-    public const int StopTimeoutSeg = 5;
     public const int ProntoTimeoutSeg = 60;
 
     public sealed record Preparado(ProcessStartInfo Info, string Script, string ProcessoShell);

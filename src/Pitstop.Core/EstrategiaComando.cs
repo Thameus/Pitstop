@@ -175,12 +175,11 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
     public override PlanoParada PlanoParada(Runner r, string nome, Perfil p, Execucao? e) => new PlanoComando(r, nome, p, e);
 
     /// <summary>
-    /// Para o comando (árvore do processo): sinal gracioso, <see cref="ComandoApp.StopTimeoutSeg"/> de espera, depois a
+    /// Para o comando (árvore do processo): sinal gracioso, <see cref="Config.StopTimeout"/> (STOP_TIMEOUT_SEG) de espera, depois a
     /// árvore à força. A mesma sequência serve ao tempo limite de execução (<see cref="ParaTimeout"/>).
     /// </summary>
     sealed class PlanoComando : PlanoParada
     {
-        static readonly TimeSpan PrazoComando = TimeSpan.FromSeconds(ComandoApp.StopTimeoutSeg);
         readonly Runner r;
         readonly string nome;
         readonly Perfil? p;
@@ -225,12 +224,14 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
 
         public override Task<bool> NoAr() => Task.FromResult(vivo());
 
+        TimeSpan PrazoComando => TimeSpan.FromSeconds(r.TimeoutParadaSeg);
+
         public override TimeSpan Prazo => PrazoComando;
         public override TimeSpan Sonda => Tempos.SondaParadaComando;
 
         public override Task<bool> Forcar()
         {
-            r.Log(nome, "[pit] não encerrou em " + ComandoApp.StopTimeoutSeg + "s; forçando a árvore do processo " + pid);
+            r.Log(nome, "[pit] não encerrou em " + r.TimeoutParadaSeg + "s; forçando a árvore do processo " + pid);
             r.EncerrarProcesso(pid, true);
             return Task.FromResult(true);
         }

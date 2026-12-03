@@ -15,7 +15,7 @@ internal static class Tempos
     /// <summary>Depois do kill forçado (Tomcat e app Java).</summary>
     public static readonly TimeSpan PrazoAposForcado = TimeSpan.FromMilliseconds(5000);
     public static readonly TimeSpan SondaAposForcado = TimeSpan.FromMilliseconds(150);
-    /// <summary>Comando: depois do kill forçado o prazo é o mesmo da parada (<see cref="ComandoApp.StopTimeoutSeg"/>).</summary>
+    /// <summary>Comando: depois do kill forçado o prazo é o mesmo da parada (<see cref="Config.StopTimeout"/>).</summary>
     public static readonly TimeSpan SondaAposForcadoComando = TimeSpan.FromMilliseconds(50);
     /// <summary>Comando: sobras do pit.pid depois do encerramento (processo que escapou da árvore).</summary>
     public static readonly TimeSpan PrazoSobrasComando = TimeSpan.FromMilliseconds(3000);
