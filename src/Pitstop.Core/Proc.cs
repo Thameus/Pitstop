@@ -55,13 +55,14 @@ public static class Proc
             await c.ConnectAsync(IPAddress.Loopback, porta, cts.Token).ConfigureAwait(false);
             return true;
         }
-        catch { return false; }
+        catch (Exception e) when (e is SocketException or OperationCanceledException) { return false; /* recusou ou não respondeu: porta livre */ }
     }
 
     /// <summary>Navegador padrão (ShellExecute no Windows, xdg-open no Linux): não fecha junto com o runner.</summary>
     public static void AbrirUrl(string url)
     {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); } catch { }
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception e) when (e is Win32Exception or InvalidOperationException) { Diag.Aviso("abrir o navegador em " + url, e); }
     }
 
     /// <summary>Abre um terminal normal na pasta, separado do processo gerenciado pelo Pitstop.</summary>
@@ -78,7 +79,7 @@ public static class Proc
                 Process.Start(wt)?.Dispose();
                 return;
             }
-            catch { }
+            catch (Win32Exception) { /* sem Windows Terminal (wt.exe): cai no cmd.exe logo abaixo */ }
             Process.Start(new ProcessStartInfo("cmd.exe") { UseShellExecute = true, WorkingDirectory = cwd })?.Dispose();
             return;
         }
@@ -91,7 +92,7 @@ public static class Proc
                 Process.Start(new ProcessStartInfo(exe!) { UseShellExecute = false, WorkingDirectory = cwd })?.Dispose();
                 return;
             }
-            catch { }
+            catch (Win32Exception) { /* este emulador não existe aqui: tenta o próximo da lista */ }
         }
         throw new ErroRunner("nenhum terminal gráfico conhecido foi encontrado");
     }
@@ -114,7 +115,7 @@ public static class PidArquivo
     public static string NomeProcessoSeguro(Process p)
     {
         try { return p.ProcessName; }
-        catch { return ""; }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { return ""; /* saiu: sem nome */ }
     }
 
     public static string[] NomesAceitos(Perfil p) =>
@@ -135,7 +136,7 @@ public static class PidArquivo
             File.WriteAllText(Caminho(p), pidPai + "|" + inicio);
             GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
         }
-        catch { /* sem arquivo só perde o stop de outra instância */ }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
 
         var rastreamento = new List<EntradaArvore>();
         if (inicio is long ini) rastreamento.Add(new EntradaArvore(pidPai, ini, nomePai));
@@ -145,12 +146,9 @@ public static class PidArquivo
         {
             var arvore = ArvoreProcessos.Capturar();
             var encontrados = DescendentesVivos(pidPai, arvore);
-            if (p.EhTomcat)
-            {
-                foreach (var jvm in So.EncontrarProcessosTomcat(p.Base))
-                    if (encontrados.All(x => x.Pid != jvm.Pid))
-                        encontrados.Add(new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome));
-            }
+            foreach (var jvm in JvmsTomcat(p))
+                if (encontrados.All(x => x.Pid != jvm.Pid))
+                    encontrados.Add(jvm);
             lock (travaLocal)
             {
                 var mudou = false;
@@ -176,8 +174,9 @@ public static class PidArquivo
             foreach (var atraso in new[] { 20, 50, 100, 250, 500, 1000, 2000, 3000 })
             {
                 await Task.Delay(atraso).ConfigureAwait(false);
-                try { CapturarDescendentes(); } catch { }
-                try { if (child.HasExited) break; } catch { break; }
+                try { CapturarDescendentes(); }
+                catch (Exception e) { Diag.Aviso("rastrear descendentes de " + p.Nome, e); }   // laço em segundo plano: falha não derruba, tenta na próxima volta
+                try { if (child.HasExited) break; } catch (Exception e) when (So.FalhaDeProcesso(e)) { break; /* sem acesso ao processo: para de rastrear */ }
             }
         });
 
@@ -203,15 +202,9 @@ public static class PidArquivo
                     if (disco.Pid != pidPai && EntradaViva(disco) && sobreviventes.All(x => x.Pid != disco.Pid))
                         sobreviventes.Add(disco);
                 }
-                if (p.EhTomcat)
-                {
-                    foreach (var jvm in So.EncontrarProcessosTomcat(p.Base))
-                    {
-                        var entrada = new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome);
-                        if (jvm.Pid != pidPai && EntradaViva(entrada) && sobreviventes.All(x => x.Pid != jvm.Pid))
-                            sobreviventes.Add(entrada);
-                    }
-                }
+                foreach (var jvm in JvmsTomcat(p))
+                    if (jvm.Pid != pidPai && EntradaViva(jvm) && sobreviventes.All(x => x.Pid != jvm.Pid))
+                        sobreviventes.Add(jvm);
 
                 if (sobreviventes.Count > 0)
                 {
@@ -221,9 +214,18 @@ public static class PidArquivo
 
                 if (atual?.Pid == pidPai) Limpar(p);
             }
-            catch { }
+            catch (Exception e) { Diag.Aviso("fim do processo de " + p.Nome, e); }   // evento do Process: exceção solta derrubaria o runner
         };
     }
+
+    /// <summary>
+    /// A regra "Tomcat: somar as JVMs com -Dcatalina.base apontando para a base do perfil" num lugar só
+    /// (a JVM pode ter se desligado do wrapper cmd/sh). Perfil que não é Tomcat não tem nenhuma.
+    /// </summary>
+    static IEnumerable<EntradaArvore> JvmsTomcat(Perfil p, IReadOnlyList<So.ProcessoTomcat>? tomcats = null, IReadOnlySet<int>? ignorar = null) =>
+        p.EhTomcat
+            ? So.EncontrarProcessosTomcat(p.Base, tomcats, ignorar).Select(j => new EntradaArvore(j.Pid, j.Inicio, j.Nome))
+            : [];
 
     public static Registro? Ler(Perfil p)
     {
@@ -233,7 +235,8 @@ public static class PidArquivo
             if (int.TryParse(t[0], out var pid) && pid > 0)
                 return new Registro(pid, t.Length > 1 && long.TryParse(t[1], out var i) ? i : null);
         }
-        catch { }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { /* sem pit.pid: perfil sem execução registrada */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("ler " + Caminho(p), e); }
         return null;
     }
 
@@ -253,7 +256,7 @@ public static class PidArquivo
                 lista.Add(new EntradaArvore(pid, inicio, nome));
             }
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("ler " + CaminhoArvore(p), e); }
         return lista;
     }
 
@@ -266,7 +269,7 @@ public static class PidArquivo
                 .Select(x => $"{x.Pid}|{x.Inicio?.ToString() ?? ""}|{x.Nome}");
             File.WriteAllLines(CaminhoArvore(p), linhas);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoArvore(p), e); }
     }
 
     /// <summary>Atualiza pit.pid (no formato compatível pid|inicio) e pit.arvore para processos sobreviventes.</summary>
@@ -280,18 +283,22 @@ public static class PidArquivo
             File.WriteAllText(Caminho(p), principal.Pid + "|" + (principal.Inicio?.ToString() ?? ""));
             GravarArvore(p, ativos);
         }
-        catch { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("atualizar " + Caminho(p), e); }
     }
 
     public static void Limpar(Perfil p)
     {
-        try { File.Delete(Caminho(p)); } catch { }
-        try { File.Delete(CaminhoArvore(p)); } catch { }
+        ApagarRegistro(Caminho(p));
+        ApagarRegistro(CaminhoArvore(p));
     }
 
-    /// <summary><paramref name="nome"/> = nome do processo sem extensão (cmd, sh, java).</summary>
-    public static bool Vivo(Registro r, string nome) => Vivo(r, [nome]);
+    static void ApagarRegistro(string arquivo)
+    {
+        try { File.Delete(arquivo); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("apagar " + arquivo, e); }
+    }
 
+    /// <summary><paramref name="nomes"/> = nomes aceitos do processo, sem extensão (cmd, sh, java).</summary>
     public static bool Vivo(Registro r, IReadOnlyList<string> nomes)
     {
         if (!So.ProcessoVivo(r.Pid)) return false;
@@ -306,11 +313,11 @@ public static class PidArquivo
             if (r.Inicio is long t)
             {
                 try { return So.Inicio(pr) == t; }
-                catch { /* sem acesso à hora de início: fica só o nome */ }
+                catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem acesso à hora de início: fica só o nome */ }
             }
             return true;
         }
-        catch { return false; }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { return false; /* saiu ou sem acesso: não vale como vivo */ }
     }
 
     public static bool EntradaViva(EntradaArvore e)
@@ -325,11 +332,11 @@ public static class PidArquivo
             if (e.Inicio is long t)
             {
                 try { return So.Inicio(pr) == t; }
-                catch { }
+                catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* sem acesso à hora de início: vale o nome */ }
             }
             return true;
         }
-        catch { return false; }
+        catch (Exception ex) when (So.FalhaDeProcesso(ex)) { return false; /* saiu ou sem acesso: não vale como vivo */ }
     }
 
     public static List<EntradaArvore> DescendentesVivos(int pidRaiz, ArvoreProcessos? arvore = null)
@@ -379,11 +386,8 @@ public static class PidArquivo
         foreach (var item in arvoreDisco)
             AdicionarComDescendentes(item);
 
-        if (p.EhTomcat)
-        {
-            foreach (var jvm in So.EncontrarProcessosTomcat(p.Base, tomcats, ignorar))
-                AdicionarComDescendentes(new EntradaArvore(jvm.Pid, jvm.Inicio, jvm.Nome));
-        }
+        foreach (var jvm in JvmsTomcat(p, tomcats, ignorar))
+            AdicionarComDescendentes(jvm);
 
         return encontrados.Values.ToList();
     }
@@ -425,7 +429,8 @@ static class Job
     public static void Adicionar(Process p)
     {
         if (!So.Windows || Handle == IntPtr.Zero) return;
-        try { AssignProcessToJobObject(Handle, p.Handle); } catch { }
+        try { AssignProcessToJobObject(Handle, p.Handle); }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { /* o filho já saiu: nada a prender no job */ }
     }
 
     static IntPtr Criar()

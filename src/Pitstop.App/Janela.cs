@@ -456,7 +456,7 @@ sealed partial class Janela : Window
             PintarCabecalho();
             PintarStatusPaineis();
         }
-        catch (Exception) { /* perfis.json inválido: o erro aparece ao salvar/recarregar */ }
+        catch (Exception e) { Diag.Aviso("atualizar status da janela", e); }   // perfis.json inválido também cai aqui: o erro aparece ao salvar/recarregar; async void não pode lançar
         finally { consultando = false; }
     }
 

@@ -42,53 +42,50 @@ public static class SyncTomcat
         var arquivo = Marca(p, chave);
         Estado estado;
         try { estado = File.Exists(arquivo) ? JsonSerializer.Deserialize<Estado>(File.ReadAllText(arquivo)) ?? new Estado() : new Estado(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { estado = new Estado(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { estado = new Estado(); /* marca ilegível: recomeça como primeiro sync */ }
         var novos = new Dictionary<string, Copia>(So.Windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var encontrados = new HashSet<string>(So.Windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var copiados = 0;
         if (!Directory.Exists(origem)) return (0, 0, ["origem de Sync indisponível; exclusões suspensas: " + origem]);
-        if (Directory.Exists(origem))
+        foreach (var fonte in Directory.EnumerateFiles(origem, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false }))
         {
-            foreach (var fonte in Directory.EnumerateFiles(origem, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false }))
+            var relativo = Path.GetRelativePath(origem, fonte);
+            var alvo = Path.GetFullPath(Path.Combine(destino, relativo));
+            if (!Dentro(destino, alvo)) continue;
+            encontrados.Add(alvo);
+            try
             {
-                var relativo = Path.GetRelativePath(origem, fonte);
-                var alvo = Path.GetFullPath(Path.Combine(destino, relativo));
-                if (!Dentro(destino, alvo)) continue;
-                encontrados.Add(alvo);
-                try
+                var fi = new FileInfo(fonte);
+                var existe = File.Exists(alvo);
+                var foiCopiado = false;
+                if (!existe || File.GetLastWriteTimeUtc(alvo) < fi.LastWriteTimeUtc ||
+                    (estado.Copiados.ContainsKey(alvo) && new FileInfo(alvo).Length != fi.Length))
                 {
-                    var fi = new FileInfo(fonte);
-                    var existe = File.Exists(alvo);
-                    var foiCopiado = false;
-                    if (!existe || File.GetLastWriteTimeUtc(alvo) < fi.LastWriteTimeUtc ||
-                        (estado.Copiados.ContainsKey(alvo) && new FileInfo(alvo).Length != fi.Length))
+                    Directory.CreateDirectory(Path.GetDirectoryName(alvo)!);
+                    // Publica apenas depois que a cópia para o temporário terminou.
+                    var temp = alvo + ".pitstop-" + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(alvo)!);
-                        // Publica apenas depois que a cópia para o temporário terminou.
-                        var temp = alvo + ".pitstop-" + Guid.NewGuid().ToString("N") + ".tmp";
-                        try
-                        {
-                            File.Copy(fonte, temp, true);
-                            File.Move(temp, alvo, true);
-                        }
-                        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { } }
-                        copiados++;
-                        foiCopiado = true;
-                        existe = true;
+                        File.Copy(fonte, temp, true);
+                        File.Move(temp, alvo, true);
                     }
-                    // Arquivos preexistentes nunca entram no manifesto sem terem sido copiados aqui.
-                    if (foiCopiado) novos[alvo] = new Copia(new FileInfo(alvo).Length, File.GetLastWriteTimeUtc(alvo).Ticks);
-                    else if (existe && estado.Copiados.TryGetValue(alvo, out var anteriormente))
-                    {
-                        // Modificações externas não passam a ser "nossas"; preserva a assinatura original.
-                        novos[alvo] = anteriormente;
-                    }
+                    finally { try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { /* temporário preso: o próximo sync sobrescreve */ } }
+                    copiados++;
+                    foiCopiado = true;
+                    existe = true;
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                // Arquivos preexistentes nunca entram no manifesto sem terem sido copiados aqui.
+                if (foiCopiado) novos[alvo] = new Copia(new FileInfo(alvo).Length, File.GetLastWriteTimeUtc(alvo).Ticks);
+                else if (existe && estado.Copiados.TryGetValue(alvo, out var anteriormente))
                 {
-                    falhas.Add(alvo + ": " + e.Message);
-                    if (estado.Copiados.TryGetValue(alvo, out var antigo)) novos[alvo] = antigo;
+                    // Modificações externas não passam a ser "nossas"; preserva a assinatura original.
+                    novos[alvo] = anteriormente;
                 }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                falhas.Add(alvo + ": " + e.Message);
+                if (estado.Copiados.TryGetValue(alvo, out var antigo)) novos[alvo] = antigo;
             }
         }
         var excluidos = 0;
@@ -156,7 +153,7 @@ public sealed class ObservadorSync : IDisposable
     {
         if (!descartado)
             try { timer.Change(700, Timeout.Infinite); }
-            catch (ObjectDisposedException) { }
+            catch (ObjectDisposedException) { /* sync descartado entre o evento e o timer */ }
     }
 
     void Disparar()

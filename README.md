@@ -54,7 +54,7 @@ O perfil **Comando** serve para qualquer processo que não precise de um executo
 - início automático;
 - abrir terminal na pasta do perfil;
 - logs persistentes rotativos: até 10 arquivos de 5 MB por perfil;
-- parada graciosa por 5 segundos e, se necessário, encerramento forçado da árvore de processos.
+- parada graciosa por `STOP_TIMEOUT_SEG` (20 s por padrão) e, se necessário, encerramento forçado da árvore de processos.
 
 A API HTTP nunca recebe um comando arbitrário para executar: ela só aciona **perfis persistidos** na configuração.
 
@@ -204,7 +204,7 @@ O arquivo global aceita, entre outras:
 | `NODE_HOME` | Node padrão |
 | `BASES_DIR` | CATALINA_BASE dos perfis Tomcat |
 | `PACOTES_DIR` | pasta padrão de releases |
-| `STOP_TIMEOUT_SEG` | timeout geral de parada dos perfis tradicionais |
+| `STOP_TIMEOUT_SEG` | espera da parada graciosa de todos os tipos de perfil, inclusive comando, antes de forçar |
 | `RUNNER_ABRIR_NAVEGADOR` | abrir navegador ao executar `pit ui` |
 
 O arquivo `.env` real é local e ignorado pelo Git. O repositório contém apenas `.env.exemplo`.

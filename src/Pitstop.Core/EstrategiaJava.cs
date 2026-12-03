@@ -141,7 +141,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
     {
         var rodar = RodarManutencao(r, nome, p, console, res);
         var c = await JavaApp.ResolverClasspath(p, rodar, l => r.Log(nome, l), forcar).ConfigureAwait(false);
-        string Rel(string d) => Path.GetRelativePath(c.Raiz, d).Replace('\\', '/');
+        string Rel(string d) => Config.Barra(Path.GetRelativePath(c.Raiz, d));
         if (semCompilar) r.Log(nome, "[pit] compilação desligada: roda com o que já está em target/classes");
         else
         {
