@@ -1738,6 +1738,9 @@ try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(caminho)!);
             File.WriteAllText(caminho, texto);
+            // scripts de mentira (npm, catalina, java) precisam de permissão de execução no Linux
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(caminho, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         int PortaLivre87()
         {
