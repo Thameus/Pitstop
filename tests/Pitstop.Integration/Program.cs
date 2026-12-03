@@ -1712,6 +1712,141 @@ try
         Console.WriteLine("OK #85 catálogo único de ações e estados: tipos aceitos, textos, estado do perfil, /api/capacidades, /api/status, runner e MCP");
     }
 
+    // #87: pit up/start/restart pelo caminho do Runner (a mesma validação da tela), um cenário por tipo de perfil.
+    {
+        var fx87 = Path.Combine(raiz, "fx87");
+        void Gravar87(string caminho, string texto)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(caminho)!);
+            File.WriteAllText(caminho, texto);
+        }
+        int PortaLivre87()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        // Tomcat de mentira: o catalina só mostra os argumentos e sai com 4
+        var tomcat87 = Path.Combine(fx87, "tomcat-home");
+        Gravar87(Path.Combine(tomcat87, "bin", So.Catalina),
+            So.Windows ? "@echo off\r\necho CATALINA %*\r\nexit /b 4\r\n" : "#!/bin/sh\necho CATALINA \"$@\"\nexit 4\n");
+        Gravar87(Path.Combine(tomcat87, "conf", "server.xml"), "<Server port=\"8005\"><Service><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
+        Gravar87(Path.Combine(tomcat87, "conf", "logging.properties"), "handlers=java.util.logging.ConsoleHandler\n");
+        Gravar87(Path.Combine(tomcat87, "lib", "catalina.jar"), "fake");
+        var java87 = Path.Combine(fx87, "jdk");
+        Gravar87(Path.Combine(java87, "bin", So.Exe("java")), "nao e uma JVM");
+        var repo87 = Path.Combine(fx87, "repo");
+        Gravar87(Path.Combine(repo87, "pom.xml"), "<project><modelVersion>4.0.0</modelVersion><groupId>f</groupId><artifactId>f</artifactId><version>1</version></project>");
+        Gravar87(Path.Combine(repo87, "target", "app", "WEB-INF", "web.xml"), "<web-app/>");
+        var war87 = Path.Combine(fx87, "release.war");
+        using (var z87 = System.IO.Compression.ZipFile.Open(war87, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var w87 = new StreamWriter(z87.CreateEntry("WEB-INF/web.xml").Open());
+            w87.Write("<web-app/>");
+        }
+        // npm de mentira: node vazio e um npm que mostra os argumentos e sai com 2
+        var npm87 = Path.Combine(fx87, "npm-app");
+        Gravar87(Path.Combine(fx87, So.Exe("node")), "fake node");
+        Gravar87(Path.Combine(fx87, So.Lancador("npm")),
+            So.Windows ? "@echo off\r\necho NPM %*\r\nexit /b 2\r\n" : "#!/bin/sh\necho NPM \"$@\"\nexit 2\n");
+        Gravar87(Path.Combine(npm87, "package.json"), "{\"scripts\":{\"dev\":\"echo r\"}}");
+        Directory.CreateDirectory(Path.Combine(npm87, "node_modules"));
+        var pTomcat87 = PortaLivre87(); var pWar87 = PortaLivre87(); var pNpm87 = PortaLivre87();
+        string Json87(string chave, string valor) => System.Text.Json.JsonSerializer.Serialize(chave) + ":" + System.Text.Json.JsonSerializer.Serialize(valor);
+        var comandoCurto87 = So.Windows ? "echo ola-up\ncmd /d /c exit 7" : "echo ola-up\nsh -c 'exit 7'";
+        File.WriteAllText(Path.Combine(raiz, "config", "perfis.json"),
+            "{\"basesDir\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(fx87, "bases")) +
+            ",\"javaHome\":" + System.Text.Json.JsonSerializer.Serialize(java87) +
+            ",\"nodeHome\":" + System.Text.Json.JsonSerializer.Serialize(fx87) + ",\"perfis\":{" +
+            "\"up-cmd\":{\"tipo\":\"comando\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(fx87) + "," + Json87("comando", comandoCurto87) + "}," +
+            "\"up-tomcat\":{\"tipo\":\"tomcat\",\"tomcatHome\":" + System.Text.Json.JsonSerializer.Serialize(tomcat87) + ",\"porta\":" + pTomcat87 +
+                ",\"portaShutdown\":" + PortaLivre87() + ",\"artefatos\":[{\"repo\":" + System.Text.Json.JsonSerializer.Serialize(repo87) + ",\"contexto\":\"/app\",\"ativo\":true}]}," +
+            "\"up-war\":{\"tipo\":\"war\",\"tomcatHome\":" + System.Text.Json.JsonSerializer.Serialize(tomcat87) + ",\"porta\":" + pWar87 +
+                ",\"portaShutdown\":" + PortaLivre87() + ",\"artefatos\":[{\"war\":" + System.Text.Json.JsonSerializer.Serialize(war87) + ",\"contexto\":\"/release\"}]}," +
+            "\"up-npm\":{\"tipo\":\"npm\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(npm87) + ",\"script\":\"dev\",\"porta\":" + pNpm87 + "}," +
+            "\"up-npm-ruim\":{\"tipo\":\"npm\",\"pasta\":" + System.Text.Json.JsonSerializer.Serialize(npm87) + ",\"script\":\"nao-existe\",\"porta\":" + pNpm87 + "}," +
+            "\"up-java\":{\"tipo\":\"java\",\"modulo\":" + System.Text.Json.JsonSerializer.Serialize(repo87) + "}," +
+            "\"up-zip\":{\"tipo\":\"zip\",\"pacote\":" + System.Text.Json.JsonSerializer.Serialize(Path.Combine(fx87, "nao-existe.zip")) + "}" +
+            "}}");
+
+        // comando: a saída vai para o console e o código de saída do processo é o do pit
+        foreach (var verbo87 in new[] { "up", "start", "restart" })
+        {
+            var cmd87 = await ExecutarCli(verbo87, "up-cmd");
+            Checar(cmd87.Codigo == 7 && cmd87.Stdout.Contains("ola-up", StringComparison.Ordinal),
+                $"#87 pit {verbo87} (comando) deve mostrar a saída e sair com o código do comando, obtido: code={cmd87.Codigo} out='{cmd87.Stdout}' err='{cmd87.Stderr}'");
+        }
+        var cmdDebug87 = await ExecutarCli("up", "up-cmd", "--debug");
+        Checar(cmdDebug87.Codigo == 1 && cmdDebug87.Stderr.Contains("[pit] ERRO perfil Comando não tem modo Depurar", StringComparison.Ordinal),
+            $"#87 pit up --debug (comando) deve recusar, obtido: code={cmdDebug87.Codigo} err='{cmdDebug87.Stderr}'");
+        var cmdBuild87 = await ExecutarCli("up", "up-cmd", "--build");
+        Checar(cmdBuild87.Codigo == 1 && cmdBuild87.Stderr.Contains("[pit] ERRO perfil Comando não tem Build", StringComparison.Ordinal),
+            $"#87 pit up --build (comando) deve recusar, obtido: code={cmdBuild87.Codigo} err='{cmdBuild87.Stderr}'");
+
+        // tomcat: base preparada e catalina em primeiro plano (jpda com --debug), saída 4 do catalina
+        var tc87 = await ExecutarCli("up", "up-tomcat");
+        Checar(tc87.Codigo == 4 && tc87.Stdout.Contains("[pit] /app -> ", StringComparison.Ordinal) && tc87.Stdout.Contains("CATALINA run", StringComparison.Ordinal),
+            $"#87 pit up (tomcat), obtido: code={tc87.Codigo} out='{tc87.Stdout}' err='{tc87.Stderr}'");
+        var tcDebug87 = await ExecutarCli("up", "up-tomcat", "--debug");
+        Checar(tcDebug87.Codigo == 4 && tcDebug87.Stdout.Contains("CATALINA jpda run", StringComparison.Ordinal),
+            $"#87 pit up --debug (tomcat), obtido: code={tcDebug87.Codigo} out='{tcDebug87.Stdout}' err='{tcDebug87.Stderr}'");
+        using (var ocupada87 = new TcpListener(IPAddress.Loopback, pTomcat87))
+        {
+            ocupada87.Start();
+            var tcOcupada87 = await ExecutarCli("up", "up-tomcat");
+            Checar(tcOcupada87.Codigo == 1 && tcOcupada87.Stderr.Contains("porta " + pTomcat87 + " em uso", StringComparison.Ordinal),
+                $"#87 pit up (tomcat) com a porta ocupada deve recusar como a tela, obtido: code={tcOcupada87.Codigo} err='{tcOcupada87.Stderr}'");
+        }
+
+        // war: extrai o pacote (o que falta; --build extrai de novo) antes de subir
+        var war1 = await ExecutarCli("up", "up-war");
+        Checar(war1.Codigo == 4 && war1.Stdout.Contains("[pit] extraindo ", StringComparison.Ordinal) && war1.Stdout.Contains("[pit] /release -> ", StringComparison.Ordinal) && war1.Stdout.Contains("CATALINA run", StringComparison.Ordinal),
+            $"#87 pit up (war) deve extrair e subir, obtido: code={war1.Codigo} out='{war1.Stdout}' err='{war1.Stderr}'");
+        var war2 = await ExecutarCli("up", "up-war");
+        Checar(war2.Codigo == 4 && war2.Stdout.Contains("war já extraído em", StringComparison.Ordinal) && !war2.Stdout.Contains("[pit] extraindo ", StringComparison.Ordinal),
+            $"#87 pit up (war) já extraído não extrai de novo, obtido: code={war2.Codigo} out='{war2.Stdout}'");
+        var war3 = await ExecutarCli("up", "up-war", "--build");
+        Checar(war3.Codigo == 4 && war3.Stdout.Contains("[pit] extraindo ", StringComparison.Ordinal),
+            $"#87 pit up --build (war) extrai de novo, obtido: code={war3.Codigo} out='{war3.Stdout}'");
+
+        // npm: o npm do perfil roda com a saída no console; Depurar e script inexistente são recusados como na tela
+        var npm1 = await ExecutarCli("up", "up-npm");
+        Checar(npm1.Codigo == 2 && npm1.Stdout.Contains("NPM run dev", StringComparison.Ordinal),
+            $"#87 pit up (npm), obtido: code={npm1.Codigo} out='{npm1.Stdout}' err='{npm1.Stderr}'");
+        var npmDebug = await ExecutarCli("up", "up-npm", "--debug");
+        Checar(npmDebug.Codigo == 1 && npmDebug.Stderr.Contains("[pit] ERRO perfil npm não tem Depurar", StringComparison.Ordinal),
+            $"#87 pit up --debug (npm) deve recusar, obtido: code={npmDebug.Codigo} err='{npmDebug.Stderr}'");
+        var npmRuim = await ExecutarCli("up", "up-npm-ruim");
+        Checar(npmRuim.Codigo == 1 && npmRuim.Stderr.Contains("script \"nao-existe\" não existe no package.json", StringComparison.Ordinal),
+            $"#87 pit up (npm, script inexistente) deve recusar, obtido: code={npmRuim.Codigo} err='{npmRuim.Stderr}'");
+
+        // java e zip: a validação da tela (classe main, pacote) vale também no terminal
+        var java1 = await ExecutarCli("up", "up-java");
+        Checar(java1.Codigo == 1 && java1.Stderr.Contains("[pit] ERRO perfil up-java: informe a classe main", StringComparison.Ordinal),
+            $"#87 pit up (java) deve recusar sem classe main, obtido: code={java1.Codigo} err='{java1.Stderr}'");
+        var zip1 = await ExecutarCli("up", "up-zip", "--debug");
+        Checar(zip1.Codigo == 1 && zip1.Stderr.Contains("[pit] ERRO perfil up-zip: pacote não encontrado", StringComparison.Ordinal),
+            $"#87 pit up --debug (zip) deve recusar sem o pacote, obtido: code={zip1.Codigo} err='{zip1.Stderr}'");
+
+        // tabela única: opção desconhecida recusada em todo comando, com o mesmo texto; os apelidos continuam valendo
+        var semOpcao87 = await ExecutarCli("up", "up-cmd", "--nao-existe");
+        Checar(semOpcao87.Codigo == 1 && semOpcao87.Stderr.Contains("[pit] ERRO opção desconhecida para up: --nao-existe. Use 'pit --help' para ver as opções disponíveis.", StringComparison.Ordinal) && !semOpcao87.Stdout.Contains("ola-up", StringComparison.Ordinal),
+            $"#87 pit up com opção desconhecida deve recusar sem subir, obtido: code={semOpcao87.Codigo} out='{semOpcao87.Stdout}' err='{semOpcao87.Stderr}'");
+        foreach (var apelido87 in new[] { "--apagar-base", "--com-base", "-b" })
+        {
+            var rem87 = await ExecutarCli("remover", "nao-existe-87", apelido87);
+            Checar(rem87.Codigo == 1 && !rem87.Stderr.Contains("opção desconhecida", StringComparison.Ordinal),
+                $"#87 pit remover {apelido87} deve ser aceita como --apagar-base, obtido: code={rem87.Codigo} err='{rem87.Stderr}'");
+        }
+        foreach (var apelido87 in new[] { "-f", "-r" })
+        {
+            var b87 = await ExecutarCli("build", "up-cmd", apelido87);
+            Checar(b87.Codigo == 1 && !b87.Stderr.Contains("opção desconhecida", StringComparison.Ordinal),
+                $"#87 pit build {apelido87} deve ser aceita, obtido: code={b87.Codigo} err='{b87.Stderr}'");
+        }
+        Console.WriteLine("OK #87 pit up/start/restart pelo Runner: comando, tomcat, war, npm, java e zip; opção desconhecida e apelidos pela tabela de comandos");
+    }
+
     InstalacaoTestes.Executar(Checar);
 
     Console.WriteLine("INTEGRATION OK");

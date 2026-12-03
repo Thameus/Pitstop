@@ -24,6 +24,20 @@ internal abstract class EstrategiaPerfil
     /// <summary>Validação (se precisar), reserva do perfil e subida; é o que a tela, a tray e o pit up chamam.</summary>
     public abstract Task Iniciar(Runner r, string nome, Perfil p, bool debug, bool semCompilar);
 
+    /// <summary>
+    /// O mesmo início no terminal (<c>pit up</c>): as mesmas validações e checagens de <see cref="Iniciar"/>, mas o processo
+    /// herda o console (sem <see cref="Execucao"/> acoplada, só o pit.pid) e a chamada bloqueia até ele sair. Devolve o
+    /// código de saída. <paramref name="parar"/> é o Ctrl+C do terminal.
+    /// </summary>
+    public abstract Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar);
+
+    /// <summary>Espera o processo do console sair e devolve o código de saída.</summary>
+    protected static async Task<int> AguardarSaida(System.Diagnostics.Process child)
+    {
+        await child.WaitForExitAsync().ConfigureAwait(false);
+        return child.ExitCode;
+    }
+
     /// <summary>Início automático ao abrir o Pitstop (hoje só o Comando com autoIniciar).</summary>
     public virtual bool IniciaComORunner(Perfil p) => false;
 
@@ -104,6 +118,12 @@ internal abstract class EstrategiaPerfil
     /// <summary>A parte do status que é do tipo (portas, url, pacote, em uso, processo externo).</summary>
     public abstract Task<DetalheStatus> Status(Perfil p, ContextoStatus c);
 }
+
+/// <summary>Opções de <c>pit up</c>/<c>start</c>/<c>restart</c> que o início no terminal repassa ao tipo.</summary>
+/// <param name="Debug">Sobe em modo depurar.</param>
+/// <param name="Build">Faz o build (ou extrai o pacote de novo) antes de subir.</param>
+/// <param name="SemCompilar">App Java: não compila, roda o target/classes como está.</param>
+public readonly record struct OpcoesConsole(bool Debug = false, bool Build = false, bool SemCompilar = false);
 
 /// <summary>Campos do <see cref="StatusPerfil"/> que dependem do tipo; o resto (nome, base, execução, último) o runner monta.</summary>
 internal sealed class DetalheStatus
