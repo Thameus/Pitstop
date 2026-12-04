@@ -269,7 +269,9 @@ sealed partial class Janela
         {
             if (def.SalvaAntes) Salvar();
             var r = await Task.Run(() => runner.Acao(nome, a));
-            Aviso(def.Mensagem(tipo.Info(), r.Copiados), "on");
+            var texto = def.Mensagem(tipo.Info(), r.Copiados);
+            if (r.Aviso != null) Aviso(texto + " — " + r.Aviso, "busy");
+            else Aviso(texto, "on");
             if (def.AbreLog) EscolherAba("log");
         }
         catch (Exception e) { Aviso(e.Message, "err"); }

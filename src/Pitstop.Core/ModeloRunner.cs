@@ -124,6 +124,7 @@ public sealed class ResultadoAcao
     public int? Copiados { get; init; }
     public List<Publicado>? Publicado { get; init; }
     public string? BaseApagada { get; init; }
+    public string? Aviso { get; init; }
 }
 
 /// <summary>

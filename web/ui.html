@@ -225,7 +225,8 @@ body.semPerfis .corpo{display:none}
 #ajCampos{display:grid;gap:14px;margin-top:4px}
 #ajCampos small{display:block;color:var(--mut);font-size:12px;margin-top:4px}
 #msg::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mut);flex-shrink:0}
-#msg.on::before{background:var(--ok)} #msg.busy::before{background:var(--warn)} #msg.err::before{background:var(--err)}
+#msg.on::before{background:var(--ok)} #msg.busy::before,#msg.warn::before{background:var(--warn)} #msg.err::before{background:var(--err)}
+#msg.warn{color:var(--warn)}
 
 @media (max-width:960px){
   .app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}
@@ -612,7 +613,7 @@ let tMsg = 0;
 function msg(t, cls) {
   const m = $('#msg'); m.textContent = t || ''; m.className = cls || '';
   clearTimeout(tMsg);
-  if (t && cls !== 'busy' && cls !== 'err') tMsg = setTimeout(() => { m.textContent = ''; }, 4000);
+  if (t && cls !== 'busy' && cls !== 'err') tMsg = setTimeout(() => { m.textContent = ''; }, cls === 'warn' ? 6000 : 4000);
 }
 const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's'; };
 const base = p => (p || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -1309,7 +1310,9 @@ $$('[data-a]').forEach(b => b.onclick = async () => {
   try {
     if (def.salvaAntes) await salvar();
     const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + def.id);
-    msg(mensagemAcao(def, tipoDe(cfg.perfis[atual]), r), 'on');
+    const textoBase = mensagemAcao(def, tipoDe(cfg.perfis[atual]), r);
+    if (r.aviso) msg(textoBase + ' — ' + r.aviso, 'warn');
+    else msg(textoBase, 'on');
     if (def.abreLog) escolherAba('log');
   } catch (e) { msg(e.message, 'err'); }
   ocupado = false; b.disabled = false;
@@ -1692,7 +1695,7 @@ async function abrirAjustes() {
   $('#ajCampos').innerHTML = a.campos.map(c => {
     const v = a.valores[c.chave] || (a.primeiraVez && a.sugestoes[c.chave]) || '';
     if (c.tipo === 'sim') return `<label class="chk"><input type="checkbox" data-aj="${c.chave}" ${/^(1|true|sim|s)$/i.test(v) ? 'checked' : ''}>${esc(c.rotulo)}<small>${esc(c.dica)}</small></label>`;
-    return `<label class="campo">${esc(c.rotulo)}<input class="inp" data-aj="${c.chave}" value="${esc(v)}" placeholder="${esc(c.padrao ? 'vazio = ' + c.padrao : 'vazio = não definido')}"><small>${esc(c.dica)}</small></label>`;
+    return `<label class="campo">${esc(c.rotulo)}<input class="inp" data-aj="${c.chave}" value="${esc(v)}" placeholder="${esc(c.padrao ? 'vazio = ' + c.padrao : c.tipo === 'numero' ? 'vazio = desligado' : 'vazio = não definido')}"><small>${esc(c.dica)}</small></label>`;
   }).join('');
   const pastas = new Set(a.campos.filter(c => c.tipo === 'pasta').map(c => c.chave));
   $$('#ajCampos input[data-aj]').forEach(inp => { if (pastas.has(inp.dataset.aj)) adicionarSeletorPasta(inp); });

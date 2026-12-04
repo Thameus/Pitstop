@@ -2296,6 +2296,151 @@ try
     InstalacaoTestes.Executar(Checar);
     BooleanosJsonTestes.Executar(Checar);
 
+    // #41: aviso opcional não bloqueante de muitos perfis no ar (AVISO_PERFIS_NO_AR) em Ajustes, Core, HTTP e CLI.
+    {
+        static int PortaLivre41()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static void MatarSeVivo41(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+
+        var envAnterior41 = File.Exists(Env.Arquivo) ? File.ReadAllText(Env.Arquivo) : null;
+        var pasta41 = Path.Combine(raiz, "aviso-41");
+        Directory.CreateDirectory(pasta41);
+        var cmdLongo41 = So.Windows ? "ping 127.0.0.1 -t >nul" : "sleep 60";
+        var nomes41 = new[] { "av41-1", "av41-2", "av41-3", "av41-4", "av41-5" };
+        var perfis41 = new System.Text.Json.Nodes.JsonObject();
+        foreach (var n41 in nomes41)
+        {
+            perfis41[n41] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tipo"] = "comando",
+                ["comando"] = cmdLongo41,
+                ["shell"] = "auto",
+                ["pasta"] = pasta41,
+            };
+        }
+        File.WriteAllText(Config.Arquivo, new System.Text.Json.Nodes.JsonObject { ["perfis"] = perfis41 }.ToJsonString());
+
+        var runner41 = new Runner(stopTimeoutSeg: 2);
+        var logs41 = new List<(string Perfil, string Linha)>();
+        runner41.Logs.Direto = linha => { lock (logs41) logs41.Add(("*", linha)); };
+        var portaSrv41 = PortaLivre41();
+        var srv41 = new Servidor(runner41, portaSrv41);
+        var pidsExternos41 = new List<int>();
+        try
+        {
+            // 1) Validação do ajuste AVISO_PERFIS_NO_AR via Ajustes.Gravar (grava no .env da PIT_RAIZ).
+            foreach (var invalido41 in new[] { "0", "-2", "abc" })
+            {
+                var recusou41 = false;
+                try { Ajustes.Gravar(new Dictionary<string, string?> { ["AVISO_PERFIS_NO_AR"] = invalido41 }); }
+                catch (ErroRunner) { recusou41 = true; }
+                Checar(recusou41, $"#41 Ajustes.Gravar deve rejeitar AVISO_PERFIS_NO_AR='{invalido41}'");
+            }
+            Ajustes.Gravar(new Dictionary<string, string?> { ["STOP_TIMEOUT_SEG"] = "2", ["AVISO_PERFIS_NO_AR"] = "2" });
+            Checar(Ajustes.AvisoPerfisNoAr == 2 && Ajustes.Ler()["AVISO_PERFIS_NO_AR"] == "2",
+                "#41 Ajustes.Gravar('2') deve ativar AvisoPerfisNoAr=2");
+            Ajustes.Gravar(new Dictionary<string, string?> { ["AVISO_PERFIS_NO_AR"] = "" });
+            Checar(Ajustes.AvisoPerfisNoAr == null && Ajustes.Ler()["AVISO_PERFIS_NO_AR"] == "",
+                "#41 Ajustes.Gravar('') deve desligar AvisoPerfisNoAr");
+
+            // 2) Desligado por padrão: subir vários perfis (local + externo) não emite aviso.
+            var rDes1 = await runner41.Acao("av41-1", "start");
+            Checar(rDes1.Aviso == null, $"#41 sem limite configurado não deve avisar (av41-1): {rDes1.Aviso}");
+            var cliDes2 = await ExecutarCli("up", "av41-2", "--detach");
+            Checar(cliDes2.Codigo == 0 && !cliDes2.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 sem limite configurado CLI não deve avisar (av41-2): code={cliDes2.Codigo} out='{cliDes2.Stdout}' err='{cliDes2.Stderr}'");
+            if (PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-2")) is { Pid: > 0 } pidDes2) pidsExternos41.Add(pidDes2.Pid);
+            var rDes3 = await runner41.Acao("av41-3", "start");
+            Checar(rDes3.Aviso == null, $"#41 sem limite configurado não deve avisar ao subir 3º perfil: {rDes3.Aviso}");
+            await runner41.PararTodos(new[] { "av41-1", "av41-2", "av41-3" });
+            await EsperarAsync(async () => (await runner41.Status()).All(s => !s.EmUso), 10000);
+
+            // 3) Abaixo do limite (AVISO_PERFIS_NO_AR=2): com 1 perfil ativo, subir o 2º não emite aviso.
+            Ajustes.Gravar(new Dictionary<string, string?> { ["STOP_TIMEOUT_SEG"] = "2", ["AVISO_PERFIS_NO_AR"] = "2" });
+            var rLim1 = await runner41.Acao("av41-1", "start");
+            Checar(rLim1.Aviso == null, $"#41 com 0 ativos (limite 2) não deve avisar: {rLim1.Aviso}");
+            var cliLim2 = await ExecutarCli("up", "av41-2", "--detach");
+            Checar(cliLim2.Codigo == 0 && !cliLim2.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 com 1 ativo (limite 2) CLI não deve avisar ao subir o 2º: code={cliLim2.Codigo} out='{cliLim2.Stdout}' err='{cliLim2.Stderr}'");
+            if (PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-2")) is { Pid: > 0 } pidLim2) pidsExternos41.Add(pidLim2.Pid);
+
+            // 4) No limite e acima do limite (não bloqueante): 2 ativos (av41-1 local + av41-2 externo).
+            // 4a) Runner.Acao (Desktop/Bandeja): sobe 3º perfil e retorna aviso com contagem e limite.
+            var rLim3 = await runner41.Acao("av41-3", "start");
+            Checar(rLim3.Aviso != null &&
+                rLim3.Aviso.Contains("2 perfis no ar", StringComparison.Ordinal) &&
+                rLim3.Aviso.Contains("limite 2", StringComparison.Ordinal),
+                $"#41 ao subir 3º perfil com 2 ativos deve retornar aviso não bloqueante; obtido: '{rLim3.Aviso}'");
+            Checar(runner41.EmExecucao().Contains("av41-3"), "#41 aviso não pode bloquear a subida de av41-3");
+
+            // 4b) API HTTP POST /api/p/av41-4/start (UI Web / MCP): retorna 200 OK com campo JSON "aviso".
+            Checar(await srv41.Iniciar(), "#41 servidor HTTP isolado deveria iniciar");
+            using var http41 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaSrv41) };
+            using (var req4 = new HttpRequestMessage(HttpMethod.Post, "/api/p/av41-4/start"))
+            {
+                req4.Headers.Add("X-PIT", "1");
+                using var resp4 = await http41.SendAsync(req4);
+                var body4 = await resp4.Content.ReadAsStringAsync();
+                var json4 = System.Text.Json.Nodes.JsonNode.Parse(body4) as System.Text.Json.Nodes.JsonObject;
+                var avisoHttp = json4?["aviso"]?.ToString() ?? "";
+                Checar(resp4.IsSuccessStatusCode &&
+                    avisoHttp.Contains("3 perfis no ar", StringComparison.Ordinal) &&
+                    avisoHttp.Contains("limite 2", StringComparison.Ordinal),
+                    $"#41 POST /api/p/av41-4/start deve subir e retornar aviso no JSON; status={(int)resp4.StatusCode} body='{body4}'");
+            }
+
+            // 4c) CLI pit up --detach: retorna código 0, imprime [pit] AVISO e sobe o 5º perfil.
+            var cliLim5 = await ExecutarCli("up", "av41-5", "--detach");
+            Checar(cliLim5.Codigo == 0 &&
+                cliLim5.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal) &&
+                cliLim5.Stdout.Contains("limite 2", StringComparison.Ordinal) &&
+                cliLim5.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal),
+                $"#41 pit up --detach acima do limite deve avisar sem bloquear; code={cliLim5.Codigo} out='{cliLim5.Stdout}' err='{cliLim5.Stderr}'");
+            var reg5 = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-5"));
+            Checar(reg5 is { Pid: > 0 } && So.ProcessoVivo(reg5.Value.Pid), "#41 av41-5 deve ficar vivo após aviso na CLI");
+            if (reg5 is { Pid: > 0 }) pidsExternos41.Add(reg5.Value.Pid);
+
+            // 5) Erro de subida não deve emitir aviso falso (perfil já no ar).
+            int avisosAntesErro;
+            lock (logs41) avisosAntesErro = logs41.Count(x => x.Linha.Contains("[pit] AVISO", StringComparison.Ordinal));
+            var falhouLocal = false;
+            try { await runner41.Acao("av41-1", "start"); }
+            catch (ErroRunner) { falhouLocal = true; }
+            int avisosDepoisErro;
+            lock (logs41) avisosDepoisErro = logs41.Count(x => x.Linha.Contains("[pit] AVISO", StringComparison.Ordinal));
+            Checar(falhouLocal && avisosDepoisErro == avisosAntesErro,
+                "#41 erro ao tentar subir perfil já no ar não deve emitir aviso falso no Runner");
+
+            var cliErro5 = await ExecutarCli("up", "av41-5", "--detach");
+            Checar(cliErro5.Codigo != 0 && !cliErro5.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 erro na CLI com perfil já no ar não deve emitir aviso falso; code={cliErro5.Codigo} out='{cliErro5.Stdout}' err='{cliErro5.Stderr}'");
+
+            Console.WriteLine("OK #41 ajuste AVISO_PERFIS_NO_AR e aviso não bloqueante de muitos perfis no ar (Core, API HTTP e CLI)");
+        }
+        finally
+        {
+            await srv41.Parar();
+            await runner41.PararTodos(nomes41);
+            foreach (var pid in pidsExternos41) MatarSeVivo41(pid);
+            if (envAnterior41 != null) File.WriteAllText(Env.Arquivo, envAnterior41);
+            else try { File.Delete(Env.Arquivo); } catch { }
+            Env.Recarregar();
+        }
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally
