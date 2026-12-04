@@ -56,7 +56,7 @@ sealed class Assistente : Window
         var sugestoes = primeiraVez ? Ajustes.Sugestoes() : new Dictionary<string, string>();
         foreach (var c in Ajustes.Campos)
         {
-            var t = Ui.Inp(c.Padrao != "" ? "vazio = " + c.Padrao : c.Tipo == "pasta" ? "vazio = não definido" : "");
+            var t = Ui.Inp(c.Padrao != "" ? "vazio = " + c.Padrao : c.Tipo == "pasta" ? "vazio = não definido" : "vazio = desligado");
             t.Text = valores.GetValueOrDefault(c.Chave) is { Length: > 0 } v ? v : sugestoes.GetValueOrDefault(c.Chave, "");
             campos[c.Chave] = t;
             var chk = Ui.Txt("", 12, "Mut");
@@ -216,6 +216,7 @@ sealed class Assistente : Window
         sp.Children.Add(Titulo("Preferências", "Dá para mudar tudo depois em Ajustes (engrenagem na lateral ou menu da bandeja)."));
         sp.Children.Add(autostart);
         sp.Children.Add(Ui.Grade(2, CampoAjuste("RUNNER_PORTA"), CampoAjuste("STOP_TIMEOUT_SEG")));
+        sp.Children.Add(CampoAjuste("AVISO_PERFIS_NO_AR"));
         sp.Children.Add(CampoAjuste("BASES_DIR"));
         sp.Children.Add(CampoAjuste("PACOTES_DIR"));
         sp.Children.Add(CampoAjuste("MAVEN_ARGS"));
@@ -259,6 +260,7 @@ sealed class Assistente : Window
         sp.Children.Add(Ui.Bloco("Pitstop", null, null,
             autostart,
             Ui.Grade(2, CampoAjuste("RUNNER_PORTA"), CampoAjuste("STOP_TIMEOUT_SEG")),
+            CampoAjuste("AVISO_PERFIS_NO_AR"),
             Ui.Paragrafo("Porta e tempo de stop valem a partir da próxima abertura do Pitstop. Arquivo: " + Env.Arquivo, 12, "Off")));
         sp.Children.Add(BlocoAtualizacao());
         return sp;

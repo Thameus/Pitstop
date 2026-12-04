@@ -142,6 +142,7 @@ Notas rápidas:
 - `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
 - No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
 - `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
+- Em **Ajustes** (ou no `.env`), a opção `AVISO_PERFIS_NO_AR` permite receber um aviso não bloqueante ao subir um perfil quando já houver `N` ou mais perfis no ar (vazio = desligado).
 - Ações como Build, Debug e Sync aparecem apenas em tipos de perfil que suportam essas operações.
 
 ## Qual pasta `conf` vale em cada perfil

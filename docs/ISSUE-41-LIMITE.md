@@ -12,5 +12,9 @@ consulta já ocorre em paralelo e em baixa frequência nas interfaces.
 CLI, UI web e UI desktop apresentam `RAM: <valor>` quando disponível e `RAM: indisponível`
 nos demais estados, sem alterar o contrato nullable do JSON.
 
-Pendente para uma alteração posterior: aviso automático de muitos perfis e limites de
-memória. Isso exige uma arquitetura de notificações/limites e continua fora desta issue.
+O aviso opcional de muitos perfis no ar é controlado pelo ajuste global `AVISO_PERFIS_NO_AR`
+(vazio = desligado por padrão; número inteiro positivo quando definido). Ao iniciar ou
+reiniciar um perfil quando já houver `N` ou mais outros perfis ativos (locais no `Runner` ou
+externos via `pit.pid`/árvore, sem sondas TCP), o Pitstop emite um aviso não bloqueante na
+CLI (`[pit] AVISO ...`), na API HTTP/MCP (`aviso` em `ResultadoAcao`), na tela web, na janela
+desktop e na bandeja. Limites automáticos de memória (RAM) continuam fora deste escopo.

@@ -813,6 +813,55 @@ public sealed class Runner
     }
 
     /// <summary>
+    /// Avalia se já há <see cref="Ajustes.AvisoPerfisNoAr"/> ou mais perfis ativos (excluindo <paramref name="nomeAlvo"/>,
+    /// builds e perfis em parada). Usa captura única de árvore de processos e JVMs Tomcat, sem sondas TCP.
+    /// </summary>
+    public string? AvaliarAvisoMuitosPerfis(string nomeAlvo)
+    {
+        if (Ajustes.AvisoPerfisNoAr is not int limite) return null;
+        var ativos = new List<string>();
+        var vistos = new HashSet<string>(StringComparer.Ordinal) { nomeAlvo };
+        lock (trava)
+        {
+            foreach (var (nome, exec) in estado)
+            {
+                if (!vistos.Add(nome)) continue;
+                if (exec.Tipo == TipoExecucao.Build || exec.Parando) continue;
+                try
+                {
+                    if (!exec.Child.HasExited) ativos.Add(nome);
+                }
+                catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* processo saiu durante a checagem */ }
+            }
+            foreach (var nome in reinicios.Keys)
+            {
+                if (vistos.Add(nome)) ativos.Add(nome);
+            }
+        }
+        var cfg = Config.Ler();
+        var arvore = new Lazy<ArvoreProcessos?>(ArvoreProcessos.Capturar);
+        var tomcats = new Lazy<IReadOnlyList<So.ProcessoTomcat>>(So.ListarProcessosTomcat);
+        foreach (var nome in Config.NomesPerfis(cfg))
+        {
+            if (!vistos.Add(nome)) continue;
+            var p = Config.LerPerfilOuNulo(cfg, nome);
+            if (p == null) continue;
+            if (PidArquivo.ResolverPrincipal(p, arvore.Value, p.EhTomcat ? tomcats.Value : null) != null)
+                ativos.Add(nome);
+        }
+        if (ativos.Count < limite) return null;
+        var lista = string.Join(", ", ativos.Take(5)) + (ativos.Count > 5 ? "…" : "");
+        return $"já há {ativos.Count} {(ativos.Count == 1 ? "perfil" : "perfis")} no ar (limite {limite}): {lista}";
+    }
+
+    internal string? EmitirAvisoMuitosPerfis(string nome)
+    {
+        var aviso = AvaliarAvisoMuitosPerfis(nome);
+        if (aviso != null) Log(nome, "[pit] AVISO " + aviso);
+        return aviso;
+    }
+
+    /// <summary>
     /// Ação de perfil, igual para a tela (POST /api/p/&lt;perfil&gt;/&lt;ação&gt;) e para a tray. Erro vai também para o log
     /// do perfil como "[pit] ERRO". start/debug de app Java e build voltam na hora e seguem em segundo plano.
     /// </summary>
@@ -828,13 +877,13 @@ public sealed class Runner
                 case AcaoPerfil.Start:
                 case AcaoPerfil.Debug:
                     await Iniciar(nome, def.Id == AcaoPerfil.Debug).ConfigureAwait(false);
-                    break;
+                    return new ResultadoAcao { Aviso = EmitirAvisoMuitosPerfis(nome) };
                 case AcaoPerfil.Stop:
                     await Parar(nome).ConfigureAwait(false);
                     break;
                 case AcaoPerfil.Reiniciar:
                     ReservarReinicio(nome);
-                    break;
+                    return new ResultadoAcao { Aviso = EmitirAvisoMuitosPerfis(nome) };
                 case AcaoPerfil.Build:
                     // validação e reserva na hora (erro = 400 na tela, balão na tray); o build segue em segundo plano
                     var reserva = await ReservarBuild(nome).ConfigureAwait(false);
