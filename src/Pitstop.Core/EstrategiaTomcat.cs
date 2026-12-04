@@ -84,6 +84,13 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: HTTP, shutdown, debug, JMX, AJP
         if (p.EhWar) PrepararWar(r, nome, p, false, null);     // war ainda não extraído
         foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
+        if (o.Desacoplar)
+        {
+            var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
+            var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
+            PidArquivo.Gravar(p, proc);
+            return ConcluirDesacoplado(p, proc, arquivoLog);
+        }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);
         using var cancelamento = CancellationTokenSource.CreateLinkedTokenSource(parar);

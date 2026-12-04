@@ -64,6 +64,7 @@ static partial class Cli
     static readonly OpcaoCli Debug = new("--debug");
     static readonly OpcaoCli Compilar = new("--build");
     static readonly OpcaoCli SemCompilar = new("--sem-compilar");
+    static readonly OpcaoCli Desacoplar = new("--detach", "-d");
     static readonly OpcaoCli Forcar = new("--forcar", "-f");
     static readonly OpcaoCli Reiniciar = new("--reiniciar", "-r");
     static readonly OpcaoCli Todos = new("--todos");
@@ -85,14 +86,14 @@ static partial class Cli
         },
         new()
         {
-            Nome = "up", Apelidos = ["start"], Posicional = Posicional.Perfil, Opcoes = [Debug, Compilar, SemCompilar],
+            Nome = "up", Apelidos = ["start"], Posicional = Posicional.Perfil, Opcoes = [Debug, Compilar, SemCompilar, Desacoplar],
             Ajuda =
             [
-                new("up <perfil> [--debug] [--build]", "sobe no terminal atual (Ctrl+C para parar)"),
+                new("up <perfil> [--debug] [--build] [--detach|-d]", "sobe no terminal atual (Ctrl+C para parar) ou em segundo plano com --detach"),
                 new("up <app> [--sem-compilar]", "app Java: não compila antes"),
-                new("start|up <perfil>", "inicia no terminal atual"),
+                new("start|up <perfil> [--detach|-d]", "inicia no terminal atual (ou em segundo plano)"),
             ],
-            Executar = c => NoTerminal(c.Runner, c.Nome!, c.Tem("--debug"), c.Tem("--build"), c.Tem("--sem-compilar")),
+            Executar = c => NoTerminal(c.Runner, c.Nome!, c.Tem("--debug"), c.Tem("--build"), c.Tem("--sem-compilar"), c.Tem("--detach")),
         },
         new()
         {
@@ -118,12 +119,12 @@ static partial class Cli
         },
         new()
         {
-            Nome = "restart", Posicional = Posicional.Perfil, Opcoes = [Debug, Compilar, SemCompilar],
-            Ajuda = [new("restart <perfil>", "para e inicia novamente no terminal")],
+            Nome = "restart", Posicional = Posicional.Perfil, Opcoes = [Debug, Compilar, SemCompilar, Desacoplar],
+            Ajuda = [new("restart <perfil> [--detach|-d]", "para e inicia novamente no terminal (ou em segundo plano)")],
             Executar = async c =>
             {
                 await c.Runner.Parar(c.Nome!);
-                return await NoTerminal(c.Runner, c.Nome!, c.Tem("--debug"), c.Tem("--build"), c.Tem("--sem-compilar"));
+                return await NoTerminal(c.Runner, c.Nome!, c.Tem("--debug"), c.Tem("--build"), c.Tem("--sem-compilar"), c.Tem("--detach"));
             },
         },
         new()

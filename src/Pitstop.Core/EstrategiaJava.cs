@@ -60,19 +60,25 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         Validar(p);
         await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: porta de debug e java.exe do pit.pid
         Directory.CreateDirectory(p.Cache);
-        Process child;
+        var arquivoLog = o.Desacoplar ? Path.Combine(p.Cache, "logs", "detach.log") : null;
+        Process? child = null;
+        ProcessoDesacoplado? desacoplado = null;
         if (p.EhZip)
         {
             // pacote pronto: extrai se preciso (Build extrai de novo), sem Maven
             var (jarPacote, trabalho) = PrepararZip(r, nome, p, o.Build, null);
-            child = Lancar(r, nome, p, jarPacote, o.Debug, true, trabalho);
+            if (o.Desacoplar) desacoplado = LancarDesacoplado(r, nome, p, jarPacote, o.Debug, trabalho, arquivoLog);
+            else child = Lancar(r, nome, p, jarPacote, o.Debug, true, trabalho);
         }
         else
         {
             var jar = await PrepararJava(r, nome, p, o.Build, o.SemCompilar || !p.CompilarAntes, true).ConfigureAwait(false);
-            child = Lancar(r, nome, p, jar, o.Debug, true);
+            if (o.Desacoplar) desacoplado = LancarDesacoplado(r, nome, p, jar, o.Debug, null, arquivoLog);
+            else child = Lancar(r, nome, p, jar, o.Debug, true);
         }
-        return await AguardarSaida(child).ConfigureAwait(false);
+        return desacoplado != null
+            ? ConcluirDesacoplado(p, desacoplado, arquivoLog)
+            : await AguardarSaida(child!).ConfigureAwait(false);
     }
 
     public static void Validar(Perfil p)
@@ -102,20 +108,34 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
     /// </summary>
     public static Process Lancar(Runner r, string nome, Perfil p, string jar, bool debug, bool console, string? trabalho = null)
     {
-        var exe = Path.Combine(p.JavaHome!, "bin", So.Exe("java"));
-        var cwd = trabalho ?? p.Trabalho;
-        r.Log(nome, "[pit] " + (p.EhZip ? "-jar " + jar : p.MainClass) + " | pasta de trabalho " + cwd + (debug ? " | debug " + p.PortaDebug : "") + " | " + exe);
-        if (p.VmArgs != "" || p.Args != "")
-            r.Log(nome, "[pit] args: " + string.Join(" | ", new[] { p.VmArgs, p.Args }.Where(s => s != "")));
-        var psi = Proc.Psi(exe, cwd, !console, So.Windows ? Encoding.Latin1 : Encoding.UTF8);
-        foreach (var a in JavaApp.ArgsJava(p, jar, debug)) psi.ArgumentList.Add(a);
-        JavaApp.EnvJava(p, psi.Environment, p.EhZip ? cwd : p.Modulo);
+        var psi = CriarPsi(r, nome, p, jar, debug, !console, trabalho);
         var child = Proc.Disparar(psi);
         PidArquivo.Gravar(p, child);
         if (!console)
             _ = r.Acoplar(nome, Execucao.Nova(child, debug ? TipoExecucao.Debug : TipoExecucao.Java, p, ProntoRegex(p),
                 debug: debug, saidaZeroNormal: true));
         return child;
+    }
+
+    /// <summary>Versão desacoplada de <see cref="Lancar"/> (<c>pit up --detach</c>): a saída vai para <paramref name="arquivoLog"/>.</summary>
+    public static ProcessoDesacoplado LancarDesacoplado(Runner r, string nome, Perfil p, string jar, bool debug, string? trabalho, string? arquivoLog)
+    {
+        var proc = Proc.DispararDesacoplado(CriarPsi(r, nome, p, jar, debug, false, trabalho), arquivoLog);
+        PidArquivo.Gravar(p, proc);
+        return proc;
+    }
+
+    static ProcessStartInfo CriarPsi(Runner r, string nome, Perfil p, string jar, bool debug, bool redirecionar, string? trabalho)
+    {
+        var exe = Path.Combine(p.JavaHome!, "bin", So.Exe("java"));
+        var cwd = trabalho ?? p.Trabalho;
+        r.Log(nome, "[pit] " + (p.EhZip ? "-jar " + jar : p.MainClass) + " | pasta de trabalho " + cwd + (debug ? " | debug " + p.PortaDebug : "") + " | " + exe);
+        if (p.VmArgs != "" || p.Args != "")
+            r.Log(nome, "[pit] args: " + string.Join(" | ", new[] { p.VmArgs, p.Args }.Where(s => s != "")));
+        var psi = Proc.Psi(exe, cwd, redirecionar, So.Windows ? Encoding.Latin1 : Encoding.UTF8);
+        foreach (var a in JavaApp.ArgsJava(p, jar, debug)) psi.ArgumentList.Add(a);
+        JavaApp.EnvJava(p, psi.Environment, p.EhZip ? cwd : p.Modulo);
+        return psi;
     }
 
     // ---------------------------------------------------------------- preparar (classpath, compilação, pacote)

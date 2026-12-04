@@ -43,7 +43,19 @@ public static class Diag
     public static IEnumerable<string> LerFim(string? arquivo, int maxLinhas)
     {
         if (arquivo == null) return [];
-        try { return File.ReadLines(arquivo).TakeLast(maxLinhas).ToArray(); }
+        try
+        {
+            // FileShare.ReadWrite: lê também enquanto outro processo grava (o log de um perfil iniciado com --detach)
+            using var fs = new FileStream(arquivo, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var fila = new Queue<string>(Math.Min(maxLinhas, 1024));
+            while (sr.ReadLine() is { } linha)
+            {
+                if (fila.Count >= maxLinhas) fila.Dequeue();
+                fila.Enqueue(linha);
+            }
+            return fila.ToArray();
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Aviso("leitura do log " + arquivo, e);

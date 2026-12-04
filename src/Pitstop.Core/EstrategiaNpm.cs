@@ -26,6 +26,11 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
     {
         if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
         await Validar(p, o.Debug).ConfigureAwait(false);
+        if (o.Desacoplar)
+        {
+            var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
+            return ConcluirDesacoplado(p, LancarDesacoplado(r, nome, p, arquivoLog), arquivoLog);
+        }
         return await AguardarSaida(Lancar(r, nome, p, true)).ConfigureAwait(false);
     }
 
@@ -50,6 +55,17 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         if (!console)
             _ = r.Acoplar(nome, Execucao.Nova(child, TipoExecucao.Npm, p, ProntoRegex(p)));
         return child;
+    }
+
+    /// <summary>Versão desacoplada de <see cref="Lancar"/> (<c>pit up --detach</c>): a saída vai para <paramref name="arquivoLog"/>.</summary>
+    public static ProcessoDesacoplado LancarDesacoplado(Runner r, string nome, Perfil p, string? arquivoLog)
+    {
+        var linha = NodeApp.LinhaStart(p);
+        r.Log(nome, "[pit] " + linha + " | pasta " + p.Pasta + " | http " + p.Porta +
+                    (string.IsNullOrEmpty(p.NodeHome) ? " | Node do PATH" : " | Node " + p.NodeHome));
+        var proc = Proc.DispararDesacoplado(NodeApp.Psi(p, linha, false), arquivoLog);
+        PidArquivo.Gravar(p, proc);
+        return proc;
     }
 
     // ---------------------------------------------------------------- build, sync e status

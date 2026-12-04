@@ -276,11 +276,11 @@ Comandos disponíveis (`pit --help` lista a ajuda completa):
 
 ```text
 pit ui [porta]                                 interface web local (padrão 9999 / RUNNER_PORTA)
-pit up|start <perfil> [--debug] [--build] [--sem-compilar]
+pit up|start <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
                                                sobe no terminal atual (Ctrl+C para parar)
 pit down|stop <perfil>                         para o perfil
 pit down|stop --todos                          para todos os perfis com ownership confirmado
-pit restart <perfil> [--debug] [--build] [--sem-compilar]
+pit restart <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
                                                para e inicia novamente no terminal
 pit logs <perfil>                              último log persistido de Comando ou Tomcat
 pit build <perfil> [--forcar|-f] [--reiniciar|-r]
@@ -297,7 +297,7 @@ pit version|-v|--version                       versão instalada do Pitstop
 pit -h|--help                                  ajuda completa
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
+As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`. Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos.
 
 ## Segurança
 

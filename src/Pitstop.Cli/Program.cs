@@ -135,7 +135,7 @@ static partial class Cli
             if (PidArquivo.ResolverPrincipal(c.Perfil) != null)
                 await c.Runner.Parar(nome);
             await c.Runner.Build(nome, console: true);
-            return await NoTerminal(c.Runner, nome, c.Tem("--debug"), build: false, c.Tem("--sem-compilar"));
+            return await NoTerminal(c.Runner, nome, c.Tem("--debug"), build: false, c.Tem("--sem-compilar"), detach: false);
         }
         await c.Runner.Build(nome, console: true, forcar: forcar);
         return 0;
@@ -146,8 +146,10 @@ static partial class Cli
     /// neste console. O Ctrl+C chega também ao Tomcat/java (mesmo console): aqui só espera ele sair. Sem isso o pit.exe
     /// morreria antes e (no Windows) o Job Object derrubaria o filho sem o shutdown dele.
     /// </summary>
-    static async Task<int> NoTerminal(Runner runner, string nome, bool debug, bool build, bool semCompilar)
+    static async Task<int> NoTerminal(Runner runner, string nome, bool debug, bool build, bool semCompilar, bool detach)
     {
+        // --detach: o processo sobe fora deste console e a CLI sai logo (sem Ctrl+C a repassar)
+        if (detach) return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar, Desacoplar: true));
         using var cancelamento = new CancellationTokenSource();
         using var sinal = PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
         {

@@ -115,11 +115,11 @@ Fechar a janela não encerra os processos. Para encerrar o Pitstop de verdade, u
 
 ```text
 pit ui [porta]                                 abre a interface web local (padrão 9999 / RUNNER_PORTA)
-pit up|start <perfil> [--debug] [--build] [--sem-compilar]
+pit up|start <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
                                                sobe o perfil no terminal atual (Ctrl+C para parar)
 pit down|stop <perfil>                         para o perfil
 pit down|stop --todos                          para todos os perfis com ownership confirmado
-pit restart <perfil> [--debug] [--build] [--sem-compilar]
+pit restart <perfil> [--debug] [--build] [--sem-compilar] [--detach|-d]
                                                para e inicia novamente no terminal
 pit logs <perfil>                              exibe o último log persistido (Comando ou Tomcat)
 pit build <perfil> [--forcar|-f] [--reiniciar|-r]
@@ -138,6 +138,7 @@ pit -h|--help                                  exibe a ajuda completa
 
 Notas rápidas:
 
+- `--detach` (`-d`) em `pit up`, `pit start` ou `pit restart` sobe em segundo plano sem prender o terminal (`pit status`, `pit logs` e `pit down` continuam funcionando normalmente).
 - `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
 - No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
 - `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.

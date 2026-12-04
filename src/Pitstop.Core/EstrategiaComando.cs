@@ -29,6 +29,11 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         RecusarDebug(p, o.Debug);
         if (o.Build) RecusarBuild(p);
         await ChecarLivre(p, false).ConfigureAwait(false);
+        if (o.Desacoplar)
+        {
+            var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
+            return ConcluirDesacoplado(p, proc, arquivoLog, scriptDesacoplado);
+        }
         var child = LancarConsole(p, out var script);
         try { return await AguardarSaida(child).ConfigureAwait(false); }
         finally { ComandoApp.ApagarScript(script); }
@@ -153,6 +158,26 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         return child;
     }
 
+    /// <summary>Versão desacoplada de <see cref="LancarConsole"/> (<c>pit up --detach</c>): a saída vai para um arquivo de log do perfil.</summary>
+    public static ProcessoDesacoplado LancarDesacoplado(Perfil p, out string script, out string arquivoLog)
+    {
+        ComandoApp.Validar(p);
+        var preparado = ComandoApp.Preparar(p, redirecionar: false, "");
+        script = preparado.Script;
+        arquivoLog = LogArquivoComando.ReservarArquivo(p);
+        try
+        {
+            var proc = Proc.DispararDesacoplado(preparado.Info, arquivoLog);
+            PidArquivo.Gravar(p, proc);
+            return proc;
+        }
+        catch
+        {
+            ComandoApp.ApagarScript(script);
+            throw;
+        }
+    }
+
     // ---------------------------------------------------------------- build, sync e status
 
     public override void RecusarBuild(Perfil p) => throw new ErroRunner("perfil Comando não tem Build");
@@ -216,6 +241,7 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
                 if (ativos.Count == 0)
                 {
                     r.Log(nome, "[pit] " + nome + " não está no ar pelo runner (sem processo nem pit.pid vivo)");
+                    if (p != null) PidArquivo.Limpar(p); // pid obsoleto: leva junto o script do --detach
                     return Task.FromResult(false);
                 }
                 pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p!)?.Pid).Pid;

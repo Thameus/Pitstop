@@ -280,14 +280,17 @@ public sealed class LogArquivoComando : IDisposable
         writer = new StreamWriter(fs, new UTF8Encoding(false)) { AutoFlush = true };
     }
 
-    public static LogArquivoComando Abrir(Perfil p)
+    /// <summary>Cria a pasta de logs, rotaciona antigos e devolve o caminho de um novo arquivo de log.</summary>
+    public static string ReservarArquivo(Perfil p)
     {
         var dir = Diretorio(p);
         Directory.CreateDirectory(dir);
         Rotacionar(dir, MaxArquivos - 1);
         var nome = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6] + ".log";
-        return new LogArquivoComando(Path.Combine(dir, nome));
+        return Path.Combine(dir, nome);
     }
+
+    public static LogArquivoComando Abrir(Perfil p) => new(ReservarArquivo(p));
 
     public void Escrever(string texto)
     {

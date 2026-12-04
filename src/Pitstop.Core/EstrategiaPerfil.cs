@@ -38,6 +38,74 @@ internal abstract class EstrategiaPerfil
         return child.ExitCode;
     }
 
+    /// <summary>
+    /// Fecha o <c>pit up --detach</c>: espera um instante para ver se o processo morre logo ao iniciar (erro com o fim do log),
+    /// grava no pit.arvore os descendentes já nascidos e imprime onde o perfil ficou. Devolve o código de saída da CLI.
+    /// <paramref name="script"/>: script temporário do Comando, apagado aqui se o processo não ficou rodando; senão o pit.script o guarda e o PidArquivo.Limpar apaga na parada.
+    /// </summary>
+    protected static int ConcluirDesacoplado(Perfil p, ProcessoDesacoplado proc, string? arquivoLog, string? script = null)
+    {
+        var manterScript = false;
+        try
+        {
+            if (proc.AguardarSaida(500, out var codigo))
+            {
+                if (codigo != 0)
+                {
+                    EncerrarDescendentesELimpar(p, proc.Pid);
+                    var resumo = string.Join(Environment.NewLine,
+                        Diag.LerFim(arquivoLog, 10).Where(l => !string.IsNullOrWhiteSpace(l)));
+                    var detalhe = resumo != "" ? Environment.NewLine + resumo : "";
+                    throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){detalhe}");
+                }
+                PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
+                var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { proc.Pid });
+                if (sobreviventes.Count > 0)
+                {
+                    PidArquivo.AtualizarPrincipal(p, sobreviventes);
+                    manterScript = true;
+                    if (script != null) PidArquivo.GravarScript(p, script);
+                    ImprimirInicioDesacoplado(p, PidArquivo.EscolherPrincipal(sobreviventes).Pid, arquivoLog);
+                    return 0;
+                }
+                PidArquivo.Limpar(p);
+                Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                return 0;
+            }
+
+            PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
+            manterScript = true;
+            if (script != null) PidArquivo.GravarScript(p, script);
+            ImprimirInicioDesacoplado(p, PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid, arquivoLog);
+            return 0;
+        }
+        finally
+        {
+            proc.Dispose();
+            if (script != null && !manterScript) ComandoApp.ApagarScript(script);
+        }
+    }
+
+    static void EncerrarDescendentesELimpar(Perfil p, int pidPai)
+    {
+        try
+        {
+            foreach (var item in PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { pidPai }))
+                So.Encerrar(item.Pid, forcar: true);
+            So.Encerrar(pidPai, forcar: true);
+        }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { Diag.Aviso("encerrar " + p.Nome + " após falha ao iniciar", e); }
+        PidArquivo.Limpar(p);
+    }
+
+    static void ImprimirInicioDesacoplado(Perfil p, int pid, string? arquivoLog)
+    {
+        var partes = new List<string> { $"[pit] {p.Nome} iniciado em segundo plano (pid {pid})" };
+        if (!string.IsNullOrWhiteSpace(p.Url)) partes.Add(p.Url);
+        if (!string.IsNullOrWhiteSpace(arquivoLog)) partes.Add("log: " + arquivoLog);
+        Console.WriteLine(string.Join(" | ", partes));
+    }
+
     /// <summary>Início automático ao abrir o Pitstop (hoje só o Comando com autoIniciar).</summary>
     public virtual bool IniciaComORunner(Perfil p) => false;
 
@@ -123,7 +191,8 @@ internal abstract class EstrategiaPerfil
 /// <param name="Debug">Sobe em modo depurar.</param>
 /// <param name="Build">Faz o build (ou extrai o pacote de novo) antes de subir.</param>
 /// <param name="SemCompilar">App Java: não compila, roda o target/classes como está.</param>
-public readonly record struct OpcoesConsole(bool Debug = false, bool Build = false, bool SemCompilar = false);
+/// <param name="Desacoplar">--detach/-d: sobe em segundo plano (fora do terminal e do Job Object) e a CLI sai logo.</param>
+public readonly record struct OpcoesConsole(bool Debug = false, bool Build = false, bool SemCompilar = false, bool Desacoplar = false);
 
 /// <summary>Campos do <see cref="StatusPerfil"/> que dependem do tipo; o resto (nome, base, execução, último) o runner monta.</summary>
 internal sealed class DetalheStatus
