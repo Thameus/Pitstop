@@ -2296,6 +2296,274 @@ try
     InstalacaoTestes.Executar(Checar);
     BooleanosJsonTestes.Executar(Checar);
 
+    // #60: pit perfil copiar e pit perfil vmarg (Core + CLI, validações, portas, --repo, vmArgs e --help)
+    {
+        var fx60 = Path.Combine(raiz, "perfil-cli-60");
+        var repoOrig60 = Path.Combine(fx60, "repo-orig");
+        var repoWt60 = Path.Combine(fx60, "repo-worktree");
+        var repoExtra60 = Path.Combine(fx60, "repo-extra");
+        var docOrigDentro60 = Path.Combine(repoOrig60, "web", "target", "app");
+        var javaOrigRaiz60 = Path.Combine(fx60, "java-orig");
+        var javaOrigMod60 = Path.Combine(javaOrigRaiz60, "mod-app");
+        var javaWtRaiz60 = Path.Combine(fx60, "java-wt");
+        var javaWtMod60 = Path.Combine(javaWtRaiz60, "mod-app");
+        var npmOrig60 = Path.Combine(fx60, "npm-orig");
+        var npmWt60 = Path.Combine(fx60, "npm-wt");
+        var cmdWt60 = Path.Combine(fx60, "cmd-wt");
+        var pastaVazia60 = Path.Combine(fx60, "pasta-vazia");
+        var warArq60 = Path.Combine(fx60, "demo.war");
+        var zipArq60 = Path.Combine(fx60, "demo.zip");
+
+        foreach (var d60 in new[] { docOrigDentro60, repoWt60, repoExtra60, javaOrigMod60, javaWtMod60, npmOrig60, npmWt60, cmdWt60, pastaVazia60 })
+            Directory.CreateDirectory(d60);
+        File.WriteAllText(Path.Combine(javaOrigRaiz60, "pom.xml"), "<project/>");
+        File.WriteAllText(Path.Combine(javaOrigMod60, "pom.xml"), "<project/>");
+        File.WriteAllText(Path.Combine(javaWtRaiz60, "pom.xml"), "<project/>");
+        File.WriteAllText(Path.Combine(javaWtMod60, "pom.xml"), "<project/>");
+        File.WriteAllText(Path.Combine(npmOrig60, "package.json"), "{\"name\":\"orig\",\"scripts\":{\"dev\":\"echo dev\"}}");
+        File.WriteAllText(Path.Combine(npmWt60, "package.json"), "{\"name\":\"wt\",\"scripts\":{\"dev\":\"echo dev\"}}");
+        File.WriteAllText(warArq60, "war");
+        File.WriteAllText(zipArq60, "zip");
+
+        File.WriteAllText(Config.Arquivo, new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tc-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = 8080,
+                    ["portaShutdown"] = 8005,
+                    ["portaDebug"] = 8000,
+                    ["portaJmx"] = 9010,
+                    ["url"] = "http://localhost:8080/app",
+                    ["base"] = Path.Combine(fx60, "base-legada"),
+                    ["projetosDir"] = repoOrig60,
+                    ["projetos"] = new System.Text.Json.Nodes.JsonArray(repoOrig60),
+                    ["vmArgs"] = "-Xmx1g -Denv=dev",
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["repo"] = repoOrig60,
+                            ["modulo"] = "web",
+                            ["contexto"] = "/app",
+                            ["build"] = "mvn package",
+                            ["docBase"] = docOrigDentro60,
+                            ["sync"] = new System.Text.Json.Nodes.JsonArray
+                            {
+                                new System.Text.Json.Nodes.JsonObject { ["de"] = "web/src", ["para"] = "" },
+                            },
+                        },
+                    },
+                },
+                ["tc-parado"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = 8180,
+                    ["portaDebug"] = 8100,
+                },
+                ["tc-multi"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = 8280,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["repo"] = repoOrig60, ["modulo"] = "a", ["contexto"] = "/a" },
+                        new System.Text.Json.Nodes.JsonObject { ["repo"] = repoExtra60, ["modulo"] = "b", ["contexto"] = "/b" },
+                    },
+                },
+                ["java-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "java",
+                    ["mainClass"] = "br.demo.Main",
+                    ["modulo"] = javaOrigMod60,
+                    ["portaDebug"] = 5005,
+                },
+                ["npm-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "npm",
+                    ["pasta"] = npmOrig60,
+                    ["script"] = "dev",
+                    ["porta"] = 4200,
+                },
+                ["cmd-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = "echo oi",
+                    ["pasta"] = npmOrig60,
+                },
+                ["war-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "war",
+                    ["porta"] = 8380,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["war"] = warArq60, ["contexto"] = "/war" },
+                    },
+                },
+                ["zip-orig"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "zip",
+                    ["pacote"] = zipArq60,
+                },
+            },
+        }.ToJsonString());
+
+        var origAntes60 = ((System.Text.Json.Nodes.JsonObject)Config.Ler()["perfis"]!["tc-orig"]!).ToJsonString();
+
+        // 1) pit --help inclui perfil copiar e perfil vmarg
+        var help60 = await ExecutarCli("--help");
+        Checar(help60.Codigo == 0 && help60.Stdout.Contains("perfil copiar", StringComparison.Ordinal) &&
+            help60.Stdout.Contains("perfil vmarg", StringComparison.Ordinal),
+            $"#60 pit --help deve listar perfil copiar e perfil vmarg: '{help60.Stdout}'");
+
+        // 2) Cópia básica de Tomcat: preserva artefatos/vmArgs, aloca portas livres, remove base legada/portaShutdown/url e não muta origem
+        var cpBasico60 = await ExecutarCli("perfil", "copiar", "tc-orig", "tc-copia");
+        Checar(cpBasico60.Codigo == 0 && cpBasico60.Stdout.Contains("tc-copia", StringComparison.Ordinal),
+            $"#60 cópia básica falhou: code={cpBasico60.Codigo} out='{cpBasico60.Stdout}' err='{cpBasico60.Stderr}'");
+        var cfgAposBasico60 = Config.Ler();
+        var origDepois60 = ((System.Text.Json.Nodes.JsonObject)cfgAposBasico60["perfis"]!["tc-orig"]!).ToJsonString();
+        Checar(origDepois60 == origAntes60, "#60 cópia não pode alterar o perfil de origem");
+        var copiaRaw60 = (System.Text.Json.Nodes.JsonObject)cfgAposBasico60["perfis"]!["tc-copia"]!;
+        Checar(copiaRaw60["base"] == null && copiaRaw60["portaShutdown"] == null && copiaRaw60["url"] == null,
+            $"#60 cópia deve remover base legada, portaShutdown e url: {copiaRaw60}");
+        var pCopia60 = Config.LerPerfil(cfgAposBasico60, "tc-copia");
+        Checar(pCopia60.Porta != 8080 && pCopia60.PortaDebug != 8000 && pCopia60.VmArgs == "-Xmx1g -Denv=dev" &&
+            pCopia60.Artefatos.Count == 1 && pCopia60.Artefatos[0].Contexto == "/app" &&
+            pCopia60.Artefatos[0].Sync.Count == 1 &&
+            pCopia60.Base.EndsWith(Path.Combine("bases", "tc-copia"), StringComparison.OrdinalIgnoreCase),
+            $"#60 tc-copia inconsistente: porta={pCopia60.Porta} debug={pCopia60.PortaDebug} base={pCopia60.Base}");
+
+        // 3) Cópia Tomcat com --repo e --porta (e --porta=): atualiza repo/projetos, limpa docBase do repo antigo, deriva shutdown e evita colisão interna
+        var cpWt60 = await ExecutarCli("perfil", "copiar", "tc-orig", "tc-wt", "--repo", repoWt60, "--porta=9100");
+        Checar(cpWt60.Codigo == 0, $"#60 cópia com --repo e --porta falhou: code={cpWt60.Codigo} err='{cpWt60.Stderr}'");
+        var cfgWt60 = Config.Ler();
+        var wtRaw60 = (System.Text.Json.Nodes.JsonObject)cfgWt60["perfis"]!["tc-wt"]!;
+        var wtArt60 = (System.Text.Json.Nodes.JsonObject)wtRaw60["artefatos"]![0]!;
+        var pWt60 = Config.LerPerfil(cfgWt60, "tc-wt");
+        Checar(pWt60.Porta == 9100 && pWt60.PortaShutdown == 9025 &&
+            string.Equals(wtArt60["repo"]?.ToString(), repoWt60, StringComparison.OrdinalIgnoreCase) &&
+            wtArt60["modulo"]?.ToString() == "web" && wtArt60["contexto"]?.ToString() == "/app" &&
+            wtArt60["docBase"] == null &&
+            string.Equals(wtRaw60["projetosDir"]?.ToString(), repoWt60, StringComparison.OrdinalIgnoreCase),
+            $"#60 tc-wt inconsistente: {wtRaw60}");
+
+        // --porta explícita aceita porta de outro perfil parado (8180) e resolve colisão com porta secundária (ex.: --porta 8076 -> shutdown 8001 colidiria com debug 8001)
+        var cpParado60 = await ExecutarCli("perfil", "copiar", "tc-orig", "tc-reuso", "--porta", "8180");
+        Checar(cpParado60.Codigo == 0 && Config.LerPerfil(Config.Ler(), "tc-reuso").Porta == 8180,
+            $"#60 --porta deve aceitar porta de perfil parado: code={cpParado60.Codigo} err='{cpParado60.Stderr}'");
+        var cpColisao60 = await ExecutarCli("perfil", "copiar", "tc-orig", "tc-colisao", "--porta", "8076");
+        Checar(cpColisao60.Codigo == 0, $"#60 cópia com colisão de shutdown/debug falhou: {cpColisao60.Stderr}");
+        var pCol60 = Config.LerPerfil(Config.Ler(), "tc-colisao");
+        Checar(pCol60.Porta == 8076 && pCol60.PortaShutdown == 8001 && pCol60.PortaDebug != 8001 && pCol60.PortaDebug != 8076,
+            $"#60 porta secundária deve ser recalculada se colidir: porta={pCol60.Porta} shut={pCol60.PortaShutdown} dbg={pCol60.PortaDebug}");
+
+        // 4) --repo em Java (preserva submódulo relativo), Npm e Comando
+        var cpJava60 = await ExecutarCli("perfil", "copiar", "java-orig", "java-wt", "--repo=" + javaWtRaiz60);
+        Checar(cpJava60.Codigo == 0 &&
+            string.Equals(Config.LerPerfil(Config.Ler(), "java-wt").Modulo, javaWtMod60, StringComparison.OrdinalIgnoreCase),
+            $"#60 cópia Java com --repo deve preservar submódulo relativo: code={cpJava60.Codigo} err='{cpJava60.Stderr}'");
+        var cpNpm60 = await ExecutarCli("perfil", "copiar", "npm-orig", "npm-wt", "--repo", npmWt60, "--porta", "4300");
+        Checar(cpNpm60.Codigo == 0 && Config.LerPerfil(Config.Ler(), "npm-wt").Porta == 4300 &&
+            string.Equals(Config.LerPerfil(Config.Ler(), "npm-wt").Pasta, npmWt60, StringComparison.OrdinalIgnoreCase),
+            $"#60 cópia Npm com --repo e --porta falhou: code={cpNpm60.Codigo} err='{cpNpm60.Stderr}'");
+        var cpCmd60 = await ExecutarCli("perfil", "copiar", "cmd-orig", "cmd-wt", "--repo", cmdWt60);
+        Checar(cpCmd60.Codigo == 0 &&
+            string.Equals(Config.LerPerfil(Config.Ler(), "cmd-wt").Pasta, cmdWt60, StringComparison.OrdinalIgnoreCase),
+            $"#60 cópia Comando com --repo falhou: code={cpCmd60.Codigo} err='{cpCmd60.Stderr}'");
+
+        // 5) Recusas em pit perfil copiar (perfis.json intacto em todas)
+        var versaoAntesErrosCp60 = Config.Versao();
+        foreach (var argsErro60 in new[]
+        {
+            new[] { "perfil" },
+            new[] { "perfil", "desconhecido" },
+            new[] { "perfil", "copiar", "so-um" },
+            new[] { "perfil", "copiar", "nao-existe", "novo-x" },
+            new[] { "perfil", "copiar", "tc-orig", "tc-copia" },
+            new[] { "perfil", "copiar", "tc-orig", ".." },
+            new[] { "perfil", "copiar", "tc-orig", "CON" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-r", "--repo", Path.Combine(fx60, "nao-existe") },
+            new[] { "perfil", "copiar", "tc-multi", "novo-m", "--repo", repoWt60 },
+            new[] { "perfil", "copiar", "war-orig", "novo-w", "--repo", repoWt60 },
+            new[] { "perfil", "copiar", "zip-orig", "novo-z", "--repo", repoWt60 },
+            new[] { "perfil", "copiar", "java-orig", "novo-j", "--repo", pastaVazia60 },
+            new[] { "perfil", "copiar", "npm-orig", "novo-n", "--repo", pastaVazia60 },
+            new[] { "perfil", "copiar", "java-orig", "novo-jp", "--porta", "9090" },
+            new[] { "perfil", "copiar", "zip-orig", "novo-zp", "--porta", "9090" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-p0", "--porta", "0" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-p70", "--porta", "70000" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-p50", "--porta", "50" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-pabc", "--porta", "abc" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-inv", "--invalida" },
+            new[] { "perfil", "copiar", "tc-orig", "novo-dup", "--porta", "9001", "--porta", "9002" },
+        })
+        {
+            var err60 = await ExecutarCli(argsErro60);
+            Checar(err60.Codigo != 0 && err60.Stderr.Contains("[pit] ERRO", StringComparison.Ordinal),
+                $"#60 '{string.Join(' ', argsErro60)}' deveria falhar: code={err60.Codigo} out='{err60.Stdout}' err='{err60.Stderr}'");
+        }
+        Checar(Config.Versao() == versaoAntesErrosCp60, "#60 erros de perfil copiar não podem alterar perfis.json");
+
+        // 6) pit perfil vmarg: adicionar, atualizar chave -D sem duplicar, espaço no valor, -Xmx, separador -- e remoção
+        var vm1 = await ExecutarCli("perfil", "vmarg", "java-wt", "-Dfoo=bar");
+        Checar(vm1.Codigo == 0 && Config.LerPerfil(Config.Ler(), "java-wt").VmArgs == "-Dfoo=bar",
+            $"#60 vmarg inicial em perfil sem vmArgs: code={vm1.Codigo} err='{vm1.Stderr}'");
+
+        var vm2 = await ExecutarCli("perfil", "vmarg", "tc-wt", "-Denv=homolog");
+        Checar(vm2.Codigo == 0 && Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs == "-Xmx1g -Denv=homolog",
+            $"#60 vmarg deve substituir -Denv sem duplicar: '{Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs}'");
+
+        var vm3 = await ExecutarCli("perfil", "vmarg", "tc-wt", "-Xmx2g");
+        Checar(vm3.Codigo == 0 && Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs == "-Xmx2g -Denv=homolog",
+            $"#60 vmarg deve substituir -Xmx no lugar sem duplicar: '{Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs}'");
+
+        var dirEspaco60 = So.Windows ? @"C:\a b\conf" : "/tmp/a b/conf";
+        var vm4 = await ExecutarCli("perfil", "vmarg", "tc-wt", "-Ddir=" + dirEspaco60);
+        Checar(vm4.Codigo == 0, $"#60 vmarg com espaço falhou: {vm4.Stderr}");
+        var argsLidos60 = JavaApp.DividirArgs(Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs);
+        Checar(argsLidos60.SequenceEqual(["-Xmx2g", "-Denv=homolog", "-Ddir=" + dirEspaco60]),
+            $"#60 DividirArgs após vmarg com espaço: [{string.Join(" | ", argsLidos60)}]");
+
+        var vm5 = await ExecutarCli("perfil", "vmarg", "tc-wt", "--", "--add-opens=java.base/java.lang=ALL-UNNAMED");
+        Checar(vm5.Codigo == 0 && JavaApp.DividirArgs(Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs).Contains("--add-opens=java.base/java.lang=ALL-UNNAMED"),
+            $"#60 vmarg com separador -- falhou: code={vm5.Codigo} err='{vm5.Stderr}'");
+
+        var vmRem1 = await ExecutarCli("perfil", "vmarg", "tc-wt", "-Denv", "--remover");
+        Checar(vmRem1.Codigo == 0 && !JavaApp.DividirArgs(Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs).Any(x => x.StartsWith("-Denv", StringComparison.Ordinal)),
+            $"#60 vmarg --remover deve remover -Denv: '{Config.LerPerfil(Config.Ler(), "tc-wt").VmArgs}'");
+
+        var vmRem2 = await ExecutarCli("perfil", "vmarg", "java-wt", "-Dfoo", "-r");
+        Checar(vmRem2.Codigo == 0 && Config.LerPerfil(Config.Ler(), "java-wt").VmArgs == "" &&
+            ((System.Text.Json.Nodes.JsonObject)Config.Ler()["perfis"]!["java-wt"]!)["vmArgs"] == null,
+            $"#60 vmarg -r no último argumento deve limpar vmArgs: '{Config.LerPerfil(Config.Ler(), "java-wt").VmArgs}'");
+
+        // 7) Recusas em pit perfil vmarg (perfis.json intacto)
+        var versaoAntesErrosVm60 = Config.Versao();
+        foreach (var argsErroVm60 in new[]
+        {
+            new[] { "perfil", "vmarg" },
+            new[] { "perfil", "vmarg", "tc-wt" },
+            new[] { "perfil", "vmarg", "nao-existe", "-Dfoo=1" },
+            new[] { "perfil", "vmarg", "npm-wt", "-Dfoo=1" },
+            new[] { "perfil", "vmarg", "cmd-wt", "-Dfoo=1" },
+            new[] { "perfil", "vmarg", "tc-wt", "sem-traco" },
+            new[] { "perfil", "vmarg", "tc-wt", "-D" },
+            new[] { "perfil", "vmarg", "tc-wt", "-D=1" },
+            new[] { "perfil", "vmarg", "tc-wt", "--invalida" },
+            new[] { "perfil", "vmarg", "tc-wt", "-Da=1", "-Db=2" },
+        })
+        {
+            var errVm60 = await ExecutarCli(argsErroVm60);
+            Checar(errVm60.Codigo != 0 && errVm60.Stderr.Contains("[pit] ERRO", StringComparison.Ordinal),
+                $"#60 '{string.Join(' ', argsErroVm60)}' deveria falhar: code={errVm60.Codigo} out='{errVm60.Stdout}' err='{errVm60.Stderr}'");
+        }
+        Checar(Config.Versao() == versaoAntesErrosVm60, "#60 erros de perfil vmarg não podem alterar perfis.json");
+
+        Console.WriteLine("OK #60 pit perfil copiar (--repo/--porta/portas/base) e pit perfil vmarg (adicionar/atualizar/espaço/remover) + recusas");
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally
