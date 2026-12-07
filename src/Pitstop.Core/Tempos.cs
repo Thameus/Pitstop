@@ -45,4 +45,8 @@ internal static class Tempos
     /// <summary>Reinício: depois de parar, espera o acoplamento terminar (estado do perfil limpo) por até isto.</summary>
     public static readonly TimeSpan PrazoFimAcoplamento = TimeSpan.FromMilliseconds(5000);
     public static readonly TimeSpan SondaFimAcoplamento = TimeSpan.FromMilliseconds(200);
+
+    // ---- condição pré-subida
+    /// <summary>Prazo máximo do comando opcional <c>antesDeSubir</c> antes de encerrar a árvore e bloquear a subida.</summary>
+    public static readonly TimeSpan TimeoutAntesDeSubir = TimeSpan.FromSeconds(30);
 }

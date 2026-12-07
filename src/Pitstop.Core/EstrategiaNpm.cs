@@ -15,7 +15,9 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         try
         {
             await Validar(p, debug).ConfigureAwait(false);
+            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
             Runner.ChecarCancelado(res, "subida cancelada");
+            Directory.CreateDirectory(p.Cache);
             Lancar(r, nome, p, false);
         }
         finally { r.Liberar(nome, res); }   // com o processo acoplado, estado[] passa a cobrir o perfil
@@ -24,8 +26,11 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
     /// <summary>No terminal: Build roda o comando de build do perfil antes; depois a mesma validação da tela.</summary>
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
+        RecusarDebug(p, o.Debug);
+        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
         await Validar(p, o.Debug).ConfigureAwait(false);
+        Directory.CreateDirectory(p.Cache);
         if (o.Desacoplar)
         {
             var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
@@ -41,7 +46,6 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         NodeApp.Validar(p);
         ValidarProntoLog(p);
         await ChecarLivre(p, false).ConfigureAwait(false);
-        Directory.CreateDirectory(p.Cache);
     }
 
     /// <summary>Sobe npm run &lt;script&gt;. Sem depurar: o código do dev server roda no navegador.</summary>

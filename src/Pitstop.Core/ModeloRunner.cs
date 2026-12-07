@@ -137,4 +137,8 @@ public sealed class Reserva
     public long Inicio { get; } = Agora.Ms;
     /// <summary>Stop pedido: o próximo passo não começa.</summary>
     public bool Cancelado { get; set; }
+    /// <summary>Cancelamento cooperativo de passos auxiliares durante a reserva (ex.: <c>antesDeSubir</c>).</summary>
+    public CancellationTokenSource? Cancelamento { get; set; }
+    /// <summary>Processo auxiliar ativo durante a reserva (ex.: <c>antesDeSubir</c>), encerrado em Stop/MatarTodos.</summary>
+    public Process? ProcessoAuxiliar { get; set; }
 }

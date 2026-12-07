@@ -182,6 +182,7 @@ sealed partial class Janela
             Ui.Bloco("Aplicação", null, null,
                 Ui.Campo("URL do perfil", F(fServ, "url")),
                 Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fServ, "autoPararAposSeg", "vazio = desativado")),
+                Ui.Campo("Condição antes de subir (opcional)", F(fServ, "antesDeSubir", "vazio = desativado (saída != 0 impede a subida)")),
                 Ui.Campo("Argumentos da JVM (CATALINA_OPTS, salvos neste perfil)", F(fServ, "vmArgs", "ex.: -Xmx1g -Dvalidar-xxxxx=true")),
                 new Expander
                 {
@@ -220,6 +221,7 @@ sealed partial class Janela
                 Ui.Campo("Pronto quando o log corresponder (regex; vazio = 3 s depois de iniciar)", F(fApp, "prontoLog")),
                 Ui.Campo("Falha quando o log contiver (texto literal)", F(fApp, "falhaLog")),
                 Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fApp, "autoPararAposSeg", "vazio = desativado")),
+                Ui.Campo("Condição antes de subir (opcional)", F(fApp, "antesDeSubir", "vazio = desativado (saída != 0 impede a subida)")),
                 compilarAntes));
     }
 
@@ -247,7 +249,8 @@ sealed partial class Janela
                     Ui.Campo("PATH adicional (relativo à pasta de trabalho; separar por ;)", F(fZip, "pathExtra"))),
                 Ui.Campo("Pronto quando o log corresponder (regex; vazio = 3 s depois de iniciar)", F(fZip, "prontoLog")),
                 Ui.Campo("Falha quando o log contiver (texto literal)", F(fZip, "falhaLog")),
-                Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fZip, "autoPararAposSeg", "vazio = desativado"))));
+                Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fZip, "autoPararAposSeg", "vazio = desativado")),
+                Ui.Campo("Condição antes de subir (opcional)", F(fZip, "antesDeSubir", "vazio = desativado (saída != 0 impede a subida)"))));
     }
 
     Control PainelNpm()
@@ -278,7 +281,8 @@ sealed partial class Janela
                     Ui.Campo("URL do perfil", F(fNpm, "url"))),
                  Ui.Campo("Pronto quando o log corresponder (regex)", F(fNpm, "prontoLog", "vazio = Compiled successfully (Angular/webpack), ready in (Vite)")),
                  Ui.Campo("Falha quando o log contiver (texto literal)", F(fNpm, "falhaLog")),
-                 Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fNpm, "autoPararAposSeg", "vazio = desativado"))),
+                 Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fNpm, "autoPararAposSeg", "vazio = desativado")),
+                 Ui.Campo("Condição antes de subir (opcional)", F(fNpm, "antesDeSubir", "vazio = desativado (saída != 0 impede a subida)"))),
             Ui.Bloco("Node e build", null, null,
                 Ui.Grade(2,
                     Ui.Campo("Pasta do Node (vazio = node do PATH)", Pasta(F(fNpm, "nodeHome", "vazio = Node do PATH"), "Pasta do Node.js")),
@@ -316,6 +320,7 @@ sealed partial class Janela
                      Ui.Campo("Falha quando o log contiver (texto literal)", F(fComando, "falhaLog")),
                      Ui.Campo("Tempo limite (segundos)", F(fComando, "timeoutExecucaoSeg", "vazio = sem limite")),
                      Ui.Campo("Auto-parar após ficar pronto (segundos)", F(fComando, "autoPararAposSeg", "vazio = desativado"))),
+                Ui.Campo("Condição antes de subir (opcional)", F(fComando, "antesDeSubir", "vazio = desativado (saída != 0 impede a subida)")),
                 Ui.Campo("Variáveis de ambiente extras", env),
                 comandoAbrirPronto,
                 comandoAutoIniciar));

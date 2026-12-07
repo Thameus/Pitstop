@@ -25,13 +25,15 @@ public sealed class Runner
     readonly CancellationTokenSource autoParadaCancelamento = new();
     readonly Action<int, bool> encerrarProcesso;
     readonly int? stopTimeoutSeg;
+    readonly TimeSpan? timeoutAntesDeSubir;
     Task? autoParadaMonitor;
     bool saindo;
 
-    public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null)
+    public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null, TimeSpan? timeoutAntesDeSubir = null)
     {
         encerrarProcesso = encerrar ?? So.Encerrar;
         this.stopTimeoutSeg = stopTimeoutSeg;
+        this.timeoutAntesDeSubir = timeoutAntesDeSubir;
     }
 
     internal int TimeoutParadaSeg => stopTimeoutSeg ?? Config.StopTimeout;
@@ -197,6 +199,87 @@ public sealed class Runner
     internal static void ChecarCancelado(Reserva? r, string mensagem = "cancelado")
     {
         if (r?.Cancelado == true) throw new ErroRunner(mensagem) { Cancelado = true };
+    }
+
+    /// <summary>Executa a condição opcional <c>antesDeSubir</c> do perfil, integrada à reserva ou ao cancelamento da CLI.</summary>
+    internal async Task ExecutarAntesDeSubir(string nome, Perfil p, Reserva? res, CancellationToken parar = default)
+    {
+        if (string.IsNullOrWhiteSpace(p.AntesDeSubir)) return;
+        CancellationTokenSource? ctsLocal = null;
+        var token = parar;
+        if (res != null)
+        {
+            ctsLocal = CancellationTokenSource.CreateLinkedTokenSource(parar);
+            lock (trava)
+            {
+                if (res.Cancelado || saindo)
+                {
+                    ctsLocal.Dispose();
+                    throw new ErroRunner("subida cancelada durante antesDeSubir") { Cancelado = true };
+                }
+                res.Cancelamento = ctsLocal;
+            }
+            token = ctsLocal.Token;
+        }
+        try
+        {
+            await AntesDeSubir.Executar(
+                p,
+                linha => Log(nome, linha),
+                encerrarProcesso,
+                res == null ? null : proc => RegistrarProcessoAuxiliar(res, proc),
+                token,
+                timeoutAntesDeSubir).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (res != null)
+            {
+                lock (trava)
+                {
+                    if (res.Cancelamento == ctsLocal) res.Cancelamento = null;
+                    res.ProcessoAuxiliar = null;
+                }
+                ctsLocal?.Dispose();
+            }
+        }
+    }
+
+    void RegistrarProcessoAuxiliar(Reserva res, Process? proc)
+    {
+        var cancelar = false;
+        lock (trava)
+        {
+            res.ProcessoAuxiliar = proc;
+            cancelar = proc != null && (res.Cancelado || saindo);
+        }
+        if (cancelar && proc != null)
+        {
+            try { if (!proc.HasExited) encerrarProcesso(proc.Id, true); }
+            catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* processo auxiliar já saiu */ }
+        }
+    }
+
+    void CancelarReserva(Reserva res)
+    {
+        CancellationTokenSource? cts;
+        Process? aux;
+        lock (trava)
+        {
+            res.Cancelado = true;
+            cts = res.Cancelamento;
+            aux = res.ProcessoAuxiliar;
+        }
+        if (cts != null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { /* passo auxiliar já terminou */ }
+        }
+        if (aux != null)
+        {
+            try { if (!aux.HasExited) encerrarProcesso(aux.Id, true); }
+            catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* processo auxiliar já saiu */ }
+        }
     }
 
     // ---------------------------------------------------------------- saída dos processos
@@ -464,7 +547,7 @@ public sealed class Runner
         // derrubar: só a reserva sabe que o perfil está ocupado, e o próximo passo não começa
         if (e is { Tipo: TipoExecucao.Build } || (e == null && res != null))
         {
-            if (res != null) res.Cancelado = true;
+            if (res != null) CancelarReserva(res);
             if (e == null)
             {
                 Log(nome, "[pit] cancelando " + res!.Tipo.Id() + " (o próximo passo não começa)...");
@@ -1011,11 +1094,14 @@ public sealed class Runner
     public void MatarTodos()
     {
         Execucao[] todos;
+        Reserva[] reservasAtivas;
         lock (trava)
         {
             todos = estado.Values.ToArray();
-            foreach (var r in reservas.Values.Concat(reinicios.Values)) r.Cancelado = true;   // o próximo passo de build/subida não começa
+            reservasAtivas = reservas.Values.Concat(reinicios.Values).ToArray();
+            foreach (var r in reservasAtivas) r.Cancelado = true;   // o próximo passo de build/subida não começa
         }
+        foreach (var r in reservasAtivas) CancelarReserva(r);
         foreach (var e in todos) encerrarProcesso(e.Child.Id, true);
     }
 }

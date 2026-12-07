@@ -29,6 +29,8 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         RecusarDebug(p, o.Debug);
         if (o.Build) RecusarBuild(p);
         await ChecarLivre(p, false).ConfigureAwait(false);
+        ComandoApp.Validar(p);
+        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         if (o.Desacoplar)
         {
             var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
@@ -50,6 +52,8 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
             ComandoApp.Validar(p);
             if (PidArquivo.ResolverPrincipal(p) is { } existente)
                 throw new ErroRunner(p.Nome + " já está rodando fora desta tela (pid " + existente.Pid + ")");
+            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
+            Runner.ChecarCancelado(res, "subida cancelada");
 
             var portaOcupada = p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
             Directory.CreateDirectory(p.Cache);

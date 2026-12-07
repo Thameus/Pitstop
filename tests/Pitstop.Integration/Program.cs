@@ -2293,6 +2293,281 @@ try
         Console.WriteLine("OK #87 pit up/start/restart pelo Runner: comando, tomcat, war, npm, java e zip; opção desconhecida e apelidos pela tabela de comandos");
     }
 
+    // #62: condição opcional antesDeSubir por perfil (validação, persistência, sucesso, bloqueio, timeout e cancelamento).
+    {
+        static int PortaLivre62()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+
+        var fx62 = Path.Combine(raiz, "fx62");
+        Directory.CreateDirectory(fx62);
+        var marcadorBloqueado62 = Path.Combine(fx62, "principal-bloqueado.txt");
+        var marcadorTimeout62 = Path.Combine(fx62, "principal-timeout.txt");
+        var marcadorCancela62 = Path.Combine(fx62, "principal-cancela.txt");
+        var sinalCancela62 = Path.Combine(fx62, "antes-iniciou-cancela.txt");
+        var sinalTimeout62 = Path.Combine(fx62, "antes-iniciou-timeout.txt");
+
+        var cmdPrincipalVivo62 = So.Windows
+            ? "echo principal-ok-62\nping -n 30 127.0.0.1 > nul"
+            : "echo principal-ok-62\nsleep 30";
+        string CmdMarca62(string arq) => So.Windows
+            ? $"echo subiu > \"{arq}\"\nping -n 30 127.0.0.1 > nul"
+            : $"echo subiu > \"{arq}\"\nsleep 30";
+        var antesOk62 = So.Windows
+            ? "echo condicao-ok-%PIT_PERFIL%"
+            : "echo condicao-ok-$PIT_PERFIL";
+        var antesFalha62 = So.Windows
+            ? "echo ambiente incorreto para subida 1>&2 & exit /b 3"
+            : "printf '\\033[31mambiente incorreto para subida\\033[0m\\n' >&2; exit 3";
+        string AntesLento62(string arqSinal) => So.Windows
+            ? $"echo iniciou > \"{arqSinal}\" & ping -n 30 127.0.0.1 > nul"
+            : $"echo iniciou > \"{arqSinal}\"; sleep 30";
+
+        var cfg62 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["basesDir"] = Path.Combine(fx62, "bases"),
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["sem-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = fx62, ["comando"] = cmdPrincipalVivo62, ["shell"] = "auto",
+                },
+                ["ok-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = fx62, ["comando"] = cmdPrincipalVivo62, ["shell"] = "auto",
+                    ["antesDeSubir"] = antesOk62,
+                },
+                ["falha-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = fx62, ["comando"] = CmdMarca62(marcadorBloqueado62), ["shell"] = "auto",
+                    ["antesDeSubir"] = antesFalha62,
+                },
+                ["timeout-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = fx62, ["comando"] = CmdMarca62(marcadorTimeout62), ["shell"] = "auto",
+                    ["antesDeSubir"] = AntesLento62(sinalTimeout62),
+                },
+                ["cancela-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = fx62, ["comando"] = CmdMarca62(marcadorCancela62), ["shell"] = "auto",
+                    ["antesDeSubir"] = AntesLento62(sinalCancela62),
+                },
+                ["tc-falha-62"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre62(), ["portaShutdown"] = PortaLivre62(),
+                    ["portaDebug"] = PortaLivre62(), ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                    ["antesDeSubir"] = antesFalha62,
+                },
+            },
+        };
+        File.WriteAllText(Config.Arquivo, cfg62.ToJsonString());
+
+        // 1. Leitura nos 6 tipos, validação de linha única e preservação em Duplicar/Mesclar (MCP).
+        var cfgTipos62 = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(
+            """{"perfis":{"t":{"antesDeSubir":" echo t "},"w":{"tipo":"war","antesDeSubir":"echo w"},"j":{"tipo":"java","antesDeSubir":"echo j"},"z":{"tipo":"zip","antesDeSubir":"echo z"},"n":{"tipo":"npm","pasta":"x","antesDeSubir":"echo n"},"c":{"tipo":"comando","comando":"echo c","antesDeSubir":"echo pre"}}}""")!;
+        Checar(Config.LerPerfil(cfgTipos62, "t").AntesDeSubir == "echo t" &&
+            Config.LerPerfil(cfgTipos62, "w").AntesDeSubir == "echo w" &&
+            Config.LerPerfil(cfgTipos62, "j").AntesDeSubir == "echo j" &&
+            Config.LerPerfil(cfgTipos62, "z").AntesDeSubir == "echo z" &&
+            Config.LerPerfil(cfgTipos62, "n").AntesDeSubir == "echo n" &&
+            Config.LerPerfil(cfgTipos62, "c").AntesDeSubir == "echo pre",
+            "#62 Config.LerPerfil deve carregar antesDeSubir nos 6 tipos de perfil");
+
+        var recusouValidar62 = false;
+        try { OperacoesPerfil.Validar((System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse("""{"tipo":"comando","comando":"echo a","antesDeSubir":"echo 1\necho 2"}""")!); }
+        catch (ErroRunner ex) { recusouValidar62 = ex.Message.Contains("linha única", StringComparison.OrdinalIgnoreCase); }
+        Checar(recusouValidar62, "#62 OperacoesPerfil.Validar deve recusar antesDeSubir com quebra de linha");
+
+        var cfgMulti62 = Config.Ler();
+        ((System.Text.Json.Nodes.JsonObject)cfgMulti62["perfis"]!["ok-62"]!)["antesDeSubir"] = "echo 1\r\necho 2";
+        var recusouGravar62 = false;
+        try { Config.Gravar(cfgMulti62); }
+        catch (ErroRunner ex) { recusouGravar62 = ex.Message.Contains("linha única", StringComparison.OrdinalIgnoreCase); }
+        Checar(recusouGravar62, "#62 Config.Gravar deve recusar antesDeSubir com quebra de linha");
+
+        var vDup62 = OperacoesPerfil.Duplicar("ok-62", "ok-62-copia", Config.Versao());
+        Checar(Config.LerPerfil(Config.Ler(), "ok-62-copia").AntesDeSubir == antesOk62 && !string.IsNullOrEmpty(vDup62),
+            "#62 OperacoesPerfil.Duplicar deve preservar antesDeSubir");
+        OperacoesPerfil.Mesclar("ok-62-copia", new System.Text.Json.Nodes.JsonObject { ["antesDeSubir"] = "echo mesclado" });
+        Checar(Config.LerPerfil(Config.Ler(), "ok-62-copia").AntesDeSubir == "echo mesclado",
+            "#62 OperacoesPerfil.Mesclar (MCP) deve salvar antesDeSubir de linha única");
+        var recusouMesclar62 = false;
+        try { OperacoesPerfil.Mesclar("ok-62-copia", new System.Text.Json.Nodes.JsonObject { ["antesDeSubir"] = "echo a\necho b" }); }
+        catch (ErroRunner ex) { recusouMesclar62 = ex.Message.Contains("linha única", StringComparison.OrdinalIgnoreCase); }
+        Checar(recusouMesclar62 && Config.LerPerfil(Config.Ler(), "ok-62-copia").AntesDeSubir == "echo mesclado",
+            "#62 OperacoesPerfil.Mesclar deve recusar antesDeSubir multilinha sem alterar o arquivo");
+
+        var runner62 = new Runner(stopTimeoutSeg: 2);
+        var logsSem62 = new List<string>();
+        var logsOk62 = new List<string>();
+        var logsFalha62 = new List<string>();
+        using var subSem62 = runner62.Logs.Assinar("sem-62", lote => { lock (logsSem62) logsSem62.AddRange(lote); });
+        using var subOk62 = runner62.Logs.Assinar("ok-62", lote => { lock (logsOk62) logsOk62.AddRange(lote); });
+        using var subFalha62 = runner62.Logs.Assinar("falha-62", lote => { lock (logsFalha62) logsFalha62.AddRange(lote); });
+
+        // 2. Perfil sem antesDeSubir sobe normalmente sem linhas [pit] antesDeSubir.
+        await runner62.Iniciar("sem-62", false);
+        try
+        {
+            Checar(await EsperarAsync(async () => (await runner62.Status()).Single(s => s.Nome == "sem-62").Execucao != null, 10000),
+                "#62 perfil sem antesDeSubir deve subir normalmente");
+            Checar(await EsperarAsync(() => { lock (logsSem62) return Task.FromResult(logsSem62.Any(l => l.Contains("[pit] comando", StringComparison.Ordinal))); }, 5000),
+                "#62 perfil sem antesDeSubir deve despachar logs normais");
+            List<string> copiaSem62;
+            lock (logsSem62) copiaSem62 = logsSem62.ToList();
+            Checar(!copiaSem62.Any(l => l.Contains("antesDeSubir", StringComparison.Ordinal)),
+                "#62 perfil sem antesDeSubir não deve logar [pit] antesDeSubir");
+        }
+        finally { await runner62.Parar("sem-62"); }
+
+        // 3. Condição com saída 0 (Runner + API HTTP) verifica PIT_PERFIL, registra log e libera a subida.
+        var portaApi62 = PortaLivre62();
+        var srv62 = new Servidor(runner62, portaApi62);
+        Checar(await srv62.Iniciar(), "#62 servidor HTTP isolado deveria iniciar");
+        try
+        {
+            using var http62 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaApi62) };
+            using var reqOk = new HttpRequestMessage(HttpMethod.Post, "/api/p/ok-62/start");
+            reqOk.Headers.Add("X-PIT", "1");
+            using var respOk = await http62.SendAsync(reqOk);
+            var bodyOk = await respOk.Content.ReadAsStringAsync();
+            Checar(respOk.IsSuccessStatusCode, $"#62 POST /api/p/ok-62/start com antesDeSubir=0 falhou: {(int)respOk.StatusCode} {bodyOk}");
+            try
+            {
+                Checar(await EsperarAsync(async () => (await runner62.Status()).Single(s => s.Nome == "ok-62").Execucao != null, 10000),
+                    "#62 perfil com antesDeSubir=0 deve ficar em execução");
+                var logOk62 = await EsperarAsync(() =>
+                {
+                    lock (logsOk62)
+                        return Task.FromResult(
+                            logsOk62.Any(l => l.Contains("[pit] antesDeSubir | condicao-ok-ok-62", StringComparison.Ordinal)) &&
+                            logsOk62.Any(l => l.Contains("[pit] antesDeSubir ok em ", StringComparison.Ordinal)));
+                }, 5000);
+                List<string> copiaOk62;
+                lock (logsOk62) copiaOk62 = logsOk62.ToList();
+                Checar(logOk62, "#62 log deve registrar saída do antesDeSubir com PIT_PERFIL e ok: " + string.Join(" || ", copiaOk62));
+            }
+            finally { await runner62.Parar("ok-62"); }
+
+            // 4. Condição com saída != 0: bloqueia na API (400 com mensagem), em Runner.Iniciar e sem subir processo principal.
+            using var reqFalha = new HttpRequestMessage(HttpMethod.Post, "/api/p/falha-62/start");
+            reqFalha.Headers.Add("X-PIT", "1");
+            using var respFalha = await http62.SendAsync(reqFalha);
+            var bodyFalha = await respFalha.Content.ReadAsStringAsync();
+            Checar((int)respFalha.StatusCode == 400 &&
+                bodyFalha.Contains("antesDeSubir impediu a subida (código 3)", StringComparison.Ordinal) &&
+                bodyFalha.Contains("ambiente incorreto para subida", StringComparison.Ordinal) &&
+                !bodyFalha.Contains("\u001b", StringComparison.Ordinal),
+                $"#62 API deve retornar 400 com motivo e mensagem limpa sem ANSI: {(int)respFalha.StatusCode} {bodyFalha}");
+            var pFalha62 = Config.LerPerfil(Config.Ler(), "falha-62");
+            Checar(!File.Exists(marcadorBloqueado62) && PidArquivo.Ler(pFalha62) == null && runner62.EmExecucao().Length == 0,
+                "#62 falha no antesDeSubir não deve subir processo principal, gravar pit.pid nem prender reserva");
+            var logFalha62 = await EsperarAsync(() =>
+            {
+                lock (logsFalha62)
+                    return Task.FromResult(logsFalha62.Any(l => l.Contains("[pit] antesDeSubir | ambiente incorreto para subida", StringComparison.Ordinal)));
+            }, 5000);
+            List<string> copiaFalha62;
+            lock (logsFalha62) copiaFalha62 = logsFalha62.ToList();
+            Checar(logFalha62, "#62 log do perfil deve registrar saída de erro do antesDeSubir: " + string.Join(" || ", copiaFalha62));
+        }
+        finally { await srv62.Parar(); }
+
+        // 5. CLI: sucesso em --detach e bloqueio em foreground + --detach + Tomcat sem criar base em disco.
+        var cliOk62 = await ExecutarCli("up", "ok-62", "--detach");
+        var pOk62 = Config.LerPerfil(Config.Ler(), "ok-62");
+        try
+        {
+            Checar(cliOk62.Codigo == 0 && cliOk62.Stdout.Contains("condicao-ok-ok-62", StringComparison.Ordinal) &&
+                PidArquivo.Ler(pOk62) is { Pid: > 0 } && So.ProcessoVivo(PidArquivo.Ler(pOk62)!.Value.Pid),
+                $"#62 pit up ok-62 --detach deve liberar a subida (code={cliOk62.Codigo}, out='{cliOk62.Stdout}', err='{cliOk62.Stderr}')");
+        }
+        finally
+        {
+            await ExecutarCli("down", "ok-62");
+        }
+
+        var cliFalhaFg62 = await ExecutarCli("up", "falha-62");
+        Checar(cliFalhaFg62.Codigo != 0 &&
+            cliFalhaFg62.Stderr.Contains("ambiente incorreto para subida", StringComparison.Ordinal) &&
+            !File.Exists(marcadorBloqueado62) && PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "falha-62")) == null,
+            $"#62 pit up foreground deve bloquear e mostrar mensagem no stderr (code={cliFalhaFg62.Codigo}, err='{cliFalhaFg62.Stderr}')");
+
+        var cliFalhaDet62 = await ExecutarCli("up", "falha-62", "--detach");
+        Checar(cliFalhaDet62.Codigo != 0 &&
+            cliFalhaDet62.Stderr.Contains("ambiente incorreto para subida", StringComparison.Ordinal) &&
+            !File.Exists(marcadorBloqueado62) && PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "falha-62")) == null,
+            $"#62 pit up --detach deve bloquear e mostrar mensagem no stderr (code={cliFalhaDet62.Codigo}, err='{cliFalhaDet62.Stderr}')");
+
+        var cliTcFalha62 = await ExecutarCli("up", "tc-falha-62");
+        Checar(cliTcFalha62.Codigo != 0 &&
+            cliTcFalha62.Stderr.Contains("ambiente incorreto para subida", StringComparison.Ordinal) &&
+            !Directory.Exists(Path.Combine(fx62, "bases", "tc-falha-62")),
+            $"#62 pit up tomcat com antesDeSubir falhando deve bloquear antes de preparar CATALINA_BASE (code={cliTcFalha62.Codigo}, err='{cliTcFalha62.Stderr}')");
+
+        // 6. Timeout de antesDeSubir: bloqueia a subida com mensagem de timeout, mata árvore sem órfãos e libera reserva.
+        var pidsTimeout62 = new List<(int Pid, bool Forcar)>();
+        var runnerTimeout62 = new Runner(
+            encerrar: (pid, forcar) => { lock (pidsTimeout62) pidsTimeout62.Add((pid, forcar)); So.Encerrar(pid, forcar); },
+            stopTimeoutSeg: 2,
+            timeoutAntesDeSubir: TimeSpan.FromSeconds(1));
+        var erroTimeout62 = "";
+        try { await runnerTimeout62.Iniciar("timeout-62", false); }
+        catch (ErroRunner ex) { erroTimeout62 = ex.Message; }
+        Checar(erroTimeout62.Contains("tempo limite", StringComparison.OrdinalIgnoreCase) &&
+            !File.Exists(marcadorTimeout62) &&
+            PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "timeout-62")) == null &&
+            runnerTimeout62.EmExecucao().Length == 0,
+            $"#62 timeout em antesDeSubir deve bloquear subida e liberar reserva: '{erroTimeout62}'");
+        List<(int Pid, bool Forcar)> encerradosTimeout62;
+        lock (pidsTimeout62) encerradosTimeout62 = pidsTimeout62.ToList();
+        Checar(encerradosTimeout62.Count > 0 && encerradosTimeout62.All(x => x.Forcar),
+            "#62 timeout deve encerrar a árvore do comando com forcar=true");
+        foreach (var (pidT, _) in encerradosTimeout62)
+            Checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidT)), 10000),
+                $"#62 processo de antesDeSubir (pid {pidT}) não deve ficar órfão após timeout");
+
+        // 7. Cancelamento durante antesDeSubir: Parar() encerra a árvore sem órfãos e libera reserva para nova subida.
+        var pidsCancela62 = new List<(int Pid, bool Forcar)>();
+        var runnerCancela62 = new Runner(
+            encerrar: (pid, forcar) => { lock (pidsCancela62) pidsCancela62.Add((pid, forcar)); So.Encerrar(pid, forcar); },
+            stopTimeoutSeg: 2);
+        var tarefaCancela62 = runnerCancela62.Iniciar("cancela-62", false);
+        Checar(await EsperarAsync(() => Task.FromResult(File.Exists(sinalCancela62)), 10000),
+            "#62 comando lento de antesDeSubir deveria ter iniciado antes do Parar()");
+        await runnerCancela62.Parar("cancela-62");
+        ErroRunner? erroCancela62 = null;
+        try { await tarefaCancela62; }
+        catch (ErroRunner ex) { erroCancela62 = ex; }
+        Checar(erroCancela62 is { Cancelado: true } &&
+            !File.Exists(marcadorCancela62) &&
+            PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "cancela-62")) == null &&
+            runnerCancela62.EmExecucao().Length == 0,
+            $"#62 Parar() durante antesDeSubir deve cancelar sem subir processo principal nem prender reserva: '{erroCancela62?.Message}'");
+        List<(int Pid, bool Forcar)> encerradosCancela62;
+        lock (pidsCancela62) encerradosCancela62 = pidsCancela62.ToList();
+        Checar(encerradosCancela62.Count > 0 && encerradosCancela62.All(x => x.Forcar),
+            "#62 cancelamento deve encerrar a árvore do comando com forcar=true");
+        foreach (var (pidC, _) in encerradosCancela62)
+            Checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidC)), 10000),
+                $"#62 processo de antesDeSubir (pid {pidC}) não deve ficar órfão após cancelamento");
+
+        // Reserva liberada: nova subida no mesmo perfil após remover antesDeSubir funciona normalmente.
+        OperacoesPerfil.Mesclar("cancela-62", new System.Text.Json.Nodes.JsonObject { ["antesDeSubir"] = "" });
+        await runnerCancela62.Iniciar("cancela-62", false);
+        try
+        {
+            Checar(await EsperarAsync(() => Task.FromResult(File.Exists(marcadorCancela62)), 10000),
+                "#62 após cancelamento do antesDeSubir, nova subida no mesmo perfil deve funcionar normalmente");
+        }
+        finally { await runnerCancela62.Parar("cancela-62"); }
+
+        Console.WriteLine("OK #62 antesDeSubir: leitura nos 6 tipos, linha única, Duplicar/Mesclar, sucesso/bloqueio (Runner, API, CLI foreground/--detach, Tomcat), timeout e cancelamento sem órfãos");
+    }
+
     InstalacaoTestes.Executar(Checar);
     BooleanosJsonTestes.Executar(Checar);
 
