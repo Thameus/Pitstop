@@ -2335,7 +2335,16 @@ try
 
         var runner41 = new Runner(stopTimeoutSeg: 2);
         var logs41 = new List<(string Perfil, string Linha)>();
-        runner41.Logs.Direto = linha => { lock (logs41) logs41.Add(("*", linha)); };
+        var corromperPerfisNaSubida41 = false;
+        runner41.Logs.Direto = linha =>
+        {
+            lock (logs41) logs41.Add(("*", linha));
+            if (corromperPerfisNaSubida41 && linha.StartsWith("[pit] comando |", StringComparison.Ordinal))
+            {
+                corromperPerfisNaSubida41 = false;
+                File.WriteAllText(Config.Arquivo, "{ json invalido");
+            }
+        };
         var portaSrv41 = PortaLivre41();
         var srv41 = new Servidor(runner41, portaSrv41);
         var pidsExternos41 = new List<int>();
@@ -2428,7 +2437,66 @@ try
             Checar(cliErro5.Codigo != 0 && !cliErro5.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
                 $"#41 erro na CLI com perfil já no ar não deve emitir aviso falso; code={cliErro5.Codigo} out='{cliErro5.Stdout}' err='{cliErro5.Stderr}'");
 
-            Console.WriteLine("OK #41 ajuste AVISO_PERFIS_NO_AR e aviso não bloqueante de muitos perfis no ar (Core, API HTTP e CLI)");
+            // 6) P1: falha ao avaliar o aviso depois da subida (ex.: perfis.json inválido) não pode derrubar a ação nem deixar erro.
+            await runner41.Parar("av41-4");
+            await EsperarAsync(() => Task.FromResult(!runner41.EmExecucao().Contains("av41-4")), 5000);
+            var perfisValido41 = File.ReadAllText(Config.Arquivo);
+            int logsAntesFalhaAviso;
+            lock (logs41) logsAntesFalhaAviso = logs41.Count;
+            try
+            {
+                corromperPerfisNaSubida41 = true;
+                var rFalhaAviso = await runner41.Acao("av41-4", "start");
+                Checar(!corromperPerfisNaSubida41, "#41 o teste deveria ter corrompido perfis.json durante a subida de av41-4");
+                Checar(rFalhaAviso.Aviso == null,
+                    $"#41 falha ao avaliar aviso deve devolver Aviso == null; obtido: '{rFalhaAviso.Aviso}'");
+                Checar(runner41.EmExecucao().Contains("av41-4"),
+                    "#41 perfil av41-4 deve permanecer rodando quando a avaliação do aviso falha");
+                List<string> novosLogs41;
+                lock (logs41) novosLogs41 = logs41.Skip(logsAntesFalhaAviso).Select(x => x.Linha).ToList();
+                Checar(novosLogs41.Any(l => l.Contains("[pit] AVISO", StringComparison.Ordinal) && l.Contains("perfis.json", StringComparison.Ordinal)),
+                    $"#41 falha na avaliação do aviso deve registrar [pit] AVISO no log; logs: {string.Join(" | ", novosLogs41)}");
+                Checar(!novosLogs41.Any(l => l.Contains("[pit] ERRO", StringComparison.Ordinal)),
+                    $"#41 falha na avaliação do aviso não deve gravar [pit] ERRO; logs: {string.Join(" | ", novosLogs41)}");
+            }
+            finally
+            {
+                corromperPerfisNaSubida41 = false;
+                File.WriteAllText(Config.Arquivo, perfisValido41);
+            }
+
+            // 7) P2: reiniciar com limite atingido emite aviso (sem contar o próprio perfil) e conclui o reinício.
+            var pidAntesReinicio41 = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-1"))?.Pid ?? 0;
+            var rReinicio41 = await runner41.Acao("av41-1", "reiniciar");
+            Checar(rReinicio41.Aviso != null &&
+                rReinicio41.Aviso.Contains("limite 2", StringComparison.Ordinal) &&
+                !rReinicio41.Aviso.Contains("av41-1", StringComparison.Ordinal),
+                $"#41 reiniciar com outros perfis acima do limite deve avisar sem contar av41-1; obtido: '{rReinicio41.Aviso}'");
+            await EsperarAsync(() =>
+            {
+                var pidAtual = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-1"))?.Pid ?? 0;
+                return Task.FromResult(pidAtual > 0 && pidAtual != pidAntesReinicio41 && runner41.EmExecucao().Contains("av41-1"));
+            }, 15000);
+
+            // 8) P2: AVISO_PERFIS_NO_AR inválido editado à mão no .env desliga o aviso sem falhar e loga uma única vez.
+            File.WriteAllText(Env.Arquivo, "STOP_TIMEOUT_SEG=2\nAVISO_PERFIS_NO_AR=abc\n");
+            Env.Recarregar();
+            await runner41.Parar("av41-4");
+            await runner41.Parar("av41-3");
+            await EsperarAsync(() => Task.FromResult(!runner41.EmExecucao().Contains("av41-4") && !runner41.EmExecucao().Contains("av41-3")), 5000);
+            int logsAntesEnvInvalido;
+            lock (logs41) logsAntesEnvInvalido = logs41.Count;
+            var rInv1 = await runner41.Acao("av41-4", "start");
+            var rInv2 = await runner41.Acao("av41-3", "start");
+            Checar(rInv1.Aviso == null && rInv2.Aviso == null,
+                $"#41 AVISO_PERFIS_NO_AR inválido no .env deve devolver Aviso == null; obtidos: '{rInv1.Aviso}', '{rInv2.Aviso}'");
+            int avisosEnvInvalido;
+            lock (logs41) avisosEnvInvalido = logs41.Skip(logsAntesEnvInvalido)
+                .Count(x => x.Linha.Contains("[pit] AVISO AVISO_PERFIS_NO_AR inválido no .env ('abc')", StringComparison.Ordinal));
+            Checar(avisosEnvInvalido == 1,
+                $"#41 AVISO_PERFIS_NO_AR inválido no .env deve logar exatamente 1 vez; obtido: {avisosEnvInvalido}");
+
+            Console.WriteLine("OK #41 ajuste AVISO_PERFIS_NO_AR e aviso não bloqueante de muitos perfis no ar (Core, API HTTP, CLI, restart e falha protegida)");
         }
         finally
         {

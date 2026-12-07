@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Pitstop;
@@ -27,6 +28,7 @@ public sealed class Runner
     readonly int? stopTimeoutSeg;
     Task? autoParadaMonitor;
     bool saindo;
+    string? ultimoAvisoLimiteInvalido;
 
     public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null)
     {
@@ -833,9 +835,14 @@ public sealed class Runner
                 }
                 catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* processo saiu durante a checagem */ }
             }
-            foreach (var nome in reinicios.Keys)
+            foreach (var (nome, res) in reservas)
             {
+                if (res.Cancelado || res.Tipo is TipoExecucao.Build or TipoExecucao.Renomear or TipoExecucao.Remover) continue;
                 if (vistos.Add(nome)) ativos.Add(nome);
+            }
+            foreach (var (nome, ri) in reinicios)
+            {
+                if (!ri.Cancelado && vistos.Add(nome)) ativos.Add(nome);
             }
         }
         var cfg = Config.Ler();
@@ -844,10 +851,16 @@ public sealed class Runner
         foreach (var nome in Config.NomesPerfis(cfg))
         {
             if (!vistos.Add(nome)) continue;
-            var p = Config.LerPerfilOuNulo(cfg, nome);
+            Perfil? p;
+            try { p = Config.LerPerfilOuNulo(cfg, nome); }
+            catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex)) { continue; }
             if (p == null) continue;
-            if (PidArquivo.ResolverPrincipal(p, arvore.Value, p.EhTomcat ? tomcats.Value : null) != null)
-                ativos.Add(nome);
+            try
+            {
+                if (PidArquivo.ResolverPrincipal(p, arvore.Value, p.EhTomcat ? tomcats.Value : null) != null)
+                    ativos.Add(nome);
+            }
+            catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex)) { /* processo saiu ou pid inválido */ }
         }
         if (ativos.Count < limite) return null;
         var lista = string.Join(", ", ativos.Take(5)) + (ativos.Count > 5 ? "…" : "");
@@ -856,9 +869,35 @@ public sealed class Runner
 
     internal string? EmitirAvisoMuitosPerfis(string nome)
     {
-        var aviso = AvaliarAvisoMuitosPerfis(nome);
-        if (aviso != null) Log(nome, "[pit] AVISO " + aviso);
-        return aviso;
+        if (Ajustes.AvisoPerfisNoAr == null)
+        {
+            var bruto = Env.Txt("AVISO_PERFIS_NO_AR");
+            string? invalidoParaLogar = null;
+            lock (trava)
+            {
+                if (bruto == null) ultimoAvisoLimiteInvalido = null;
+                else if (ultimoAvisoLimiteInvalido != bruto)
+                {
+                    ultimoAvisoLimiteInvalido = bruto;
+                    invalidoParaLogar = bruto;
+                }
+            }
+            if (invalidoParaLogar != null)
+                Log(nome, $"[pit] AVISO AVISO_PERFIS_NO_AR inválido no .env ('{invalidoParaLogar}'): informe um número inteiro maior que zero ou deixe vazio para desligar");
+            return null;
+        }
+        lock (trava) ultimoAvisoLimiteInvalido = null;
+        try
+        {
+            var aviso = AvaliarAvisoMuitosPerfis(nome);
+            if (aviso != null) Log(nome, "[pit] AVISO " + aviso);
+            return aviso;
+        }
+        catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex))
+        {
+            Log(nome, "[pit] AVISO não foi possível avaliar limite de perfis no ar: " + ex.Message);
+            return null;
+        }
     }
 
     /// <summary>
