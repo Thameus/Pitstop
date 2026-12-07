@@ -152,7 +152,7 @@ static partial class Cli
         new()
         {
             Nome = "status", Opcoes = [Json],
-            Ajuda = [new("status", "perfis, NO AR/parado, docBase resolvido")],
+            Ajuda = [new("status", "perfis, NO AR/parado, último build/sync e docBase (--json em JSON)")],
             Executar = Status,
         },
         new()

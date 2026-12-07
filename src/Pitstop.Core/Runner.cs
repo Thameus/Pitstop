@@ -712,6 +712,7 @@ public sealed class Runner
             await BuildArtefatos(nome, res, console).ConfigureAwait(false);
             var publicado = Config.LerPerfil(Config.Ler(), nome);
             publicado.Info.Estrategia.AoConcluirBuild(this, nome, publicado);
+            Servido.Registrar(publicado, "build");
             GravarUltimo(nome, new Ultimo { Tipo = TipoExecucao.Build, Ok = true, Codigo = 0, Fim = Agora.Ms, Duracao = Agora.Ms - t0 });
         }
         catch (Exception ex)
@@ -730,10 +731,10 @@ public sealed class Runner
         await p.Info.Estrategia.Construir(this, nome, p, res, console).ConfigureAwait(false);
     }
 
-    public int Sync(string nome)
+    public int Sync(string nome, bool automatico = false)
     {
         var p = Config.LerPerfil(Config.Ler(), nome);
-        return p.Info.Estrategia.Sync(this, nome, p);
+        return p.Info.Estrategia.Sync(this, nome, p, automatico);
     }
 
     // ---------------------------------------------------------------- status e ações
@@ -806,7 +807,7 @@ public sealed class Runner
                 Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base,
                 Porta = d.Porta, PortaDebug = d.PortaDebug, Url = d.Url, MainClass = d.MainClass, Pacote = d.Pacote,
                 Script = d.Script, Comando = d.Comando, Pasta = d.Pasta,
-                EmUso = d.EmUso, Execucao = exec ?? d.Externo, Ultimo = u, Artefatos = d.Artefatos,
+                EmUso = d.EmUso, Execucao = exec ?? d.Externo, Ultimo = u, Servido = Servido.Ler(p), Artefatos = d.Artefatos,
             };
         })).ConfigureAwait(false);
         return itens.ToList();
@@ -965,6 +966,7 @@ public sealed class Runner
             Config.Remover(nome, versao ?? throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração"));
             lock (trava) ultimos.Remove(nome);
             Logs.Limpar(nome);
+            if (p != null) Servido.Limpar(p);
 
             string? baseApagada = null;
             if (apagarBase && pastaBase != null && Directory.Exists(pastaBase))
