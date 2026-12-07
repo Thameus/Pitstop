@@ -29,10 +29,11 @@ public static class Tomcat
         return Diag.LerFim(arq, maxLinhas);
     }
 
-    /// <summary>Pasta explodida mais recente em &lt;repo&gt;\&lt;modulo&gt;\target que tenha WEB-INF.</summary>
+    /// <summary>Pasta explodida mais recente em &lt;repo&gt;\&lt;modulo&gt;\target (ou docBase fixo) que tenha WEB-INF.</summary>
     public static string? ResolverDocBase(Artefato a)
     {
-        if (!string.IsNullOrEmpty(a.DocBase)) return a.DocBase;
+        if (!string.IsNullOrEmpty(a.DocBase))
+            return Directory.Exists(a.DocBase) && Directory.Exists(Path.Combine(a.DocBase, "WEB-INF")) ? a.DocBase : null;
         // perfil "war": a extração do war, se já feita (quem extrai é a subida ou o Build)
         if (a.War != null) return Pacote.Extraido(a.Extracao) ? a.Extracao : null;
         var alvo = Path.Combine(a.Repo, a.Modulo, "target");
@@ -113,27 +114,48 @@ public static class Tomcat
         return n;
     }
 
-    /// <summary>Cria/atualiza o CATALINA_BASE do perfil e grava os contextos. Devolve o que foi publicado.</summary>
-    public static List<Publicado> PrepararBase(Perfil p)
+    sealed record ContextoPreparado(string Arquivo, string Xml, Publicado Publicado);
+    sealed record BaseValidada(string Origem, string ServerXml, List<ContextoPreparado> Contextos);
+
+    /// <summary>
+    /// Valida os pré-requisitos do perfil Tomcat antes de criar ou alterar qualquer arquivo em <see cref="Perfil.Base"/>
+    /// ou lançar processos/builds: Tomcat, JDK, contextos duplicados, pasta de conf, server.xml e (quando
+    /// <paramref name="exigirDocBase"/>) docBase/WEB-INF de todos os artefatos ativos.
+    /// </summary>
+    public static void ValidarPreRequisitos(Perfil p, bool exigirDocBase = true) =>
+        ValidarEPrepararEmMemoria(p, exigirDocBase);
+
+    static BaseValidada ValidarEPrepararEmMemoria(Perfil p, bool exigirDocBase)
     {
         if (p.Home == null) throw new ErroRunner("perfil " + p.Nome + ": informe a pasta do Tomcat (aba Servidor)");
         if (!Ferramentas.Valida(Ferramenta.Tomcat, p.Home))
             throw new ErroRunner("Tomcat não encontrado em " + p.Home + " (falta " + Ferramentas.Esperado(Ferramenta.Tomcat) + ")");
         if (string.IsNullOrEmpty(p.JavaHome)) throw new ErroRunner("perfil " + p.Nome + ": informe o JDK (aba Servidor)");
+        if (!Ferramentas.Valida(Ferramenta.Java, p.JavaHome))
+            throw new ErroRunner("perfil " + p.Nome + ": " + So.Exe("java") + " não encontrado em " + Path.Combine(p.JavaHome, "bin"));
         var repetido = p.Artefatos.Select(a => NomeArquivoContexto(a.Contexto))
             .GroupBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
         if (repetido != null)
             throw new ErroRunner("dois artefatos ativos usam o mesmo contexto Tomcat: " + repetido.Key);
-        var origem = p.ConfOrigem!;
-        foreach (var d in new[] { "conf", "logs", "temp", "work", "webapps" })
-            Directory.CreateDirectory(Path.Combine(p.Base, d));
-        CopiarSemSobrescrever(origem, Path.Combine(p.Base, "conf"), ["Catalina", "server.xml"]);
+
+        var origem = p.ConfOrigem;
+        if (string.IsNullOrWhiteSpace(origem) || !Directory.Exists(origem))
+            throw new ErroRunner("perfil " + p.Nome + ": pasta de conf não existe: " + (origem ?? "(não informada)"));
+
+        var arqOrigem = Path.Combine(origem, "server.xml");
+        if (!File.Exists(arqOrigem))
+            throw new ErroRunner("perfil " + p.Nome + ": server.xml não encontrado em " + origem);
+
+        string xml;
+        try { xml = File.ReadAllText(arqOrigem); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new ErroRunner("perfil " + p.Nome + ": não foi possível ler server.xml em " + arqOrigem + ": " + ex.Message);
+        }
 
         // server.xml sempre regenerado a partir da origem: portas do perfil; AJP só se o perfil pedir.
         // Regex (não XDocument) de propósito: preserva comentários e formatação do arquivo original.
         // Regex que não casa = erro: gravar assim mesmo subiria o Tomcat nas portas da origem, não nas do perfil.
-        var arqOrigem = Path.Combine(origem, "server.xml");
-        var xml = File.ReadAllText(arqOrigem);
         var reServer = new Regex("(<Server\\s+port=\")-?\\d+(\")");
         var reHttp = new Regex("(<Connector\\s+port=\")\\d+(\"\\s+protocol=\"HTTP/1\\.1\"[^>]*/>)");
         if (!reServer.IsMatch(xml))
@@ -149,32 +171,62 @@ public static class Tomcat
                 : "";
             return m.Groups[1].Value + p.Porta + m.Groups[2].Value + ajp;
         }, 1);
-        File.WriteAllText(Path.Combine(p.Base, "conf", "server.xml"), xml);
+
+        var contextos = new List<ContextoPreparado>();
+        if (exigirDocBase)
+        {
+            foreach (var a in p.Artefatos)
+            {
+                string docBase;
+                if (!string.IsNullOrEmpty(a.DocBase))
+                {
+                    if (!Directory.Exists(a.DocBase))
+                        throw new ErroRunner("docBase configurado para " + a.Contexto + " não existe: " + a.DocBase);
+                    if (!Directory.Exists(Path.Combine(a.DocBase, "WEB-INF")))
+                        throw new ErroRunner("docBase configurado para " + a.Contexto + " não tem WEB-INF: " + a.DocBase + " (rode o build)");
+                    docBase = a.DocBase;
+                }
+                else
+                {
+                    docBase = ResolverDocBase(a) ?? throw new ErroRunner(a.War != null
+                        ? "war de " + a.Contexto + " ainda não extraído: " + a.War + " (Iniciar ou Build extraem)"
+                        : "pasta explodida não encontrada para " + a.Contexto + " (rode o build)");
+                }
+                var xmlCtx = TomcatDireto.XmlContexto(a.Contexto, docBase, p.ReloadAutomatico);
+                var modo = "convencional";
+                var publicado = docBase;
+                if (p.PublicacaoDireta && !p.EhWar)
+                {
+                    if (TomcatDireto.Tentar(p, a, docBase, out var direto, out var web, out var motivo))
+                    {
+                        xmlCtx = direto;
+                        publicado = web;
+                        modo = "direto (Resources)";
+                    }
+                    else modo = "convencional (fallback: " + motivo + ")";
+                }
+                contextos.Add(new ContextoPreparado(NomeArquivoContexto(a.Contexto), xmlCtx, new Publicado(a.Contexto, publicado, modo)));
+            }
+        }
+        return new BaseValidada(origem, xml, contextos);
+    }
+
+    /// <summary>Cria/atualiza o CATALINA_BASE do perfil e grava os contextos. Devolve o que foi publicado.</summary>
+    public static List<Publicado> PrepararBase(Perfil p)
+    {
+        // Valida todos os pré-requisitos e monta server.xml + contextos em memória antes de tocar em p.Base.
+        var validada = ValidarEPrepararEmMemoria(p, exigirDocBase: true);
+        foreach (var d in new[] { "conf", "logs", "temp", "work", "webapps" })
+            Directory.CreateDirectory(Path.Combine(p.Base, d));
+        CopiarSemSobrescrever(validada.Origem, Path.Combine(p.Base, "conf"), ["Catalina", "server.xml"]);
+        File.WriteAllText(Path.Combine(p.Base, "conf", "server.xml"), validada.ServerXml);
 
         var ctxDir = Path.Combine(p.Base, "conf", "Catalina", "localhost");
         Directory.CreateDirectory(ctxDir);
         foreach (var f in Directory.EnumerateFiles(ctxDir, "*.xml")) File.Delete(f);
-        return p.Artefatos.Select(a =>
-        {
-            var docBase = ResolverDocBase(a) ?? throw new ErroRunner(a.War != null
-                ? "war de " + a.Contexto + " ainda não extraído: " + a.War + " (Iniciar ou Build extraem)"
-                : "pasta explodida não encontrada para " + a.Contexto + " (rode o build)");
-            var xmlCtx = TomcatDireto.XmlContexto(a.Contexto, docBase, p.ReloadAutomatico);
-            var modo = "convencional";
-            var publicado = docBase;
-            if (p.PublicacaoDireta && !p.EhWar)
-            {
-                if (TomcatDireto.Tentar(p, a, docBase, out var direto, out var web, out var motivo))
-                {
-                    xmlCtx = direto;
-                    publicado = web;
-                    modo = "direto (Resources)";
-                }
-                else modo = "convencional (fallback: " + motivo + ")";
-            }
-            File.WriteAllText(Path.Combine(ctxDir, NomeArquivoContexto(a.Contexto)), xmlCtx);
-            return new Publicado(a.Contexto, publicado, modo);
-        }).ToList();
+        foreach (var ctx in validada.Contextos)
+            File.WriteAllText(Path.Combine(ctxDir, ctx.Arquivo), ctx.Xml);
+        return validada.Contextos.Select(c => c.Publicado).ToList();
     }
 
     static ProcessStartInfo CriarPsiCatalina(Perfil p, string args, bool debug, bool redirecionar)

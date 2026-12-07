@@ -15,17 +15,23 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         try
         {
             await Validar(p, debug).ConfigureAwait(false);
+            Directory.CreateDirectory(p.Cache);
             Runner.ChecarCancelado(res, "subida cancelada");
             Lancar(r, nome, p, false);
         }
         finally { r.Liberar(nome, res); }   // com o processo acoplado, estado[] passa a cobrir o perfil
     }
 
-    /// <summary>No terminal: Build roda o comando de build do perfil antes; depois a mesma validação da tela.</summary>
+    /// <summary>No terminal: valida portas e pré-requisitos antes do Build; depois revalida incluindo node_modules.</summary>
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
-        if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
-        await Validar(p, o.Debug).ConfigureAwait(false);
+        await Validar(p, o.Debug, exigirNodeModules: !o.Build).ConfigureAwait(false);
+        if (o.Build)
+        {
+            await r.Build(nome, console: true).ConfigureAwait(false);
+            await Validar(p, o.Debug, exigirNodeModules: true).ConfigureAwait(false);
+        }
+        Directory.CreateDirectory(p.Cache);
         if (o.Desacoplar)
         {
             var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
@@ -35,13 +41,12 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
     }
 
     /// <summary>Validação (package.json, script, node_modules, portas); o mesmo para a tela, a tray e o pit up.</summary>
-    public async Task Validar(Perfil p, bool debug)
+    public async Task Validar(Perfil p, bool debug, bool exigirNodeModules = true)
     {
         RecusarDebug(p, debug);
-        NodeApp.Validar(p);
+        NodeApp.Validar(p, exigirNodeModules);
         ValidarProntoLog(p);
         await ChecarLivre(p, false).ConfigureAwait(false);
-        Directory.CreateDirectory(p.Cache);
     }
 
     /// <summary>Sobe npm run &lt;script&gt;. Sem depurar: o código do dev server roda no navegador.</summary>
