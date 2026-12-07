@@ -89,24 +89,43 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
             var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
             PidArquivo.Gravar(p, proc);
+            AvisarAposProntoNoConsole(p, desacoplar: true, suportaProntoUrl: true);
             return ConcluirDesacoplado(p, proc, arquivoLog);
         }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);
         using var cancelamento = CancellationTokenSource.CreateLinkedTokenSource(parar);
         var pronto = prontidao == null ? null : Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
-        if (pronto == null) return await AguardarSaida(child).ConfigureAwait(false);
-        var saida = child.WaitForExitAsync();
-        if (await Task.WhenAny(pronto, saida).ConfigureAwait(false) == pronto)
+        if (pronto == null)
         {
-            if (await pronto.ConfigureAwait(false) is long ms)
-                Console.WriteLine("[pit] pronto em " + Agora.Duracao(ms) + " (" + prontidao + ")");
-            await saida.ConfigureAwait(false);
+            AvisarAposProntoNoConsole(p, desacoplar: false, suportaProntoUrl: true);
+            return await AguardarSaida(child).ConfigureAwait(false);
         }
-        else
+        var saida = child.WaitForExitAsync();
+        Task? tarefaAposPronto = null;
+        try
+        {
+            if (await Task.WhenAny(pronto, saida).ConfigureAwait(false) == pronto)
+            {
+                if (await pronto.ConfigureAwait(false) is long ms)
+                {
+                    Console.WriteLine("[pit] pronto em " + Agora.Duracao(ms) + " (" + prontidao + ")");
+                    if (p.AposPronto != "" && !child.HasExited && !cancelamento.IsCancellationRequested)
+                        tarefaAposPronto = AposPronto.Executar(p.AposPronto, AposPronto.PastaDe(p), AposPronto.AmbienteDe(p),
+                            Console.WriteLine, r.EncerrarProcesso, null, cancelamento.Token, r.TimeoutAposPronto);
+                }
+                await saida.ConfigureAwait(false);
+            }
+            else
+            {
+                cancelamento.Cancel();
+                await pronto.ConfigureAwait(false);
+            }
+        }
+        finally
         {
             cancelamento.Cancel();
-            await pronto.ConfigureAwait(false);
+            if (tarefaAposPronto != null) await tarefaAposPronto.ConfigureAwait(false);
         }
         return child.ExitCode;
     }

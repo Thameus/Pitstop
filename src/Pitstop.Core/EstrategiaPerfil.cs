@@ -31,6 +31,17 @@ internal abstract class EstrategiaPerfil
     /// </summary>
     public abstract Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar);
 
+    /// <summary>Avisa no console quando o perfil define <c>aposPronto</c> mas a modalidade CLI não observa prontidão.</summary>
+    protected static void AvisarAposProntoNoConsole(Perfil p, bool desacoplar, bool suportaProntoUrl = false)
+    {
+        if (p.AposPronto == "") return;
+        Console.WriteLine(desacoplar
+            ? "[pit] AVISO aposPronto não é executado em --detach (o terminal encerra antes da prontidão)"
+            : suportaProntoUrl
+                ? "[pit] AVISO aposPronto em 'pit up' exige prontoUrl configurada ou execução pela UI/API ('pit ui')"
+                : "[pit] AVISO aposPronto não é executado em 'pit up' direto no console para este tipo de perfil (use a UI ou 'pit ui')");
+    }
+
     /// <summary>Espera o processo do console sair e devolve o código de saída.</summary>
     protected static async Task<int> AguardarSaida(System.Diagnostics.Process child)
     {

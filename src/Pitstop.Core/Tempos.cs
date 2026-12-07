@@ -31,6 +31,8 @@ internal static class Tempos
     public static readonly long AvisoProntidaoHttpMs = 30000;
     /// <summary>Comando com porta: intervalo da sonda que espera a porta abrir.</summary>
     public static readonly TimeSpan SondaPortaComando = TimeSpan.FromMilliseconds(300);
+    /// <summary>Prazo máximo do comando opcional aposPronto antes de encerrar a árvore.</summary>
+    public static readonly TimeSpan TimeoutAposPronto = TimeSpan.FromSeconds(60);
 
     // ---- auto-parada
     public const long AutoParadaCicloMaxMs = 500;

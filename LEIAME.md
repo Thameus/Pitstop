@@ -142,6 +142,7 @@ Notas rápidas:
 - `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
 - No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
 - `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
+- O campo opcional `aposPronto` (de linha única, configurável por perfil na UI, `perfis.json` ou MCP) executa um comando uma única vez quando o perfil fica pronto (ex.: chamar um endpoint local ou script de ajuste pós-subida), registrando a saída e o resultado no log sem derrubar o serviço em caso de falha. No terminal, `pit up` executa `aposPronto` em perfis Tomcat com `prontoUrl` (e avisa quando `--detach` ou o modo console direto não observa prontidão).
 - Ações como Build, Debug e Sync aparecem apenas em tipos de perfil que suportam essas operações.
 
 ## Qual pasta `conf` vale em cada perfil

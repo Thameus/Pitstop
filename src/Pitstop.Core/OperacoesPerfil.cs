@@ -23,6 +23,8 @@ public static class OperacoesPerfil
     {
         if (JsonAux.Num(p, "autoPararAposSeg") is int autoParar && autoParar <= 0)
             throw new ErroRunner("auto-parada precisa ser maior que zero");
+        if (JsonAux.Txt(p, "aposPronto") is { } aposPronto && (aposPronto.Contains('\r') || aposPronto.Contains('\n')))
+            throw new ErroRunner("aposPronto deve ser um comando de linha única (para vários passos, chame um script)");
         var tipo = Tipos.De(p);
         switch (tipo)
         {

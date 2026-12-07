@@ -232,6 +232,8 @@ Exemplo de perfil Comando:
 
 Quando `pasta` está vazia, o runner usa `PROJETOS_DIR` se ele estiver configurado **e existir**; caso contrário, usa a HOME do usuário.
 
+Todo tipo de perfil também aceita o campo opcional `aposPronto` (comando de linha única, vazio por padrão). Quando o perfil atinge o estado pronto na UI/API (ou em `pit up` com `prontoUrl` no Tomcat), o Pitstop executa o comando uma única vez com contexto em variáveis de ambiente (`PIT_PERFIL`, `PIT_BASE`, `PIT_PORTA`, `PIT_URL`, `JAVA_HOME`), encaminha stdout/stderr para o log do perfil e encerra a árvore em caso de parada ou timeout (60 s), sem derrubar o serviço se o comando falhar. Em `pit up --detach` ou console direto sem observador de prontidão, a CLI exibe um aviso explícito.
+
 ### Precedência de `conf` por tipo de perfil
 
 - **Tomcat (`tomcat`) e WAR pronto (`war`):** em execução vale sempre **`bases/<perfil>/conf`** (`CATALINA_BASE/conf`, ou `<BASES_DIR>/<perfil>/conf`), inclusive em perfis de worktree ou com `CATALINA_HOME` próprio. `<CATALINA_HOME>/conf` (ou `confOrigem`) atua apenas como origem de cópia inicial **sem sobrescrever** arquivos já presentes em `bases/<perfil>/conf` — com exceção de `server.xml` e `Catalina/localhost/*.xml`, que são regenerados a cada subida. Se o perfil já subiu antes, edite arquivos como `aplicacao.properties` diretamente em `bases/<perfil>/conf` (ou apague o arquivo ali para recopiá-lo da origem na próxima subida).
