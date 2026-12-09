@@ -105,17 +105,42 @@ public static class Proc
         catch (Win32Exception e) { throw new ErroRunner("não consegui iniciar " + psi.FileName + ": " + e.Message); }
     }
 
+    static async Task<bool> TestarConexao(IPAddress endereco, int porta, CancellationToken ct)
+    {
+        using var c = new TcpClient(endereco.AddressFamily);
+        try
+        {
+            await c.ConnectAsync(endereco, porta, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false; /* recusou, sem suporte ou não respondeu: porta livre neste endereço */
+        }
+    }
+
+    /// <summary>
+    /// Sonda a porta em loopback IPv4 (127.0.0.1) e IPv6 (::1, quando suportado pelo SO) em paralelo com o mesmo
+    /// timeout, cancelando a outra sonda assim que qualquer uma confirmar porta ocupada.
+    /// </summary>
     public static async Task<bool> PortaOcupada(int porta, int ms = 700)
     {
         if (porta <= 0) return false;
-        using var c = new TcpClient();
-        try
+        using var cts = new CancellationTokenSource(ms);
+        if (!Socket.OSSupportsIPv6)
+            return await TestarConexao(IPAddress.Loopback, porta, cts.Token).ConfigureAwait(false);
+
+        var t4 = TestarConexao(IPAddress.Loopback, porta, cts.Token);
+        var t6 = TestarConexao(IPAddress.IPv6Loopback, porta, cts.Token);
+        var primeira = await Task.WhenAny(t4, t6).ConfigureAwait(false);
+        var outra = primeira == t4 ? t6 : t4;
+        if (await primeira.ConfigureAwait(false))
         {
-            using var cts = new CancellationTokenSource(ms);
-            await c.ConnectAsync(IPAddress.Loopback, porta, cts.Token).ConfigureAwait(false);
+            await cts.CancelAsync().ConfigureAwait(false);
+            await outra.ConfigureAwait(false);
             return true;
         }
-        catch (Exception e) when (e is SocketException or OperationCanceledException) { return false; /* recusou ou não respondeu: porta livre */ }
+        return await outra.ConfigureAwait(false);
     }
 
     /// <summary>Navegador padrão (ShellExecute no Windows, xdg-open no Linux): não fecha junto com o runner.</summary>
