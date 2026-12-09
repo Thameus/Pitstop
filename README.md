@@ -289,7 +289,7 @@ pit build <perfil> [--forcar|-f] [--reiniciar|-r]
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida
 pit remover|remove <perfil> [--apagar-base|-b]
                                                remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
-pit status [--json]                            perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit status [--json]                            perfis, NO AR/parado, PID, RAM, último build/sync e docBase (--json em JSON)
 pit projetos                                   repositórios Maven e módulos WAR encontrados
 pit ajustes                                    caminhos e ajustes globais (.env)
 pit capabilities                               catálogo JSON de ferramentas para agentes de IA

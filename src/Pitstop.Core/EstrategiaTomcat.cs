@@ -64,6 +64,7 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
                             Runner.ChecarCancelado(res, "subida cancelada após Maven");
                             try { PreparacaoTomcat.Registrar(p); }
                             catch (Exception ex) { r.Log(nome, "[pit] AVISO cache do build não gravado: " + ex.Message); }
+                            Servido.Registrar(p, "build");
                         }
                         else r.Log(nome, "[pit] fontes e artefatos sem alterações; pulando Maven");
                         Runner.ChecarCancelado(res, "subida cancelada");
@@ -148,7 +149,7 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
                 reg.SyncWatcher = new ObservadorSync(p, () =>
                 {
                     if (r.Em(nome) != reg) return;
-                    try { r.Sync(nome); }
+                    try { r.Sync(nome, automatico: true); }
                     catch (Exception ex) { r.Log(nome, "[pit] ERRO sync automático: " + ex.Message); }
                 });
                 r.Log(nome, "[pit] sync automático ativo (alterações de recursos e classes compiladas)");
@@ -252,16 +253,18 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
 
     protected override string MotivoSemSync(Perfil p) => SemSyncPacote;
 
-    public override int Sync(Runner r, string nome, Perfil p)
+    public override int Sync(Runner r, string nome, Perfil p, bool automatico = false)
     {
         if (p.EhWar) throw new ErroRunner(SemSyncPacote);
         lock (r.TravaSync(nome))
         {
             var total = 0;
+            var houveFalha = false;
             foreach (var a in p.Artefatos)
                 foreach (var s in a.Sync)
                 {
                     var (copiados, excluidos, falhas) = SyncTomcat.Executar(p, a, s);
+                    if (falhas.Count > 0) houveFalha = true;
                     if (copiados > 0 || excluidos > 0 || falhas.Count > 0)
                     {
                         r.Log(nome, "[pit] sync " + a.Contexto + " " + s.De + " -> " +
@@ -271,6 +274,8 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
                     }
                     total += copiados + excluidos;
                 }
+            if (!houveFalha && p.Artefatos.Count > 0 && (!automatico || total > 0))
+                Servido.Registrar(p, "sync");
             return total;
         }
     }

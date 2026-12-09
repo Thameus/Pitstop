@@ -2889,6 +2889,368 @@ try
         }
     }
 
+    // #57: último build/sync servido (leitor Git puro, cache/<perfil>/servido.json, status CLI/JSON/HTTP e ciclo de vida)
+    {
+        static int PortaLivre57()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+
+        var fx57 = Path.Combine(raiz, "servido-57");
+        Directory.CreateDirectory(fx57);
+
+        const string shaNormal57 = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        const string shaDetached57 = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+        const string sha6457 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const string shaPacked57 = "99887766554433221100ffeeddccbbaa11223344";
+        const string shaWorktree57 = "fedcba9876543210fedcba9876543210fedcba98";
+        const string shaSync57 = "1234567890abcdef1234567890abcdef12345678";
+        const string shaWeb57 = "1111111222222233333334444444555555566666";
+        const string shaApi57 = "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeee";
+
+        // 1) Leitor Git puro: normal, subpasta, detached (40/64 hex), packed-refs, worktree (relativo/absoluto + commondir), unborn, sem git e path traversal
+        var repoNormal57 = Path.Combine(fx57, "repo-normal");
+        var subModulo57 = Path.Combine(repoNormal57, "modulo", "sub");
+        Directory.CreateDirectory(subModulo57);
+        Directory.CreateDirectory(Path.Combine(repoNormal57, ".git", "refs", "heads"));
+        File.WriteAllText(Path.Combine(repoNormal57, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(repoNormal57, ".git", "refs", "heads", "main"), shaNormal57 + "\n");
+
+        var gitNormal57 = Servido.LerCommitGit(repoNormal57);
+        Checar(gitNormal57 is { Curto: "a1b2c3d", Completo: shaNormal57 }, $"#57 LerCommitGit repo normal: {gitNormal57}");
+        var gitSub57 = Servido.LerCommitGit(subModulo57);
+        Checar(gitSub57 is { Curto: "a1b2c3d", Completo: shaNormal57 }, $"#57 LerCommitGit subpasta: {gitSub57}");
+
+        // detached HEAD (maiúsculas -> minúsculas) e SHA-256 (64 hex)
+        var repoDetached57 = Path.Combine(fx57, "repo-detached");
+        Directory.CreateDirectory(Path.Combine(repoDetached57, ".git"));
+        File.WriteAllText(Path.Combine(repoDetached57, ".git", "HEAD"), shaDetached57 + "\n");
+        var gitDetached57 = Servido.LerCommitGit(repoDetached57);
+        Checar(gitDetached57 is { Curto: "abcdef0", Completo: "abcdef0123456789abcdef0123456789abcdef01" },
+            $"#57 LerCommitGit detached HEAD: {gitDetached57}");
+        File.WriteAllText(Path.Combine(repoDetached57, ".git", "HEAD"), sha6457 + "\n");
+        var git6457 = Servido.LerCommitGit(repoDetached57);
+        Checar(git6457 is { Curto: "0123456", Completo: sha6457 }, $"#57 LerCommitGit SHA-256: {git6457}");
+
+        // packed-refs (sem arquivo solto em refs/heads)
+        var repoPacked57 = Path.Combine(fx57, "repo-packed");
+        Directory.CreateDirectory(Path.Combine(repoPacked57, ".git"));
+        File.WriteAllText(Path.Combine(repoPacked57, ".git", "HEAD"), "ref: refs/heads/release\n");
+        File.WriteAllText(Path.Combine(repoPacked57, ".git", "packed-refs"),
+            "# pack-refs with: peeled fully-peeled sorted\n" +
+            shaNormal57 + " refs/heads/other\n" +
+            "^" + shaDetached57.ToLowerInvariant() + "\n" +
+            shaPacked57 + " refs/heads/release\n");
+        var gitPacked57 = Servido.LerCommitGit(repoPacked57);
+        Checar(gitPacked57 is { Curto: "9988776", Completo: shaPacked57 }, $"#57 LerCommitGit packed-refs: {gitPacked57}");
+
+        // worktree: .git arquivo com gitdir relativo e commondir apontando para o .git principal
+        var wtMainGit57 = Path.Combine(fx57, "wt-principal", ".git");
+        var wtMeta57 = Path.Combine(wtMainGit57, "worktrees", "feature");
+        var wtDir57 = Path.Combine(fx57, "wt-feature");
+        Directory.CreateDirectory(Path.Combine(wtMainGit57, "refs", "heads"));
+        Directory.CreateDirectory(wtMeta57);
+        Directory.CreateDirectory(wtDir57);
+        File.WriteAllText(Path.Combine(wtDir57, ".git"), "gitdir: ../wt-principal/.git/worktrees/feature\n");
+        File.WriteAllText(Path.Combine(wtMeta57, "commondir"), "../..\n");
+        File.WriteAllText(Path.Combine(wtMeta57, "HEAD"), "ref: refs/heads/feature\n");
+        File.WriteAllText(Path.Combine(wtMainGit57, "refs", "heads", "feature"), shaWorktree57 + "\n");
+        var gitWtRel57 = Servido.LerCommitGit(wtDir57);
+        Checar(gitWtRel57 is { Curto: "fedcba9", Completo: shaWorktree57 }, $"#57 LerCommitGit worktree relativo: {gitWtRel57}");
+
+        // worktree com gitdir absoluto e fallback para packed-refs no commondir
+        File.WriteAllText(Path.Combine(wtDir57, ".git"), "gitdir: " + wtMeta57 + "\n");
+        File.Delete(Path.Combine(wtMainGit57, "refs", "heads", "feature"));
+        File.WriteAllText(Path.Combine(wtMainGit57, "packed-refs"), shaPacked57 + " refs/heads/feature\n");
+        var gitWtAbs57 = Servido.LerCommitGit(wtDir57);
+        Checar(gitWtAbs57 is { Curto: "9988776", Completo: shaPacked57 }, $"#57 LerCommitGit worktree absoluto + packed-refs: {gitWtAbs57}");
+
+        // unborn HEAD, pasta sem Git e ref com path traversal
+        var repoUnborn57 = Path.Combine(fx57, "repo-unborn");
+        Directory.CreateDirectory(Path.Combine(repoUnborn57, ".git"));
+        File.WriteAllText(Path.Combine(repoUnborn57, ".git", "HEAD"), "ref: refs/heads/main\n");
+        Checar(Servido.LerCommitGit(repoUnborn57) == null, "#57 unborn HEAD deve retornar null");
+
+        var pastaSemGit57 = Path.Combine(fx57, "sem-git");
+        Directory.CreateDirectory(pastaSemGit57);
+        Checar(Servido.LerCommitGit(pastaSemGit57) == null, "#57 pasta sem .git deve retornar null");
+
+        var repoTraversal57 = Path.Combine(fx57, "repo-traversal");
+        Directory.CreateDirectory(Path.Combine(repoTraversal57, ".git"));
+        File.WriteAllText(Path.Combine(repoTraversal57, "fora.txt"), shaNormal57 + "\n");
+        foreach (var refRuim57 in new[] { "ref: ../fora.txt", "ref: ../../fora.txt", "ref: /etc/passwd", "ref: refs\\heads\\main" })
+        {
+            File.WriteAllText(Path.Combine(repoTraversal57, ".git", "HEAD"), refRuim57 + "\n");
+            Checar(Servido.LerCommitGit(repoTraversal57) == null, $"#57 ref inválida '{refRuim57}' deve retornar null");
+        }
+
+        // Formatação ServidoTexto: outro dia e 4+ repos com +1
+        var refAgora57 = new DateTimeOffset(2026, 12, 7, 15, 0, 0, TimeSpan.Zero);
+        var ontem57 = new DateTimeOffset(2026, 12, 6, 9, 45, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var txtMulti57 = ResumoStatus.ServidoTexto(new UltimoServido
+        {
+            Operacao = "build",
+            Em = ontem57,
+            Repos =
+            [
+                new ServidoRepo("a", "1111111"),
+                new ServidoRepo("b", "2222222"),
+                new ServidoRepo("c", null),
+                new ServidoRepo("d", "4444444"),
+            ],
+        }, refAgora57);
+        Checar(txtMulti57.Contains("build ", StringComparison.Ordinal) &&
+            txtMulti57.Contains("(a@1111111, b@2222222, c +1)", StringComparison.Ordinal) &&
+            txtMulti57.Contains("/", StringComparison.Ordinal),
+            $"#57 ServidoTexto multi-repo/outro dia: '{txtMulti57}'");
+
+        // 2) Cenários integrados: build OK, build falho preservando anterior, sync OK/falho, sem Git, multi-repo, CLI, HTTP, renomear, remover e JSON corrompido
+        File.WriteAllText(Path.Combine(repoNormal57, "package.json"), "{\"name\":\"app57\",\"scripts\":{\"dev\":\"echo dev\"}}");
+        File.WriteAllText(Path.Combine(pastaSemGit57, "package.json"), "{\"name\":\"semgit57\",\"scripts\":{\"dev\":\"echo dev\"}}");
+
+        var repoTc57 = Path.Combine(fx57, "repo-tc");
+        Directory.CreateDirectory(Path.Combine(repoTc57, ".git", "refs", "heads"));
+        Directory.CreateDirectory(Path.Combine(repoTc57, "src"));
+        File.WriteAllText(Path.Combine(repoTc57, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(repoTc57, ".git", "refs", "heads", "main"), shaSync57 + "\n");
+        File.WriteAllText(Path.Combine(repoTc57, "src", "index.html"), "<h1>v1</h1>");
+        var docTc57 = Path.Combine(fx57, "doc-tc");
+        Directory.CreateDirectory(Path.Combine(docTc57, "WEB-INF"));
+
+        var repoWeb57 = Path.Combine(fx57, "repo-web");
+        var repoApi57 = Path.Combine(fx57, "repo-api");
+        Directory.CreateDirectory(Path.Combine(repoWeb57, ".git", "refs", "heads"));
+        Directory.CreateDirectory(Path.Combine(repoWeb57, "src"));
+        File.WriteAllText(Path.Combine(repoWeb57, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(repoWeb57, ".git", "refs", "heads", "main"), shaWeb57 + "\n");
+        File.WriteAllText(Path.Combine(repoWeb57, "src", "w.txt"), "web");
+        Directory.CreateDirectory(Path.Combine(repoApi57, ".git", "refs", "heads"));
+        Directory.CreateDirectory(Path.Combine(repoApi57, "src"));
+        File.WriteAllText(Path.Combine(repoApi57, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(repoApi57, ".git", "refs", "heads", "main"), shaApi57 + "\n");
+        File.WriteAllText(Path.Combine(repoApi57, "src", "a.txt"), "api");
+        var docWeb57 = Path.Combine(fx57, "doc-web");
+        var docApi57 = Path.Combine(fx57, "doc-api");
+        Directory.CreateDirectory(Path.Combine(docWeb57, "WEB-INF"));
+        Directory.CreateDirectory(Path.Combine(docApi57, "WEB-INF"));
+
+        var cmdFalha57 = So.Windows ? "cmd /d /c exit 1" : "exit 1";
+        File.WriteAllText(Config.Arquivo, new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["npm57"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "npm",
+                    ["pasta"] = repoNormal57,
+                    ["script"] = "dev",
+                    ["porta"] = PortaLivre57(),
+                    ["build"] = "echo build-ok-57",
+                },
+                ["semgit57"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "npm",
+                    ["pasta"] = pastaSemGit57,
+                    ["script"] = "dev",
+                    ["porta"] = PortaLivre57(),
+                    ["build"] = "echo build-sem-git-57",
+                },
+                ["tc57"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = PortaLivre57(),
+                    ["portaShutdown"] = PortaLivre57(),
+                    ["portaDebug"] = PortaLivre57(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["repo"] = repoTc57,
+                            ["modulo"] = ".",
+                            ["contexto"] = "/tc57",
+                            ["docBase"] = docTc57,
+                            ["sync"] = new System.Text.Json.Nodes.JsonArray
+                            {
+                                new System.Text.Json.Nodes.JsonObject { ["de"] = "src", ["para"] = "" },
+                            },
+                        },
+                    },
+                },
+                ["multi57"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = PortaLivre57(),
+                    ["portaShutdown"] = PortaLivre57(),
+                    ["portaDebug"] = PortaLivre57(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["repo"] = repoWeb57,
+                            ["modulo"] = ".",
+                            ["contexto"] = "/web57",
+                            ["docBase"] = docWeb57,
+                            ["sync"] = new System.Text.Json.Nodes.JsonArray
+                            {
+                                new System.Text.Json.Nodes.JsonObject { ["de"] = "src", ["para"] = "" },
+                            },
+                        },
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["repo"] = repoApi57,
+                            ["modulo"] = ".",
+                            ["contexto"] = "/api57",
+                            ["docBase"] = docApi57,
+                            ["sync"] = new System.Text.Json.Nodes.JsonArray
+                            {
+                                new System.Text.Json.Nodes.JsonObject { ["de"] = "src", ["para"] = "" },
+                            },
+                        },
+                    },
+                },
+            },
+        }.ToJsonString());
+
+        var runner57 = new Runner(stopTimeoutSeg: 2);
+        var portaSrv57 = PortaLivre57();
+        var srv57 = new Servidor(runner57, portaSrv57);
+        try
+        {
+            // 2a) Perfil sem registro: Servido == null, linha sem ruído, JSON omite "servido"
+            var stInicial57 = (await runner57.Status()).First(s => s.Nome == "npm57");
+            Checar(stInicial57.Servido == null, "#57 perfil sem build/sync deve ter Servido == null");
+            var linhaInicial57 = ResumoStatus.Linha(stInicial57);
+            Checar(!linhaInicial57.Contains("build ", StringComparison.Ordinal) && !linhaInicial57.Contains("sync ", StringComparison.Ordinal),
+                $"#57 linha sem registro não deve ter ruído: '{linhaInicial57}'");
+            var jsonInicial57 = JsonAux.Serializar(ResumoStatus.Json(stInicial57));
+            Checar(!jsonInicial57.Contains("\"servido\"", StringComparison.Ordinal),
+                $"#57 JSON sem registro deve omitir servido: '{jsonInicial57}'");
+
+            // 2b) Build bem-sucedido via CLI: grava servido.json sem alterar versão de perfis.json; aparece em pit status, pit status --json e GET /api/status
+            var versaoAntes57 = Config.Versao();
+            var cliBuild57 = await ExecutarCli("build", "npm57");
+            Checar(cliBuild57.Codigo == 0, $"#57 pit build npm57 deveria passar: code={cliBuild57.Codigo} out='{cliBuild57.Stdout}' err='{cliBuild57.Stderr}'");
+            Checar(Config.Versao() == versaoAntes57, "#57 registrar servido.json não pode alterar perfis.json");
+
+            var pNpm57 = Config.LerPerfil(Config.Ler(), "npm57");
+            var arqServido57 = Servido.Arquivo(pNpm57);
+            Checar(File.Exists(arqServido57), "#57 cache/npm57/servido.json deve existir após build");
+            var lidoBuild57 = Servido.Ler(pNpm57);
+            Checar(lidoBuild57 is { Operacao: "build", Em: > 0, Commit: "a1b2c3d", CommitCompleto: shaNormal57, Repos: null },
+                $"#57 servido.json após build: {JsonAux.Serializar(lidoBuild57)}");
+
+            var cliStTxt57 = await ExecutarCli("status");
+            Checar(cliStTxt57.Codigo == 0 && cliStTxt57.Stdout.Contains("npm57", StringComparison.Ordinal) &&
+                cliStTxt57.Stdout.Contains("build ", StringComparison.Ordinal) && cliStTxt57.Stdout.Contains("@a1b2c3d", StringComparison.Ordinal),
+                $"#57 pit status deve mostrar build e @a1b2c3d: '{cliStTxt57.Stdout}'");
+
+            var cliStJson57 = await ExecutarCli("status", "--json");
+            Checar(cliStJson57.Codigo == 0, $"#57 pit status --json falhou: {cliStJson57.Stderr}");
+            var arrSt57 = System.Text.Json.Nodes.JsonNode.Parse(cliStJson57.Stdout) as System.Text.Json.Nodes.JsonArray;
+            var objNpmJson57 = arrSt57?.OfType<System.Text.Json.Nodes.JsonObject>().FirstOrDefault(x => x["nome"]?.ToString() == "npm57");
+            var objSemGitJson57 = arrSt57?.OfType<System.Text.Json.Nodes.JsonObject>().FirstOrDefault(x => x["nome"]?.ToString() == "semgit57");
+            Checar(objNpmJson57?["servido"]?["operacao"]?.ToString() == "build" &&
+                objNpmJson57?["servido"]?["commit"]?.ToString() == "a1b2c3d" &&
+                objNpmJson57?["servido"]?["commitCompleto"]?.ToString() == shaNormal57,
+                $"#57 pit status --json deve expor servido de npm57: '{cliStJson57.Stdout}'");
+            Checar(objSemGitJson57 != null && objSemGitJson57["servido"] == null,
+                "#57 pit status --json deve omitir servido de perfil sem registro");
+
+            Checar(await srv57.Iniciar(), "#57 servidor HTTP isolado deveria iniciar");
+            using var http57 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaSrv57) };
+            var respSt57 = await http57.GetStringAsync("/api/status");
+            var arrHttp57 = System.Text.Json.Nodes.JsonNode.Parse(respSt57) as System.Text.Json.Nodes.JsonArray;
+            var objHttpNpm57 = arrHttp57?.OfType<System.Text.Json.Nodes.JsonObject>().FirstOrDefault(x => x["nome"]?.ToString() == "npm57");
+            Checar(objHttpNpm57?["servido"]?["operacao"]?.ToString() == "build" &&
+                objHttpNpm57?["servido"]?["commit"]?.ToString() == "a1b2c3d",
+                $"#57 GET /api/status deve expor servido: '{respSt57}'");
+
+            // 2c) Build que falha não sobrescreve o último build bem-sucedido
+            var emAntesFalha57 = lidoBuild57!.Em;
+            File.WriteAllText(Path.Combine(repoNormal57, ".git", "refs", "heads", "main"), shaWorktree57 + "\n");
+            Config.AlterarAtual(c => ((System.Text.Json.Nodes.JsonObject)c["perfis"]!["npm57"]!)["build"] = cmdFalha57);
+            var buildFalhou57 = false;
+            try { await runner57.Build("npm57"); }
+            catch (ErroRunner) { buildFalhou57 = true; }
+            Checar(buildFalhou57, "#57 build com exit 1 deveria falhar");
+            var aposFalha57 = Servido.Ler(Config.LerPerfil(Config.Ler(), "npm57"));
+            Checar(aposFalha57 is { Operacao: "build", Commit: "a1b2c3d", CommitCompleto: shaNormal57 } && aposFalha57.Em == emAntesFalha57,
+                $"#57 falha de build deve preservar servido.json anterior: {JsonAux.Serializar(aposFalha57)}");
+
+            // 2d) Sync bem-sucedido, sync automático vazio (não sobrescreve) e sync com falha (não sobrescreve)
+            var cop57 = runner57.Sync("tc57");
+            Checar(cop57 == 1, $"#57 sync inicial de tc57 deveria copiar 1 arquivo, obtido {cop57}");
+            var lidoSync57 = Servido.Ler(Config.LerPerfil(Config.Ler(), "tc57"));
+            Checar(lidoSync57 is { Operacao: "sync", Commit: "1234567", CommitCompleto: shaSync57 },
+                $"#57 servido.json após sync: {JsonAux.Serializar(lidoSync57)}");
+
+            // Sync automático com 0 mudanças não sobrescreve
+            var emSync57 = lidoSync57!.Em;
+            File.WriteAllText(Path.Combine(repoTc57, ".git", "refs", "heads", "main"), shaWorktree57 + "\n");
+            var copAuto57 = runner57.Sync("tc57", automatico: true);
+            Checar(copAuto57 == 0, $"#57 sync automático sem mudança deveria copiar 0, obtido {copAuto57}");
+            var aposAuto57 = Servido.Ler(Config.LerPerfil(Config.Ler(), "tc57"));
+            Checar(aposAuto57?.Em == emSync57 && aposAuto57?.Commit == "1234567",
+                "#57 sync automático vazio não deve sobrescrever servido.json");
+
+            // Sync com falha (origem ausente) preserva registro anterior
+            Directory.Delete(Path.Combine(repoTc57, "src"), recursive: true);
+            runner57.Sync("tc57");
+            var aposSyncFalha57 = Servido.Ler(Config.LerPerfil(Config.Ler(), "tc57"));
+            Checar(aposSyncFalha57?.Em == emSync57 && aposSyncFalha57?.Commit == "1234567",
+                $"#57 sync com falha deve preservar servido.json anterior: {JsonAux.Serializar(aposSyncFalha57)}");
+
+            // 2e) Perfil sem Git grava operacao + em e omite commit
+            await runner57.Build("semgit57");
+            var lidoSemGit57 = Servido.Ler(Config.LerPerfil(Config.Ler(), "semgit57"));
+            Checar(lidoSemGit57 is { Operacao: "build", Em: > 0, Commit: null, CommitCompleto: null, Repos: null },
+                $"#57 perfil sem Git deve gravar só operacao+em: {JsonAux.Serializar(lidoSemGit57)}");
+            var txtSemGit57 = ResumoStatus.ServidoTexto(lidoSemGit57);
+            Checar(txtSemGit57.StartsWith("build ", StringComparison.Ordinal) && !txtSemGit57.Contains('@'),
+                $"#57 ServidoTexto sem Git não deve ter '@': '{txtSemGit57}'");
+
+            // 2f) Perfil multi-repo com 2 commits distintos: só nomes curtos, sem caminhos pessoais
+            runner57.Sync("multi57");
+            var pMulti57 = Config.LerPerfil(Config.Ler(), "multi57");
+            var rawMulti57 = File.ReadAllText(Servido.Arquivo(pMulti57));
+            Checar(!rawMulti57.Contains(fx57, StringComparison.OrdinalIgnoreCase),
+                $"#57 servido.json multi-repo não pode conter caminhos absolutos: '{rawMulti57}'");
+            var lidoMulti57 = Servido.Ler(pMulti57);
+            Checar(lidoMulti57 is { Operacao: "sync", Commit: null, Repos.Count: 2 } &&
+                lidoMulti57.Repos[0] == new ServidoRepo("repo-web", "1111111", shaWeb57) &&
+                lidoMulti57.Repos[1] == new ServidoRepo("repo-api", "aaaaaaa", shaApi57),
+                $"#57 multi-repo servido.json: {rawMulti57}");
+            var txtMultiReal57 = ResumoStatus.ServidoTexto(lidoMulti57);
+            Checar(txtMultiReal57.Contains("(repo-web@1111111, repo-api@aaaaaaa)", StringComparison.Ordinal),
+                $"#57 ServidoTexto multi-repo: '{txtMultiReal57}'");
+
+            // 2g) Renomear preserva servido.json; Remover limpa servido.json sem apagar cache/; JSON corrompido não quebra Status()
+            runner57.Renomear("npm57", "npm57-ren", Config.Versao());
+            var pRen57 = Config.LerPerfil(Config.Ler(), "npm57-ren");
+            Checar(Servido.Ler(pRen57) is { Operacao: "build", Commit: "a1b2c3d" },
+                "#57 Renomear deve preservar servido.json");
+            var outroArqCache57 = Path.Combine(pRen57.Cache, "manter.txt");
+            File.WriteAllText(outroArqCache57, "ok");
+            runner57.Remover("npm57-ren", Config.Versao(), apagarBase: false);
+            Checar(!File.Exists(Servido.Arquivo(pRen57)) && Directory.Exists(pRen57.Cache) && File.Exists(outroArqCache57),
+                "#57 Remover deve limpar apenas servido.json sem apagar cache/<perfil>");
+
+            // servido.json corrompido não quebra Status()
+            File.WriteAllText(Servido.Arquivo(Config.LerPerfil(Config.Ler(), "semgit57")), "{corrompido");
+            var stCorrompido57 = (await runner57.Status()).First(s => s.Nome == "semgit57");
+            Checar(stCorrompido57.Servido == null && stCorrompido57.Erro == null,
+                "#57 servido.json corrompido não deve derrubar Runner.Status()");
+
+            Console.WriteLine("OK #57 último build/sync servido (leitor Git puro, worktree, packed-refs, servido.json, CLI, HTTP, multi-repo e ciclo de vida)");
+        }
+        finally
+        {
+            await srv57.Parar();
+        }
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

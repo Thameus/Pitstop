@@ -167,6 +167,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         var rodar = RodarManutencao(r, nome, p, console, res);
         var c = await JavaApp.ResolverClasspath(p, rodar, l => r.Log(nome, l), forcar).ConfigureAwait(false);
         string Rel(string d) => Config.Barra(Path.GetRelativePath(c.Raiz, d));
+        var compilou = false;
         if (semCompilar) r.Log(nome, "[pit] compilação desligada: roda com o que já está em target/classes");
         else
         {
@@ -183,11 +184,13 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
                     throw new ErroRunner("compilação falhou (código " + code + ")" +
                         (forcar ? "" : "; se faltar símbolo de outro módulo, rode o Build (compila a cadeia inteira)"));
                 r.Log(nome, "[pit] compilado em " + Agora.Duracao(Agora.Ms - t0));
+                compilou = true;
             }
             else r.Log(nome, "[pit] classes em dia (" + c.ModulosRepo.Count + " módulos conferidos), sem compilar");
         }
         var jar = Path.Combine(p.Cache, "classpath.jar");
         JavaApp.GravarJarClasspath(jar, c.Entradas);
+        if (compilou) Servido.Registrar(p, "build");
         return jar;
     }
 
