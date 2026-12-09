@@ -103,10 +103,12 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
             var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
             PidArquivo.Gravar(p, proc);
+            r.EmitirAvisoMuitosPerfis(nome);
             return ConcluirDesacoplado(p, proc, arquivoLog);
         }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);
+        r.EmitirAvisoMuitosPerfis(nome);
         using var cancelamento = CancellationTokenSource.CreateLinkedTokenSource(parar);
         var pronto = prontidao == null ? null : Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
         if (pronto == null) return await AguardarSaida(child).ConfigureAwait(false);

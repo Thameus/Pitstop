@@ -35,9 +35,13 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         if (o.Desacoplar)
         {
             var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
-            return ConcluirDesacoplado(p, LancarDesacoplado(r, nome, p, arquivoLog), arquivoLog);
+            var proc = LancarDesacoplado(r, nome, p, arquivoLog);
+            r.EmitirAvisoMuitosPerfis(nome);
+            return ConcluirDesacoplado(p, proc, arquivoLog);
         }
-        return await AguardarSaida(Lancar(r, nome, p, true)).ConfigureAwait(false);
+        var child = Lancar(r, nome, p, true);
+        r.EmitirAvisoMuitosPerfis(nome);
+        return await AguardarSaida(child).ConfigureAwait(false);
     }
 
     /// <summary>Validação (package.json, script, node_modules, portas); o mesmo para a tela, a tray e o pit up.</summary>

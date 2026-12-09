@@ -80,6 +80,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
             if (o.Desacoplar) desacoplado = LancarDesacoplado(r, nome, p, jar, o.Debug, null, arquivoLog);
             else child = Lancar(r, nome, p, jar, o.Debug, true);
         }
+        r.EmitirAvisoMuitosPerfis(nome);
         return desacoplado != null
             ? ConcluirDesacoplado(p, desacoplado, arquivoLog)
             : await AguardarSaida(child!).ConfigureAwait(false);
