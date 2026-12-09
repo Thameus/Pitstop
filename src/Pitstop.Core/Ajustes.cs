@@ -21,6 +21,9 @@ public static class Ajustes
     /// <summary>Porta da tela web e da API local (RUNNER_PORTA).</summary>
     public static int Porta => Env.Num("RUNNER_PORTA", PortaPadrao);
 
+    /// <summary>Limite opcional de perfis no ar para emitir aviso ao subir (AVISO_PERFIS_NO_AR; nulo = desligado).</summary>
+    public static int? AvisoPerfisNoAr => int.TryParse(Env.Txt("AVISO_PERFIS_NO_AR"), out var n) && n > 0 ? n : null;
+
     public static readonly CampoAjuste[] Campos =
     [
         new("RUNNER_PORTA", "Porta da tela web", "http://localhost:<porta>/ (pit ui e a API)", "numero", PortaPadrao.ToString()),
@@ -34,6 +37,7 @@ public static class Ajustes
         new("MAVEN_ARGS", "Argumentos do Maven", "sugeridos para artefato novo (mvn <args> -pl <módulo> -am)", "texto", MavenArgsPadrao),
         new("MAVEN_OFFLINE", "Maven offline (-o)", "só com as dependências já baixadas no .m2", "sim", "false"),
         new("STOP_TIMEOUT_SEG", "Espera do stop (s)", "segundos esperando o stop gracioso antes de matar o processo", "numero", StopTimeoutPadrao.ToString()),
+        new("AVISO_PERFIS_NO_AR", "Avisar a partir de N perfis no ar", "emite aviso ao subir quando já houver N ou mais perfis ativos (vazio = desligado)", "numero", ""),
     ];
 
     /// <summary>Primeira execução: ainda não existe .env (o assistente aparece).</summary>
