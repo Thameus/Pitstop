@@ -205,6 +205,7 @@ O arquivo global aceita, entre outras:
 | `BASES_DIR` | CATALINA_BASE dos perfis Tomcat |
 | `PACOTES_DIR` | pasta padrão de releases |
 | `STOP_TIMEOUT_SEG` | espera da parada graciosa de todos os tipos de perfil, inclusive comando, antes de forçar |
+| `AVISO_PERFIS_NO_AR` | aviso opcional não bloqueante ao subir quando já houver N ou mais perfis no ar (vazio = desligado) |
 | `RUNNER_ABRIR_NAVEGADOR` | abrir navegador ao executar `pit ui` |
 
 O arquivo `.env` real é local e ignorado pelo Git. O repositório contém apenas `.env.exemplo`.
@@ -292,7 +293,7 @@ pit perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]
                                                copia um perfil (opções de repo e porta)
 pit perfil vmarg <perfil> <-Dx=y> [--remover|-r]
                                                adiciona, atualiza ou remove um vmArg do perfil
-pit status [--json]                            perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit status [--json]                            perfis, NO AR/parado, PID, RAM, último build/sync e docBase (--json em JSON)
 pit projetos                                   repositórios Maven e módulos WAR encontrados
 pit ajustes                                    caminhos e ajustes globais (.env)
 pit capabilities                               catálogo JSON de ferramentas para agentes de IA

@@ -42,11 +42,13 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
                 {
                     var (jarPacote, trabalho) = PrepararZip(r, nome, p, false, res);
                     Runner.ChecarCancelado(res);
+                    await ChecarLivre(p, debug).ConfigureAwait(false);
                     Lancar(r, nome, p, jarPacote, debug, false, trabalho);
                     return;
                 }
                 var jar = await PrepararJava(r, nome, p, false, semCompilar || !p.CompilarAntes, false, res).ConfigureAwait(false);
                 Runner.ChecarCancelado(res);
+                await ChecarLivre(p, debug).ConfigureAwait(false);
                 Lancar(r, nome, p, jar, debug, false);
             }
             catch (Exception ex) { r.FalharSubida(nome, ex, t0); }
@@ -67,15 +69,18 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         {
             // pacote pronto: extrai se preciso (Build extrai de novo), sem Maven
             var (jarPacote, trabalho) = PrepararZip(r, nome, p, o.Build, null);
+            await ChecarLivre(p, o.Debug).ConfigureAwait(false);
             if (o.Desacoplar) desacoplado = LancarDesacoplado(r, nome, p, jarPacote, o.Debug, trabalho, arquivoLog);
             else child = Lancar(r, nome, p, jarPacote, o.Debug, true, trabalho);
         }
         else
         {
             var jar = await PrepararJava(r, nome, p, o.Build, o.SemCompilar || !p.CompilarAntes, true).ConfigureAwait(false);
+            await ChecarLivre(p, o.Debug).ConfigureAwait(false);
             if (o.Desacoplar) desacoplado = LancarDesacoplado(r, nome, p, jar, o.Debug, null, arquivoLog);
             else child = Lancar(r, nome, p, jar, o.Debug, true);
         }
+        r.EmitirAvisoMuitosPerfis(nome);
         return desacoplado != null
             ? ConcluirDesacoplado(p, desacoplado, arquivoLog)
             : await AguardarSaida(child!).ConfigureAwait(false);
@@ -162,6 +167,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         var rodar = RodarManutencao(r, nome, p, console, res);
         var c = await JavaApp.ResolverClasspath(p, rodar, l => r.Log(nome, l), forcar).ConfigureAwait(false);
         string Rel(string d) => Config.Barra(Path.GetRelativePath(c.Raiz, d));
+        var compilou = false;
         if (semCompilar) r.Log(nome, "[pit] compilação desligada: roda com o que já está em target/classes");
         else
         {
@@ -178,11 +184,13 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
                     throw new ErroRunner("compilação falhou (código " + code + ")" +
                         (forcar ? "" : "; se faltar símbolo de outro módulo, rode o Build (compila a cadeia inteira)"));
                 r.Log(nome, "[pit] compilado em " + Agora.Duracao(Agora.Ms - t0));
+                compilou = true;
             }
             else r.Log(nome, "[pit] classes em dia (" + c.ModulosRepo.Count + " módulos conferidos), sem compilar");
         }
         var jar = Path.Combine(p.Cache, "classpath.jar");
         JavaApp.GravarJarClasspath(jar, c.Entradas);
+        if (compilou) Servido.Registrar(p, "build");
         return jar;
     }
 

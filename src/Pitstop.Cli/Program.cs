@@ -81,7 +81,7 @@ static partial class Cli
         Console.WriteLine("raiz:   " + Raiz.Dir);
         Console.WriteLine(".env:   " + Env.Arquivo + (File.Exists(Env.Arquivo) ? "" : "  (não existe: abra o Pitstop para o assistente)"));
         Console.WriteLine("perfis: " + Config.Arquivo);
-        foreach (var (k, v) in Ajustes.Ler()) Console.WriteLine("  " + k.PadRight(18) + (v == "" ? "(padrão)" : v));
+        foreach (var (k, v) in Ajustes.Ler()) Console.WriteLine("  " + k.PadRight(20) + (v == "" ? "(padrão)" : v));
         return Task.FromResult(0);
     }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Pitstop;
@@ -27,6 +28,7 @@ public sealed class Runner
     readonly int? stopTimeoutSeg;
     Task? autoParadaMonitor;
     bool saindo;
+    string? ultimoAvisoLimiteInvalido;
 
     public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null)
     {
@@ -712,6 +714,7 @@ public sealed class Runner
             await BuildArtefatos(nome, res, console).ConfigureAwait(false);
             var publicado = Config.LerPerfil(Config.Ler(), nome);
             publicado.Info.Estrategia.AoConcluirBuild(this, nome, publicado);
+            Servido.Registrar(publicado, "build");
             GravarUltimo(nome, new Ultimo { Tipo = TipoExecucao.Build, Ok = true, Codigo = 0, Fim = Agora.Ms, Duracao = Agora.Ms - t0 });
         }
         catch (Exception ex)
@@ -730,10 +733,10 @@ public sealed class Runner
         await p.Info.Estrategia.Construir(this, nome, p, res, console).ConfigureAwait(false);
     }
 
-    public int Sync(string nome)
+    public int Sync(string nome, bool automatico = false)
     {
         var p = Config.LerPerfil(Config.Ler(), nome);
-        return p.Info.Estrategia.Sync(this, nome, p);
+        return p.Info.Estrategia.Sync(this, nome, p, automatico);
     }
 
     // ---------------------------------------------------------------- status e ações
@@ -806,10 +809,96 @@ public sealed class Runner
                 Nome = nome, Tipo = p.Info.Familia, Info = p.Info, Base = p.Base,
                 Porta = d.Porta, PortaDebug = d.PortaDebug, Url = d.Url, MainClass = d.MainClass, Pacote = d.Pacote,
                 Script = d.Script, Comando = d.Comando, Pasta = d.Pasta,
-                EmUso = d.EmUso, Execucao = exec ?? d.Externo, Ultimo = u, Artefatos = d.Artefatos,
+                EmUso = d.EmUso, Execucao = exec ?? d.Externo, Ultimo = u, Servido = Servido.Ler(p), Artefatos = d.Artefatos,
             };
         })).ConfigureAwait(false);
         return itens.ToList();
+    }
+
+    /// <summary>
+    /// Avalia se já há <see cref="Ajustes.AvisoPerfisNoAr"/> ou mais perfis ativos (excluindo <paramref name="nomeAlvo"/>,
+    /// builds e perfis em parada). Usa captura única de árvore de processos e JVMs Tomcat, sem sondas TCP.
+    /// </summary>
+    public string? AvaliarAvisoMuitosPerfis(string nomeAlvo)
+    {
+        if (Ajustes.AvisoPerfisNoAr is not int limite) return null;
+        var ativos = new List<string>();
+        var vistos = new HashSet<string>(StringComparer.Ordinal) { nomeAlvo };
+        lock (trava)
+        {
+            foreach (var (nome, exec) in estado)
+            {
+                if (!vistos.Add(nome)) continue;
+                if (exec.Tipo == TipoExecucao.Build || exec.Parando) continue;
+                try
+                {
+                    if (!exec.Child.HasExited) ativos.Add(nome);
+                }
+                catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* processo saiu durante a checagem */ }
+            }
+            foreach (var (nome, res) in reservas)
+            {
+                if (res.Cancelado || res.Tipo is TipoExecucao.Build or TipoExecucao.Renomear or TipoExecucao.Remover) continue;
+                if (vistos.Add(nome)) ativos.Add(nome);
+            }
+            foreach (var (nome, ri) in reinicios)
+            {
+                if (!ri.Cancelado && vistos.Add(nome)) ativos.Add(nome);
+            }
+        }
+        var cfg = Config.Ler();
+        var arvore = new Lazy<ArvoreProcessos?>(ArvoreProcessos.Capturar);
+        var tomcats = new Lazy<IReadOnlyList<So.ProcessoTomcat>>(So.ListarProcessosTomcat);
+        foreach (var nome in Config.NomesPerfis(cfg))
+        {
+            if (!vistos.Add(nome)) continue;
+            Perfil? p;
+            try { p = Config.LerPerfilOuNulo(cfg, nome); }
+            catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex)) { continue; }
+            if (p == null) continue;
+            try
+            {
+                if (PidArquivo.ResolverPrincipal(p, arvore.Value, p.EhTomcat ? tomcats.Value : null) != null)
+                    ativos.Add(nome);
+            }
+            catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex)) { /* processo saiu ou pid inválido */ }
+        }
+        if (ativos.Count < limite) return null;
+        var lista = string.Join(", ", ativos.Take(5)) + (ativos.Count > 5 ? "…" : "");
+        return $"já há {ativos.Count} {(ativos.Count == 1 ? "perfil" : "perfis")} no ar (limite {limite}): {lista}";
+    }
+
+    internal string? EmitirAvisoMuitosPerfis(string nome)
+    {
+        if (Ajustes.AvisoPerfisNoAr == null)
+        {
+            var bruto = Env.Txt("AVISO_PERFIS_NO_AR");
+            string? invalidoParaLogar = null;
+            lock (trava)
+            {
+                if (bruto == null) ultimoAvisoLimiteInvalido = null;
+                else if (ultimoAvisoLimiteInvalido != bruto)
+                {
+                    ultimoAvisoLimiteInvalido = bruto;
+                    invalidoParaLogar = bruto;
+                }
+            }
+            if (invalidoParaLogar != null)
+                Log(nome, $"[pit] AVISO AVISO_PERFIS_NO_AR inválido no .env ('{invalidoParaLogar}'): informe um número inteiro maior que zero ou deixe vazio para desligar");
+            return null;
+        }
+        lock (trava) ultimoAvisoLimiteInvalido = null;
+        try
+        {
+            var aviso = AvaliarAvisoMuitosPerfis(nome);
+            if (aviso != null) Log(nome, "[pit] AVISO " + aviso);
+            return aviso;
+        }
+        catch (Exception ex) when (ex is ErroRunner or JsonException || So.FalhaDeProcesso(ex))
+        {
+            Log(nome, "[pit] AVISO não foi possível avaliar limite de perfis no ar: " + ex.Message);
+            return null;
+        }
     }
 
     /// <summary>
@@ -828,13 +917,13 @@ public sealed class Runner
                 case AcaoPerfil.Start:
                 case AcaoPerfil.Debug:
                     await Iniciar(nome, def.Id == AcaoPerfil.Debug).ConfigureAwait(false);
-                    break;
+                    return new ResultadoAcao { Aviso = EmitirAvisoMuitosPerfis(nome) };
                 case AcaoPerfil.Stop:
                     await Parar(nome).ConfigureAwait(false);
                     break;
                 case AcaoPerfil.Reiniciar:
                     ReservarReinicio(nome);
-                    break;
+                    return new ResultadoAcao { Aviso = EmitirAvisoMuitosPerfis(nome) };
                 case AcaoPerfil.Build:
                     // validação e reserva na hora (erro = 400 na tela, balão na tray); o build segue em segundo plano
                     var reserva = await ReservarBuild(nome).ConfigureAwait(false);
@@ -965,6 +1054,7 @@ public sealed class Runner
             Config.Remover(nome, versao ?? throw new ErroRunner("remover exige a versão atual de perfis.json; recarregue a configuração"));
             lock (trava) ultimos.Remove(nome);
             Logs.Limpar(nome);
+            if (p != null) Servido.Limpar(p);
 
             string? baseApagada = null;
             if (apagarBase && pastaBase != null && Directory.Exists(pastaBase))

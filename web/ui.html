@@ -225,7 +225,8 @@ body.semPerfis .corpo{display:none}
 #ajCampos{display:grid;gap:14px;margin-top:4px}
 #ajCampos small{display:block;color:var(--mut);font-size:12px;margin-top:4px}
 #msg::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mut);flex-shrink:0}
-#msg.on::before{background:var(--ok)} #msg.busy::before{background:var(--warn)} #msg.err::before{background:var(--err)}
+#msg.on::before{background:var(--ok)} #msg.busy::before,#msg.warn::before{background:var(--warn)} #msg.err::before{background:var(--err)}
+#msg.warn{color:var(--warn)}
 
 @media (max-width:960px){
   .app{flex-direction:column;height:auto;min-height:100vh;overflow:visible}
@@ -612,7 +613,7 @@ let tMsg = 0;
 function msg(t, cls) {
   const m = $('#msg'); m.textContent = t || ''; m.className = cls || '';
   clearTimeout(tMsg);
-  if (t && cls !== 'busy' && cls !== 'err') tMsg = setTimeout(() => { m.textContent = ''; }, 4000);
+  if (t && cls !== 'busy' && cls !== 'err') tMsg = setTimeout(() => { m.textContent = ''; }, cls === 'warn' ? 6000 : 4000);
 }
 const dur = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's'; };
 const base = p => (p || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -953,6 +954,28 @@ function memoriaTexto(st) {
   return 'RAM: ' + (b < 1048576 ? b + ' B' : (b / 1048576).toFixed(1) + ' MB');
 }
 function comRam(t) { return t ? ' · ' + t : ''; }
+function servidoTexto(s) {
+  if (!s || !s.operacao || !s.em) return '';
+  const d = new Date(s.em), agora = new Date(), p2 = n => String(n).padStart(2, '0');
+  const mesmoDia = d.getFullYear() === agora.getFullYear() && d.getMonth() === agora.getMonth() && d.getDate() === agora.getDate();
+  const hora = (mesmoDia ? '' : p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ' ') + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  if (s.commit) return s.operacao + ' ' + hora + ' @' + s.commit;
+  if (s.repos && s.repos.length) {
+    const vis = s.repos.slice(0, 3).map(r => r.commit ? r.nome + '@' + r.commit : r.nome);
+    const resto = s.repos.length > 3 ? ' +' + (s.repos.length - 3) : '';
+    return s.operacao + ' ' + hora + ' (' + vis.join(', ') + resto + ')';
+  }
+  return s.operacao + ' ' + hora;
+}
+function servidoDetalhe(s) {
+  if (!s || !s.operacao || !s.em) return '';
+  const d = new Date(s.em), p2 = n => String(n).padStart(2, '0');
+  const quando = p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+  if (s.commitCompleto) return s.operacao + ' em ' + quando + ' · commit ' + s.commitCompleto;
+  if (s.commit) return s.operacao + ' em ' + quando + ' · commit ' + s.commit;
+  if (s.repos && s.repos.length) return s.operacao + ' em ' + quando + ' · ' + s.repos.map(r => (r.commitCompleto || r.commit) ? r.nome + '@' + (r.commitCompleto || r.commit) : r.nome).join(', ');
+  return s.operacao + ' em ' + quando;
+}
 function pintarCabecalho() {
   if (!atual || !cfg.perfis[atual] || erroTipo(cfg.perfis[atual])) return;
   const p = cfg.perfis[atual];
@@ -988,22 +1011,30 @@ function pintarCabecalho() {
     : tipo === 'npm' ? (p.build ? p.build + ' (em ' + base(p.pasta) + ')' : 'Sem comando de build (aba Projeto)')
     : 'Build dos artefatos ativos';
   const u = st && st.ultimo && st.ultimo.tipo === 'build' ? st.ultimo : null;
-  const ub = u ? (u.ok ? 'ok · ' + dur(u.duracao) : u.cancelado ? 'cancelado' : 'falhou') : '—';
+  const serv = st && st.servido ? st.servido : null;
+  const falhaRecente = u && !u.ok && (!serv || u.fim >= serv.em);
+  const ub = falhaRecente ? (u.cancelado ? 'cancelado' : 'falhou')
+    : serv ? servidoTexto(serv)
+    : u ? 'ok · ' + dur(u.duracao)
+    : '—';
+  const ubDica = falhaRecente ? (u.erro || ub)
+    : serv ? servidoDetalhe(serv)
+    : ub;
   const uc = st && st.ultimo && st.ultimo.tipo === 'comando' ? st.ultimo : null;
   const ultimoComando = !uc ? '—' : uc.ok ? 'ok · ' + dur(uc.duracao) : (uc.motivo || ('código ' + uc.codigo));
   const wars = (p.artefatos || []).filter(a => a.ativo !== false && a.war);
   const stats = java
-    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Módulo', base(p.modulo) || '—'], ['Última compilação', ub]]
+    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Módulo', base(p.modulo) || '—'], ['Última compilação', ub, ubDica]]
     : tipo === 'zip'
-    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Versão', versaoDe(p.pacote) || '—'], ['Última extração', ub]]
+    ? [['Debug', portaDebugDe(p)], ['Java', base(p.javaHome) || 'JAVA_HOME'], ['Versão', versaoDe(p.pacote) || '—'], ['Última extração', ub, ubDica]]
     : tipo === 'war'
-    ? [['HTTP', portaDe(p)], ['Debug', portaDebugDe(p)], ['Versão', [...new Set(wars.map(a => versaoDe(a.war)))].join(', ') || '—'], ['Última extração', ub]]
+    ? [['HTTP', portaDe(p)], ['Debug', portaDebugDe(p)], ['Versão', [...new Set(wars.map(a => versaoDe(a.war)))].join(', ') || '—'], ['Última extração', ub, ubDica]]
     : tipo === 'npm'
-    ? [['HTTP', portaDe(p)], ['Script', p.script || info.script], ['Node', base(p.nodeHome) || 'PATH'], ['Último build', ub]]
+    ? [['HTTP', portaDe(p)], ['Script', p.script || info.script], ['Node', base(p.nodeHome) || 'PATH'], ['Último build', ub, ubDica]]
     : tipo === 'comando'
     ? [['Pasta', base(st && st.pasta) || base(p.pasta || cfg.projetosDir) || 'HOME'], ['Shell', p.shell || 'auto'], ['Porta', p.porta || '—'], ['Última execução', ultimoComando]]
-    : [['HTTP', portaDe(p)], ['Shutdown', shutdownDe(p)], ['Debug', portaDebugDe(p)], ['Último build', ub]];
-  $('#stats').innerHTML = stats.map(([r, v]) => `<div class="stat"><span>${esc(r)}</span><b title="${esc(v)}">${esc(v)}</b></div>`).join('');
+    : [['HTTP', portaDe(p)], ['Shutdown', shutdownDe(p)], ['Debug', portaDebugDe(p)], ['Último build', ub, ubDica]];
+  $('#stats').innerHTML = stats.map(([r, v, t]) => `<div class="stat"><span>${esc(r)}</span><b title="${esc(t || v)}">${esc(v)}</b></div>`).join('');
 }
 
 // ------------------------------------------------ projetos
@@ -1309,7 +1340,9 @@ $$('[data-a]').forEach(b => b.onclick = async () => {
   try {
     if (def.salvaAntes) await salvar();
     const r = await api('POST', '/api/p/' + encodeURIComponent(atual) + '/' + def.id);
-    msg(mensagemAcao(def, tipoDe(cfg.perfis[atual]), r), 'on');
+    const textoBase = mensagemAcao(def, tipoDe(cfg.perfis[atual]), r);
+    if (r.aviso) msg(textoBase + ' — ' + r.aviso, 'warn');
+    else msg(textoBase, 'on');
     if (def.abreLog) escolherAba('log');
   } catch (e) { msg(e.message, 'err'); }
   ocupado = false; b.disabled = false;
@@ -1692,7 +1725,7 @@ async function abrirAjustes() {
   $('#ajCampos').innerHTML = a.campos.map(c => {
     const v = a.valores[c.chave] || (a.primeiraVez && a.sugestoes[c.chave]) || '';
     if (c.tipo === 'sim') return `<label class="chk"><input type="checkbox" data-aj="${c.chave}" ${/^(1|true|sim|s)$/i.test(v) ? 'checked' : ''}>${esc(c.rotulo)}<small>${esc(c.dica)}</small></label>`;
-    return `<label class="campo">${esc(c.rotulo)}<input class="inp" data-aj="${c.chave}" value="${esc(v)}" placeholder="${esc(c.padrao ? 'vazio = ' + c.padrao : 'vazio = não definido')}"><small>${esc(c.dica)}</small></label>`;
+    return `<label class="campo">${esc(c.rotulo)}<input class="inp" data-aj="${c.chave}" value="${esc(v)}" placeholder="${esc(c.padrao ? 'vazio = ' + c.padrao : c.tipo === 'numero' ? 'vazio = desligado' : 'vazio = não definido')}"><small>${esc(c.dica)}</small></label>`;
   }).join('');
   const pastas = new Set(a.campos.filter(c => c.tipo === 'pasta').map(c => c.chave));
   $$('#ajCampos input[data-aj]').forEach(inp => { if (pastas.has(inp.dataset.aj)) adicionarSeletorPasta(inp); });

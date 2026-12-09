@@ -24,9 +24,10 @@ public static class ResumoStatus
         falha = s.Execucao?.Falha ?? s.Ultimo?.Falha,
         linhaFalha = s.Execucao?.LinhaFalha ?? s.Ultimo?.LinhaFalha,
         motivo = s.Execucao?.Motivo ?? s.Ultimo?.Motivo,
+        servido = s.Servido,
     };
 
-    /// <summary>Linha de <c>pit status</c>: NO AR/parado, nome, o que é do tipo, pid, RAM e motivo; perfil inválido mostra o erro.</summary>
+    /// <summary>Linha de <c>pit status</c>: NO AR/parado, nome, o que é do tipo, pid, RAM, motivo e último build/sync; perfil inválido mostra o erro.</summary>
     public static string Linha(StatusPerfil s)
     {
         if (s.Erro != null) return "INVÁLIDO  " + s.Nome + "  " + s.Erro;
@@ -34,7 +35,8 @@ public static class ResumoStatus
         return (s.EmUso ? "NO AR " : "parado") + "  " + s.Nome + DetalheDoTipo(s) +
             (s.Execucao is { Pid: > 0 } ? "  pid " + s.Execucao.Pid : "") +
             (Memoria(s.Execucao) is { Length: > 0 } ram ? "  " + ram : "") +
-            (motivo != null ? "  motivo: " + motivo : "");
+            (motivo != null ? "  motivo: " + motivo : "") +
+            (ServidoTexto(s.Servido) is { Length: > 0 } serv ? "  " + serv : "");
     }
 
     static string DetalheDoTipo(StatusPerfil s) => s.Info.Tipo switch
@@ -49,6 +51,43 @@ public static class ResumoStatus
     public static string Memoria(StatusExecucao? exec) => exec == null ? "" : exec.MemoriaBytes is long bytes
         ? "RAM: " + (bytes < 1024 * 1024 ? bytes + " B" : (bytes / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " MB")
         : "RAM: indisponível";
+
+    /// <summary>Resumo curto do último build/sync (ex.: "build 14:32 @a1b2c3d", "sync 07/12 09:15 (web@a1b2c3d, api@9f8e7d6)").</summary>
+    public static string ServidoTexto(UltimoServido? s, DateTimeOffset? agoraLocal = null)
+    {
+        if (s == null) return "";
+        var agora = agoraLocal ?? DateTimeOffset.Now;
+        var quando = DateTimeOffset.FromUnixTimeMilliseconds(s.Em).ToLocalTime();
+        var hora = quando.Date == agora.Date
+            ? quando.ToString("HH:mm", CultureInfo.InvariantCulture)
+            : quando.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(s.Commit))
+            return $"{s.Operacao} {hora} @{s.Commit}";
+        if (s.Repos is { Count: > 0 })
+        {
+            var visiveis = s.Repos.Take(3).Select(r => string.IsNullOrEmpty(r.Commit) ? r.Nome : $"{r.Nome}@{r.Commit}");
+            var resto = s.Repos.Count > 3 ? $" +{s.Repos.Count - 3}" : "";
+            return $"{s.Operacao} {hora} ({string.Join(", ", visiveis)}{resto})";
+        }
+        return $"{s.Operacao} {hora}";
+    }
+
+    /// <summary>Texto completo para tooltip na interface (operação, data/hora completa e commit completo).</summary>
+    public static string ServidoDetalhe(UltimoServido? s)
+    {
+        if (s == null) return "";
+        var quando = DateTimeOffset.FromUnixTimeMilliseconds(s.Em).ToLocalTime()
+            .ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+        if (!string.IsNullOrEmpty(s.CommitCompleto))
+            return $"{s.Operacao} em {quando} · commit {s.CommitCompleto}";
+        if (!string.IsNullOrEmpty(s.Commit))
+            return $"{s.Operacao} em {quando} · commit {s.Commit}";
+        if (s.Repos is { Count: > 0 })
+            return $"{s.Operacao} em {quando} · " + string.Join(", ",
+                s.Repos.Select(r => !string.IsNullOrEmpty(r.CommitCompleto) ? $"{r.Nome}@{r.CommitCompleto}"
+                    : !string.IsNullOrEmpty(r.Commit) ? $"{r.Nome}@{r.Commit}" : r.Nome));
+        return $"{s.Operacao} em {quando}";
+    }
 }
 
 /// <summary>

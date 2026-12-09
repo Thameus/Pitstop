@@ -84,6 +84,19 @@ public sealed class StatusExecucao
 
 public sealed record StatusArtefato(string Repo, string Modulo, string Contexto, string? DocBase);
 
+/// <summary>Commit (HEAD) de um repositório Git incluído no último build/sync (somente nome curto da pasta).</summary>
+public sealed record ServidoRepo(string Nome, string? Commit, string? CommitCompleto = null);
+
+/// <summary>Metadados persistidos do último build ou sync bem-sucedido de um perfil (cache/&lt;perfil&gt;/servido.json).</summary>
+public sealed class UltimoServido
+{
+    public required string Operacao { get; init; }
+    public required long Em { get; init; }
+    public string? Commit { get; init; }
+    public string? CommitCompleto { get; init; }
+    public List<ServidoRepo>? Repos { get; init; }
+}
+
 public sealed class StatusPerfil
 {
     public string Nome { get; init; } = "";
@@ -113,6 +126,8 @@ public sealed class StatusPerfil
     public bool EmUso { get; init; }
     public StatusExecucao? Execucao { get; init; }
     public Ultimo? Ultimo { get; init; }
+    /// <summary>Último build ou sync concluído com sucesso para o perfil (lido de cache/&lt;perfil&gt;/servido.json).</summary>
+    public UltimoServido? Servido { get; init; }
     public List<StatusArtefato> Artefatos { get; init; } = [];
     /// <summary>Estado como as telas mostram (rótulo, texto, cor): a tela web lê daqui em vez de refazer a regra.</summary>
     public EstadoVisual Estado => Estados.EstadoDe(this);
@@ -124,6 +139,7 @@ public sealed class ResultadoAcao
     public int? Copiados { get; init; }
     public List<Publicado>? Publicado { get; init; }
     public string? BaseApagada { get; init; }
+    public string? Aviso { get; init; }
 }
 
 /// <summary>

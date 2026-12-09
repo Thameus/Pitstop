@@ -176,7 +176,7 @@ internal abstract class EstrategiaPerfil
     /// <summary>Por que o tipo não faz sync (a mensagem do erro); o Tomcat sobrescreve <see cref="Sync"/>.</summary>
     protected abstract string MotivoSemSync(Perfil p);
 
-    public virtual int Sync(Runner r, string nome, Perfil p) => throw new ErroRunner(MotivoSemSync(p));
+    public virtual int Sync(Runner r, string nome, Perfil p, bool automatico = false) => throw new ErroRunner(MotivoSemSync(p));
 
     /// <summary>Ação "preparar": o que o tipo publica (Tomcat: a base); nos demais não há o que publicar.</summary>
     public virtual List<Publicado> Preparar(Perfil p) => [];
