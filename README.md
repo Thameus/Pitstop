@@ -289,6 +289,10 @@ pit build <perfil> [--forcar|-f] [--reiniciar|-r]
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida
 pit remover|remove <perfil> [--apagar-base|-b]
                                                remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
+pit perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]
+                                               copia um perfil (opções de repo e porta)
+pit perfil vmarg <perfil> <-Dx=y> [--remover|-r]
+                                               adiciona, atualiza ou remove um vmArg do perfil
 pit status [--json]                            perfis, NO AR/parado, PID, RAM, último build/sync e docBase (--json em JSON)
 pit projetos                                   repositórios Maven e módulos WAR encontrados
 pit ajustes                                    caminhos e ajustes globais (.env)
@@ -298,7 +302,7 @@ pit version|-v|--version                       versão instalada do Pitstop
 pit -h|--help                                  ajuda completa
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`. Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos.
+As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`. `pit perfil copiar` e `pit perfil vmarg` permitem clonar perfis (trocando `--repo` e `--porta`, útil para worktrees/automação) e gerenciar `vmArgs` pelo terminal com gravação atômica em `config/perfis.json`. Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos.
 
 ## Segurança
 

@@ -37,6 +37,8 @@ static partial class Cli
             throw new ErroRunner($"{tipo}: {cmd}. Use 'pit --help' para ver os comandos disponíveis.");
         }
         var args = argv.Skip(1).ToArray();
+        if (comando.ArgsProprios)
+            return await comando.Executar(new ContextoCli(cmd, null, null, null, new HashSet<string>(StringComparer.Ordinal), args));
         var opcoes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var a in args.Where(a => a.StartsWith('-')))
         {
@@ -120,6 +122,130 @@ static partial class Cli
         else if (apagarBase)
             Console.WriteLine("[pit] pasta da base não existia no disco.");
         return 0;
+    }
+
+    static Task<int> PerfilCmd(ContextoCli c)
+    {
+        if (c.Args.Length == 0)
+            throw new ErroRunner("informe o subcomando de perfil: copiar ou vmarg. Use 'pit --help' para ver o uso.");
+        var sub = c.Args[0];
+        var resto = c.Args.Skip(1).ToArray();
+        return sub switch
+        {
+            "copiar" => PerfilCopiar(resto),
+            "vmarg" => PerfilVmArg(resto),
+            _ => throw new ErroRunner($"subcomando desconhecido para perfil: {sub}. Use 'pit --help' para ver os subcomandos disponíveis."),
+        };
+    }
+
+    static int LerPortaCli(string valor)
+    {
+        if (!int.TryParse(valor, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var porta))
+            throw new ErroRunner($"porta inválida em --porta: '{valor}' (informe um número inteiro entre 1 e 65535)");
+        return porta;
+    }
+
+    static Task<int> PerfilCopiar(string[] args)
+    {
+        string? repo = null;
+        int? porta = null;
+        var posicionais = new List<string>();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var a = args[i];
+            if (a == "--repo")
+            {
+                if (repo != null) throw new ErroRunner("opção --repo informada mais de uma vez");
+                if (i + 1 >= args.Length) throw new ErroRunner("informe a pasta após --repo");
+                repo = args[++i];
+            }
+            else if (a.StartsWith("--repo=", StringComparison.Ordinal))
+            {
+                if (repo != null) throw new ErroRunner("opção --repo informada mais de uma vez");
+                repo = a["--repo=".Length..];
+                if (string.IsNullOrWhiteSpace(repo)) throw new ErroRunner("informe a pasta em --repo");
+            }
+            else if (a == "--porta")
+            {
+                if (porta != null) throw new ErroRunner("opção --porta informada mais de uma vez");
+                if (i + 1 >= args.Length) throw new ErroRunner("informe o número da porta após --porta");
+                porta = LerPortaCli(args[++i]);
+            }
+            else if (a.StartsWith("--porta=", StringComparison.Ordinal))
+            {
+                if (porta != null) throw new ErroRunner("opção --porta informada mais de uma vez");
+                porta = LerPortaCli(a["--porta=".Length..]);
+            }
+            else if (a.StartsWith('-'))
+            {
+                throw new ErroRunner($"opção desconhecida para perfil copiar: {a}. Use 'pit --help' para ver as opções disponíveis.");
+            }
+            else
+            {
+                posicionais.Add(a);
+            }
+        }
+
+        if (posicionais.Count < 2)
+            throw new ErroRunner("informe o perfil de origem e o nome do novo perfil. Ex.: pit perfil copiar origem novo");
+        if (posicionais.Count > 2)
+            throw new ErroRunner($"argumento extra em perfil copiar: {posicionais[2]}. Uso: pit perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]");
+
+        var origem = posicionais[0];
+        var novo = posicionais[1];
+        var r = OperacoesPerfil.Copiar(origem, novo, Config.Versao(), repo, porta);
+        var detalhes = new List<string>();
+        if (r.Porta is int p) detalhes.Add("porta " + p);
+        if (r.Repo != null) detalhes.Add("repo " + r.Repo);
+        detalhes.Add("base " + r.Base);
+        Console.WriteLine($"[pit] perfil '{novo}' criado a partir de '{origem}' ({string.Join(", ", detalhes)}).");
+        return Task.FromResult(0);
+    }
+
+    static Task<int> PerfilVmArg(string[] args)
+    {
+        string? nomePerfil = null;
+        string? vmArg = null;
+        var remover = false;
+        var fimOpcoes = false;
+
+        foreach (var a in args)
+        {
+            if (!fimOpcoes)
+            {
+                if (a == "--") { fimOpcoes = true; continue; }
+                if (a is "--remover" or "-r") { remover = true; continue; }
+                if (a.StartsWith("--", StringComparison.Ordinal))
+                    throw new ErroRunner($"opção desconhecida para perfil vmarg: {a}. Use 'pit --help' para ver as opções disponíveis.");
+            }
+
+            if (nomePerfil == null)
+            {
+                if (a.StartsWith('-'))
+                    throw new ErroRunner($"informe o perfil antes do argumento '{a}'. Ex.: pit perfil vmarg meu-tomcat -Dchave=valor");
+                nomePerfil = a;
+            }
+            else if (vmArg == null)
+            {
+                vmArg = a;
+            }
+            else
+            {
+                throw new ErroRunner($"argumento extra em perfil vmarg: {a}. Uso: pit perfil vmarg <perfil> <-Dx=y> [--remover|-r]");
+            }
+        }
+
+        if (nomePerfil == null)
+            throw new ErroRunner("informe o perfil e o argumento de JVM. Ex.: pit perfil vmarg meu-tomcat -Dchave=valor");
+        if (vmArg == null)
+            throw new ErroRunner($"informe o argumento de JVM para o perfil '{nomePerfil}'. Ex.: pit perfil vmarg {nomePerfil} -Dchave=valor");
+
+        var r = OperacoesPerfil.DefinirVmArg(nomePerfil, vmArg, Config.Versao(), remover);
+        if (remover && !r.Alterado)
+            Console.WriteLine($"[pit] argumento '{vmArg.Trim()}' não estava em vmArgs de '{nomePerfil}'.");
+        else
+            Console.WriteLine($"[pit] vmArgs de '{nomePerfil}' atualizado: {(r.VmArgs == "" ? "(vazio)" : r.VmArgs)}");
+        return Task.FromResult(0);
     }
 
     static async Task<int> Build(ContextoCli c)
