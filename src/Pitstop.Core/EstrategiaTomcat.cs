@@ -19,14 +19,14 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         {
             Tomcat.ValidarProntoUrl(p);
             await ChecarLivre(p, debug).ConfigureAwait(false);
+            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
+            Runner.ChecarCancelado(res, "subida cancelada");
             var precisaExtrairWar = p.EhWar && p.Artefatos.Any(a => !Pacote.Extraido(a.Extracao));
             if (precisaExtrairWar) ValidarWar(p);
             var vaiPrepararMaven = !p.EhWar && p.PrepararAoIniciar && !semCompilar && p.Artefatos.Count > 0;
             if (vaiPrepararMaven) Maven.Validar(p);
             Tomcat.ValidarPreRequisitos(p, exigirDocBase: !precisaExtrairWar && !vaiPrepararMaven);
 
-            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
-            Runner.ChecarCancelado(res, "subida cancelada");
             if (precisaExtrairWar)
             {
                 // war ainda não extraído (primeira subida, versão nova): leva de segundos a minutos, segue em segundo
@@ -91,10 +91,10 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
         var prontidao = Tomcat.ValidarProntoUrl(p);
+        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: HTTP, shutdown, debug, JMX, AJP (antes do build)
         if (p.EhWar) ValidarWar(p);
         Tomcat.ValidarPreRequisitos(p, exigirDocBase: !o.Build && !p.EhWar);
-        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         if (o.Build)
         {
             await r.Build(nome, console: true).ConfigureAwait(false);

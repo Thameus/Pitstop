@@ -26,8 +26,9 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
     /// <summary>No terminal: valida portas e pré-requisitos antes do Build; depois revalida incluindo node_modules.</summary>
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
-        await Validar(p, o.Debug, exigirNodeModules: !o.Build).ConfigureAwait(false);
+        RecusarDebug(p, o.Debug);
         await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
+        await Validar(p, o.Debug, exigirNodeModules: !o.Build).ConfigureAwait(false);
         if (o.Build)
         {
             await r.Build(nome, console: true).ConfigureAwait(false);
