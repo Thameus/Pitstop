@@ -114,6 +114,8 @@ public sealed class Perfil
     public int? TimeoutExecucaoSeg { get; init; }
     /// <summary>Parada opt-in contada somente depois de a execução do Runner ficar pronta.</summary>
     public int? AutoPararAposSeg { get; init; }
+    /// <summary>Comando opcional de linha única executado antes da subida; saída != 0 impede a subida.</summary>
+    public string AntesDeSubir { get; init; } = "";
     /// <summary>Comando opcional de linha única executado uma vez após o perfil ficar pronto.</summary>
     public string AposPronto { get; init; } = "";
 }
@@ -248,6 +250,7 @@ public static class Config
         ValidarTiposPerfis(obj);
         ValidarPerfisComando(obj);
         ValidarAutoParada(obj);
+        ValidarAntesDeSubir(obj);
         ValidarAposPronto(obj);
         var lida = JsonAux.Txt(obj, "_versao")
             ?? throw new ErroRunner("gravar exige a versão atual de perfis.json; recarregue a configuração");
@@ -351,6 +354,15 @@ public static class Config
         foreach (var (nome, valor) in perfis)
             if (valor is JsonObject p && JsonAux.Num(p, "autoPararAposSeg") is int segundos && segundos <= 0)
                 throw new ErroRunner("perfil " + nome + ": autoPararAposSeg precisa ser maior que zero");
+    }
+
+    static void ValidarAntesDeSubir(JsonObject cfg)
+    {
+        if (cfg["perfis"] is not JsonObject perfis) return;
+        foreach (var (nome, valor) in perfis)
+            if (valor is JsonObject p && JsonAux.Txt(p, "antesDeSubir") is { } cmd &&
+                (cmd.Contains('\r') || cmd.Contains('\n')))
+                throw new ErroRunner("perfil " + nome + ": antesDeSubir deve ser um comando de linha única (para vários passos, chame um script)");
     }
 
     static void ValidarAposPronto(JsonObject cfg)
@@ -504,6 +516,7 @@ public static class Config
             PublicacaoDireta = JsonAux.Bool(p, "publicacaoDireta"),
             ReloadAutomatico = JsonAux.Bool(p, "reloadAutomatico"),
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
+            AntesDeSubir = (JsonAux.Txt(p, "antesDeSubir") ?? "").Trim(),
             AposPronto = (JsonAux.Txt(p, "aposPronto") ?? "").Trim(),
         };
     }
@@ -587,6 +600,7 @@ public static class Config
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
+            AntesDeSubir = (JsonAux.Txt(p, "antesDeSubir") ?? "").Trim(),
             AposPronto = (JsonAux.Txt(p, "aposPronto") ?? "").Trim(),
             Cache = cache,
             Base = cache,
@@ -621,6 +635,7 @@ public static class Config
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? "",
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
+            AntesDeSubir = (JsonAux.Txt(p, "antesDeSubir") ?? "").Trim(),
             AposPronto = (JsonAux.Txt(p, "aposPronto") ?? "").Trim(),
             Cache = cache,
             Base = cache,
@@ -671,6 +686,7 @@ public static class Config
             AutoIniciar = JsonAux.Bool(p, "autoIniciar"),
             TimeoutExecucaoSeg = JsonAux.Num(p, "timeoutExecucaoSeg"),
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
+            AntesDeSubir = (JsonAux.Txt(p, "antesDeSubir") ?? "").Trim(),
             AposPronto = (JsonAux.Txt(p, "aposPronto") ?? "").Trim(),
             Cache = cache,
             Base = cache,
@@ -699,6 +715,7 @@ public static class Config
             ProntoLog = JsonAux.Txt(p, "prontoLog") ?? ProntoNpm,
             FalhaLog = JsonAux.Txt(p, "falhaLog") ?? "",
             AutoPararAposSeg = JsonAux.Num(p, "autoPararAposSeg"),
+            AntesDeSubir = (JsonAux.Txt(p, "antesDeSubir") ?? "").Trim(),
             AposPronto = (JsonAux.Txt(p, "aposPronto") ?? "").Trim(),
             Cache = cache,
             Base = cache,

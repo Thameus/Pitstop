@@ -26,6 +26,8 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         {
             Validar(p);
             await ChecarLivre(p, debug).ConfigureAwait(false);
+            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
+            Runner.ChecarCancelado(res, "subida cancelada");
             Directory.CreateDirectory(p.Cache);
         }
         catch
@@ -61,6 +63,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
     {
         Validar(p);
         await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: porta de debug e java.exe do pit.pid
+        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         Directory.CreateDirectory(p.Cache);
         var arquivoLog = o.Desacoplar ? Path.Combine(p.Cache, "logs", "detach.log") : null;
         Process? child = null;

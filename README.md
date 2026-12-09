@@ -235,6 +235,22 @@ Quando `pasta` está vazia, o runner usa `PROJETOS_DIR` se ele estiver configura
 
 Todo tipo de perfil também aceita o campo opcional `aposPronto` (comando de linha única, vazio por padrão). Quando o perfil atinge o estado pronto na UI/API (ou em `pit up` com `prontoUrl` no Tomcat), o Pitstop executa o comando uma única vez com contexto em variáveis de ambiente (`PIT_PERFIL`, `PIT_BASE`, `PIT_PORTA`, `PIT_URL`, `JAVA_HOME`), encaminha stdout/stderr para o log do perfil e encerra a árvore em caso de parada ou timeout (60 s), sem derrubar o serviço se o comando falhar. Em `pit up --detach` ou console direto sem observador de prontidão, a CLI exibe um aviso explícito.
 
+### Condição antes de subir (`antesDeSubir`)
+
+Todos os seis tipos de perfil aceitam o campo opcional de linha única **`antesDeSubir`** (editável na janela desktop, interface web, API HTTP e MCP `pitstop_save_profile`; vazio por padrão). Quando preenchido, o Pitstop executa o comando antes de iniciar o serviço (e antes de `--build` ou preparação em disco), tanto em `Runner.Iniciar` quanto na CLI (`pit up`/`start`/`restart`, em foreground e `--detach`):
+
+- **Código de saída `0`**: registra a saída no log do perfil (`[pit] antesDeSubir | ...`) e prossegue com a subida.
+- **Código `!= 0`, falha ao iniciar ou timeout (30 s)**: encerra a árvore do comando sem deixar órfãos e **bloqueia a subida** exibindo a mensagem retornada pelo comando (stderr + código `!= 0` na CLI; erro claro na UI, API e MCP), sem lançar o serviço.
+- **Variáveis de contexto seguras**: `PIT_PERFIL`, `PIT_BASE`, `PIT_PORTA`, `PIT_URL` e `JAVA_HOME` (quando aplicáveis ao perfil; nunca inclui segredos). Para múltiplos passos, chame um script local.
+
+Exemplo genérico em `config/perfis.json`:
+
+```json
+{
+  "antesDeSubir": "grep -q \"ambiente=homologacao\" conf/aplicacao.properties || (echo \"Ajuste o ambiente antes de subir\" >&2; exit 1)"
+}
+```
+
 ### Precedência de `conf` por tipo de perfil
 
 - **Tomcat (`tomcat`) e WAR pronto (`war`):** em execução vale sempre **`bases/<perfil>/conf`** (`CATALINA_BASE/conf`, ou `<BASES_DIR>/<perfil>/conf`), inclusive em perfis de worktree ou com `CATALINA_HOME` próprio. `<CATALINA_HOME>/conf` (ou `confOrigem`) atua apenas como origem de cópia inicial **sem sobrescrever** arquivos já presentes em `bases/<perfil>/conf` — com exceção de `server.xml` e `Catalina/localhost/*.xml`, que são regenerados a cada subida. Se o perfil já subiu antes, edite arquivos como `aplicacao.properties` diretamente em `bases/<perfil>/conf` (ou apague o arquivo ali para recopiá-lo da origem na próxima subida).

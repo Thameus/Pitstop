@@ -16,6 +16,7 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         {
             await Validar(p, debug).ConfigureAwait(false);
             Directory.CreateDirectory(p.Cache);
+            await r.ExecutarAntesDeSubir(nome, p, res).ConfigureAwait(false);
             Runner.ChecarCancelado(res, "subida cancelada");
             Lancar(r, nome, p, false);
         }
@@ -25,6 +26,8 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
     /// <summary>No terminal: valida portas e pré-requisitos antes do Build; depois revalida incluindo node_modules.</summary>
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
+        RecusarDebug(p, o.Debug);
+        await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         await Validar(p, o.Debug, exigirNodeModules: !o.Build).ConfigureAwait(false);
         if (o.Build)
         {

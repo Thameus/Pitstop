@@ -109,6 +109,23 @@ Em opções avançadas há o modo **Publicação direta**, que utiliza as classe
 
 No perfil Comando você também pode abrir um terminal diretamente na pasta configurada.
 
+### Condição antes de subir (`antesDeSubir`)
+
+Qualquer perfil pode definir o campo opcional **`antesDeSubir`** (comando de linha única; vazio = desativado) pela janela, pela interface web ou diretamente no `config/perfis.json`:
+
+- O comando roda antes de subir o serviço (e antes de `--build` / preparação de base), tanto pela tela/bandeja/API/MCP quanto pelo terminal (`pit up`/`start`/`restart`, em primeiro plano ou `--detach`).
+- Se terminar com código **`0`**, a subida segue normalmente.
+- Se retornar código diferente de `0`, falhar ao iniciar ou exceder o tempo limite de segurança (30 s), a subida é **bloqueada** sem iniciar o processo principal e a mensagem retornada pelo comando é exibida claramente ao usuário.
+- Variáveis de contexto disponíveis para o comando: `PIT_PERFIL`, `PIT_BASE`, `PIT_PORTA`, `PIT_URL` e `JAVA_HOME` (quando preenchidas no perfil).
+
+Exemplo genérico para conferir um arquivo de configuração local antes de iniciar:
+
+```json
+{
+  "antesDeSubir": "grep -q \"ambiente=homologacao\" conf/aplicacao.properties || (echo \"Ajuste o arquivo para homologacao antes de subir\" >&2; exit 1)"
+}
+```
+
 Fechar a janela não encerra os processos. Para encerrar o Pitstop de verdade, use **Parar e Sair**.
 
 ## Terminal
