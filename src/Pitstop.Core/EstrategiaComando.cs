@@ -34,9 +34,13 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         if (o.Desacoplar)
         {
             var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
+            r.EmitirAvisoMuitosPerfis(nome);
+            AvisarAposProntoNoConsole(p, desacoplar: true);
             return ConcluirDesacoplado(p, proc, arquivoLog, scriptDesacoplado);
         }
         var child = LancarConsole(p, out var script);
+        r.EmitirAvisoMuitosPerfis(nome);
+        AvisarAposProntoNoConsole(p, desacoplar: false);
         try { return await AguardarSaida(child).ConfigureAwait(false); }
         finally { ComandoApp.ApagarScript(script); }
     }
@@ -90,6 +94,9 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
                 PortaPronto = p.ProntoLog == "" && p.Porta > 0 ? p.Porta : null,
                 PortaOcupadaAntes = portaOcupada,
                 AbrirUrlAoPronto = p.AbrirNavegadorPronto ? p.Url : null,
+                AposPronto = p.AposPronto,
+                AposProntoPasta = AposPronto.PastaDe(p),
+                AposProntoEnv = p.AposPronto != "" ? AposPronto.AmbienteDe(p) : null,
             };
             _ = r.Acoplar(nome, reg);
 
@@ -148,6 +155,7 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
             reg.MotivoParada = "timeout";
             reg.Parando = true;
         }
+        r.CancelarAposPronto(reg);
         r.Log(nome, "[pit] tempo limite de execução atingido (" + segundos + "s); encerrando...");
         await r.Encerrar(PlanoComando.ParaTimeout(r, nome, reg)).ConfigureAwait(false);
     }

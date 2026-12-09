@@ -144,7 +144,11 @@ pit build <perfil> [--forcar|-f] [--reiniciar|-r]
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida (Tomcat)
 pit remover|remove <perfil> [--apagar-base|-b]
                                                remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
-pit status [--json]                            lista perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]
+                                               copia um perfil (com opção de trocar repositório e porta)
+pit perfil vmarg <perfil> <-Dx=y> [--remover|-r]
+                                               adiciona, atualiza ou remove um argumento de JVM (vmArgs)
+pit status [--json]                            lista perfis, NO AR/parado, PID, RAM, último build/sync e docBase (--json em JSON)
 pit projetos                                   lista repositórios Maven e módulos WAR encontrados
 pit ajustes                                    exibe caminhos e ajustes globais (.env)
 pit capabilities                               catálogo JSON de ferramentas para agentes de IA
@@ -159,6 +163,9 @@ Notas rápidas:
 - `--sem-compilar` vale para **aplicação Java** (sobe usando o `target/classes` atual).
 - No `pit build`, `--forcar` (`-f`) ignora o bloqueio quando o perfil está no ar e `--reiniciar` (`-r`) para o perfil, faz o build e sobe novamente (as duas flags não podem ser combinadas).
 - `pit remover <perfil>` remove por padrão apenas a entrada em `config/perfis.json`, mantendo `bases/<perfil>`, `cache/` e demais dados locais; com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`.
+- O campo opcional `aposPronto` (de linha única, configurável por perfil na UI, `perfis.json` ou MCP) executa um comando uma única vez quando o perfil fica pronto (ex.: chamar um endpoint local ou script de ajuste pós-subida), registrando a saída e o resultado no log sem derrubar o serviço em caso de falha. No terminal, `pit up` executa `aposPronto` em perfis Tomcat com `prontoUrl` (e avisa quando `--detach` ou o modo console direto não observa prontidão).
+- `pit perfil copiar` e `pit perfil vmarg` permitem criar cópias de perfis (por exemplo, para worktrees trocando `--repo` e `--porta`) e ajustar `vmArgs` pelo terminal com validação e gravação atômica em `config/perfis.json`.
+- Em **Ajustes** (ou no `.env`), a opção `AVISO_PERFIS_NO_AR` permite receber um aviso não bloqueante ao subir um perfil quando já houver `N` ou mais perfis no ar (vazio = desligado).
 - Ações como Build, Debug e Sync aparecem apenas em tipos de perfil que suportam essas operações.
 
 ## Qual pasta `conf` vale em cada perfil

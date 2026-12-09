@@ -205,6 +205,7 @@ O arquivo global aceita, entre outras:
 | `BASES_DIR` | CATALINA_BASE dos perfis Tomcat |
 | `PACOTES_DIR` | pasta padrão de releases |
 | `STOP_TIMEOUT_SEG` | espera da parada graciosa de todos os tipos de perfil, inclusive comando, antes de forçar |
+| `AVISO_PERFIS_NO_AR` | aviso opcional não bloqueante ao subir quando já houver N ou mais perfis no ar (vazio = desligado) |
 | `RUNNER_ABRIR_NAVEGADOR` | abrir navegador ao executar `pit ui` |
 
 O arquivo `.env` real é local e ignorado pelo Git. O repositório contém apenas `.env.exemplo`.
@@ -231,6 +232,8 @@ Exemplo de perfil Comando:
 ```
 
 Quando `pasta` está vazia, o runner usa `PROJETOS_DIR` se ele estiver configurado **e existir**; caso contrário, usa a HOME do usuário.
+
+Todo tipo de perfil também aceita o campo opcional `aposPronto` (comando de linha única, vazio por padrão). Quando o perfil atinge o estado pronto na UI/API (ou em `pit up` com `prontoUrl` no Tomcat), o Pitstop executa o comando uma única vez com contexto em variáveis de ambiente (`PIT_PERFIL`, `PIT_BASE`, `PIT_PORTA`, `PIT_URL`, `JAVA_HOME`), encaminha stdout/stderr para o log do perfil e encerra a árvore em caso de parada ou timeout (60 s), sem derrubar o serviço se o comando falhar. Em `pit up --detach` ou console direto sem observador de prontidão, a CLI exibe um aviso explícito.
 
 ### Condição antes de subir (`antesDeSubir`)
 
@@ -304,7 +307,11 @@ pit build <perfil> [--forcar|-f] [--reiniciar|-r]
 pit sync <perfil>                              copia estáticos/classes alterados para a pasta explodida
 pit remover|remove <perfil> [--apagar-base|-b]
                                                remove o perfil (recusa se no ar; opção de apagar bases/<perfil>)
-pit status [--json]                            perfis, NO AR/parado, PID, RAM e docBase (--json em JSON)
+pit perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]
+                                               copia um perfil (opções de repo e porta)
+pit perfil vmarg <perfil> <-Dx=y> [--remover|-r]
+                                               adiciona, atualiza ou remove um vmArg do perfil
+pit status [--json]                            perfis, NO AR/parado, PID, RAM, último build/sync e docBase (--json em JSON)
 pit projetos                                   repositórios Maven e módulos WAR encontrados
 pit ajustes                                    caminhos e ajustes globais (.env)
 pit capabilities                               catálogo JSON de ferramentas para agentes de IA
@@ -313,7 +320,7 @@ pit version|-v|--version                       versão instalada do Pitstop
 pit -h|--help                                  ajuda completa
 ```
 
-As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`. Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos.
+As ações disponíveis dependem do tipo de perfil. Um perfil Comando não expõe Build, Debug ou Sync; `--sem-compilar` aplica-se a perfis de aplicação Java; `pit remover` remove por padrão apenas a entrada em `config/perfis.json` mantendo `bases/<perfil>`, e com `--apagar-base` (`--com-base` ou `-b`) apaga também a pasta `bases/<perfil>`. `pit perfil copiar` e `pit perfil vmarg` permitem clonar perfis (trocando `--repo` e `--porta`, útil para worktrees/automação) e gerenciar `vmArgs` pelo terminal com gravação atômica em `config/perfis.json`. Com `--detach` (`-d`), `pit up`/`start`/`restart` inicia o perfil em segundo plano e devolve o terminal sem exigir o app aberto, mantendo `pit.pid`, `pit status`, `pit logs` e `pit down` ativos.
 
 ## Segurança
 

@@ -22,13 +22,15 @@ enum Posicional
 }
 
 /// <summary>Tudo o que um comando recebe já interpretado: o comando como foi digitado, o perfil e as opções (pelo nome oficial).</summary>
-sealed class ContextoCli(string cmd, string? nome, Runner? runner, Perfil? perfil, IReadOnlySet<string> opcoes)
+sealed class ContextoCli(string cmd, string? nome, Runner? runner, Perfil? perfil, IReadOnlySet<string> opcoes, string[]? args = null)
 {
     public string Cmd { get; } = cmd;
     public string? Nome { get; } = nome;
     public Runner Runner => runner!;
     /// <summary>Perfil lido da configuração (só nos comandos de <see cref="Posicional.Perfil"/>).</summary>
     public Perfil Perfil => perfil!;
+    /// <summary>Argumentos brutos após o comando principal (usado por comandos com <see cref="ComandoCli.ArgsProprios"/>).</summary>
+    public string[] Args { get; } = args ?? [];
     public bool Tem(string oficial) => opcoes.Contains(oficial);
 }
 
@@ -53,6 +55,8 @@ sealed record ComandoCli
     public bool LogNoConsole { get; init; } = true;
     /// <summary>Comandos de protocolo (MCP, capabilities, ajuda, versão) nunca recusaram opções extras.</summary>
     public bool IgnoraOpcoes { get; init; }
+    /// <summary>Comando com subcomandos/opções com valor que faz a própria validação dos argumentos brutos.</summary>
+    public bool ArgsProprios { get; init; }
 
     public bool Responde(string cmd) => Nome == cmd || Apelidos.Contains(cmd, StringComparer.Ordinal);
 
@@ -119,6 +123,16 @@ static partial class Cli
         },
         new()
         {
+            Nome = "perfil", UsaRunner = false, ArgsProprios = true,
+            Ajuda =
+            [
+                new("perfil copiar <origem> <novo> [--repo <pasta>] [--porta <n>]", "copia um perfil (opções de repo e porta)"),
+                new("perfil vmarg <perfil> <-Dx=y> [--remover|-r]", "adiciona, atualiza ou remove um vmArg do perfil"),
+            ],
+            Executar = PerfilCmd,
+        },
+        new()
+        {
             Nome = "restart", Posicional = Posicional.Perfil, Opcoes = [Debug, Compilar, SemCompilar, Desacoplar],
             Ajuda = [new("restart <perfil> [--detach|-d]", "para e inicia novamente no terminal (ou em segundo plano)")],
             Executar = async c =>
@@ -152,7 +166,7 @@ static partial class Cli
         new()
         {
             Nome = "status", Opcoes = [Json],
-            Ajuda = [new("status", "perfis, NO AR/parado, docBase resolvido")],
+            Ajuda = [new("status", "perfis, NO AR/parado, último build/sync e docBase (--json em JSON)")],
             Executar = Status,
         },
         new()

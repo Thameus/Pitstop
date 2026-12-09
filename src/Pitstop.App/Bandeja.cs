@@ -192,6 +192,7 @@ sealed class Bandeja
         {
             var r = await Task.Run(() => runner.Acao(nome, acao));
             if (acao == "sync") Notificacao.Mostrar(nome + " · sync", r.Copiados + " arquivo(s) copiado(s)");
+            else if (r.Aviso != null) Notificacao.Mostrar(nome + " · aviso", r.Aviso, "ocupado");
         }
         catch (Exception ex) { Notificacao.Mostrar(nome + " · " + acao, ex.Message, "erro"); }
         Poll();
