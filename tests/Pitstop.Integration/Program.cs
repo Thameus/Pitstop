@@ -200,6 +200,7 @@ try
     File.WriteAllText(Path.Combine(webinf, "lib", "dependencia.jar"), "teste");
     File.WriteAllText(Path.Combine(tomcat, "bin", "catalina.bat"), "@echo off");
     File.WriteAllText(Path.Combine(tomcat, "bin", "catalina.sh"), "#!/bin/sh\nexit 0\n");
+    File.WriteAllText(Path.Combine(tomcat, "bin", So.Exe("java")), "fake");
     File.WriteAllText(Path.Combine(tomcat, "conf", "server.xml"),
         "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
     using (var jar = System.IO.Compression.ZipFile.Open(Path.Combine(tomcat, "lib", "catalina.jar"), System.IO.Compression.ZipArchiveMode.Create))
@@ -805,6 +806,7 @@ try
         Directory.CreateDirectory(Path.Combine(tomcatFake54, "conf"));
         File.WriteAllText(Path.Combine(tomcatFake54, "bin", "catalina.bat"), "@echo off\r\nexit /b 0\r\n");
         File.WriteAllText(Path.Combine(tomcatFake54, "bin", "catalina.sh"), "#!/bin/sh\nexit 0\n");
+        File.WriteAllText(Path.Combine(tomcatFake54, "bin", So.Exe("java")), "fake");
         File.WriteAllText(Path.Combine(tomcatFake54, "conf", "server.xml"),
             "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
 
@@ -1010,6 +1012,7 @@ try
             File.WriteAllText(Path.Combine(mavenFake55, "bin", "mvn"),
                 $"#!/bin/sh\nif [ -f \"{marcadorFalha}\" ]; then exit 1; fi\nprintf 'ok' > \"{marcadorBuild}\"\nexit 0\n");
         }
+        File.WriteAllText(Path.Combine(tomcatFake55, "bin", So.Exe("java")), "fake");
         File.WriteAllText(Path.Combine(tomcatFake55, "conf", "server.xml"),
             "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
         File.WriteAllText(Path.Combine(repo55, "pom.xml"),
@@ -1210,6 +1213,7 @@ try
             File.WriteAllText(Path.Combine(tomcatFake37, "bin", "catalina.sh"),
                 $"#!/bin/sh\nif [ \"$1\" = \"stop\" ]; then exit 0; fi\nexec \"{exeTeste37}\" --fake-tomcat-jvm \"-Dcatalina.base=$CATALINA_BASE\" --porta {portaTc37} --pid-out \"{arqPidTc37}\"\n");
         }
+        File.WriteAllText(Path.Combine(tomcatFake37, "bin", So.Exe("java")), "fake");
         File.WriteAllText(Path.Combine(tomcatFake37, "conf", "server.xml"),
             "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
 
@@ -2295,6 +2299,595 @@ try
 
     InstalacaoTestes.Executar(Checar);
     BooleanosJsonTestes.Executar(Checar);
+
+    // #56: pré-requisitos antes do pit up / Runner.Acao (IPv4+IPv6, portas antes do --build, docBase/WEB-INF,
+    // JavaHome, confOrigem e server.xml sem tocar em p.Base, e não regressão de Comando e npm --build).
+    {
+        static int PortaLivre56()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static void Gravar56(string caminho, string conteudo, bool executavel = false)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(caminho)!);
+            File.WriteAllText(caminho, conteudo);
+            if (executavel) So.GarantirExecutavel(caminho);
+        }
+
+        var fx56 = Path.Combine(raiz, "fx-56");
+        var tomcat56 = Path.Combine(fx56, "tomcat");
+        var java56 = Path.Combine(fx56, "jdk");
+        var javaSemBin56 = Path.Combine(fx56, "jdk-invalido");
+        var maven56 = Path.Combine(fx56, "maven");
+        var repo56 = Path.Combine(fx56, "repo");
+        var docValido56 = Path.Combine(fx56, "doc-valido");
+        var docSemWebInf56 = Path.Combine(fx56, "doc-sem-webinf");
+        var docAusente56 = Path.Combine(fx56, "doc-nao-existe");
+        var confSemServer56 = Path.Combine(fx56, "conf-sem-server");
+        var confInvalido56 = Path.Combine(fx56, "conf-invalido");
+        var confAusente56 = Path.Combine(fx56, "conf-nao-existe");
+        var npmBloq56 = Path.Combine(fx56, "npm-bloq");
+        var npmInst56 = Path.Combine(fx56, "npm-inst");
+        var node56 = Path.Combine(fx56, "node");
+        var cmdPasta56 = Path.Combine(fx56, "cmd-56");
+        var marcadorMvn56 = Path.Combine(fx56, "mvn-rodou.txt");
+        var marcadorCat56 = Path.Combine(fx56, "catalina-rodou.txt");
+        var marcadorNpmBloq56 = Path.Combine(fx56, "npm-bloq-build.txt");
+        var marcadorNpmInst56 = Path.Combine(fx56, "npm-inst-build.txt");
+
+        Directory.CreateDirectory(javaSemBin56);
+        Directory.CreateDirectory(docSemWebInf56);
+        Directory.CreateDirectory(confSemServer56);
+        Directory.CreateDirectory(cmdPasta56);
+        Gravar56(Path.Combine(docValido56, "WEB-INF", "web.xml"), "<web-app/>");
+        Gravar56(Path.Combine(tomcat56, "bin", So.Catalina),
+            So.Windows
+                ? $"@echo off\r\necho run > \"{marcadorCat56}\"\r\nexit /b 0\r\n"
+                : $"#!/bin/sh\nprintf 'run' > \"{marcadorCat56}\"\nexit 0\n",
+            executavel: true);
+        Gravar56(Path.Combine(tomcat56, "conf", "server.xml"),
+            "<Server port=\"8005\"><Service name=\"Catalina\"><Connector port=\"8080\" protocol=\"HTTP/1.1\" /></Service></Server>");
+        Gravar56(Path.Combine(tomcat56, "conf", "logging.properties"), "handlers=java.util.logging.ConsoleHandler\n");
+        Gravar56(Path.Combine(java56, "bin", So.Exe("java")), "fake");
+        Gravar56(Path.Combine(maven56, "bin", So.Lancador("mvn")),
+            So.Windows
+                ? $"@echo off\r\necho mvn > \"{marcadorMvn56}\"\r\nexit /b 0\r\n"
+                : $"#!/bin/sh\nprintf 'mvn' > \"{marcadorMvn56}\"\nexit 0\n",
+            executavel: true);
+        Gravar56(Path.Combine(repo56, "pom.xml"),
+            "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>a56</artifactId><version>1</version><packaging>war</packaging></project>");
+        Gravar56(Path.Combine(confInvalido56, "server.xml"), "<Server port=\"8005\"><Service /></Server>");
+
+        Gravar56(Path.Combine(node56, So.Exe("node")), "fake node");
+        Gravar56(Path.Combine(node56, So.Lancador("npm")),
+            So.Windows
+                ? $"@echo off\r\nif \"%1\"==\"install\" (\r\n  mkdir node_modules 2>nul\r\n  echo inst > \"{marcadorNpmInst56}\"\r\n  exit /b 0\r\n)\r\nif \"%1\"==\"run\" if \"%2\"==\"build\" (\r\n  echo bloq > \"{marcadorNpmBloq56}\"\r\n  exit /b 0\r\n)\r\necho NPM56 %*\r\nexit /b 0\r\n"
+                : $"#!/bin/sh\nif [ \"$1\" = \"install\" ]; then\n  mkdir -p node_modules\n  printf 'inst' > \"{marcadorNpmInst56}\"\n  exit 0\nfi\nif [ \"$1\" = \"run\" ] && [ \"$2\" = \"build\" ]; then\n  printf 'bloq' > \"{marcadorNpmBloq56}\"\n  exit 0\nfi\necho \"NPM56 $@\"\nexit 0\n",
+            executavel: true);
+        Gravar56(Path.Combine(npmBloq56, "package.json"), "{\"scripts\":{\"dev\":\"echo dev\",\"build\":\"echo build\"}}");
+        Directory.CreateDirectory(Path.Combine(npmBloq56, "node_modules"));
+        Gravar56(Path.Combine(npmInst56, "package.json"), "{\"scripts\":{\"dev\":\"echo dev\"}}");
+
+        // 1) Porta ocupada IPv4 e IPv6 em Proc.PortaOcupada + CLI/Runner.
+        var listenerV4 = new TcpListener(IPAddress.Loopback, 0);
+        listenerV4.Start();
+        var portaV4 = ((IPEndPoint)listenerV4.LocalEndpoint).Port;
+
+        TcpListener? listenerV6 = null;
+        var portaV6 = PortaLivre56();
+        if (Socket.OSSupportsIPv6)
+        {
+            try
+            {
+                var l6 = new TcpListener(IPAddress.IPv6Loopback, 0);
+                l6.Start();
+                listenerV6 = l6;
+                portaV6 = ((IPEndPoint)l6.LocalEndpoint).Port;
+            }
+            catch (SocketException) { listenerV6 = null; }
+        }
+
+        var listenerShutdown56 = new TcpListener(IPAddress.Loopback, 0);
+        listenerShutdown56.Start();
+        var portaShutdown56 = ((IPEndPoint)listenerShutdown56.LocalEndpoint).Port;
+
+        var listenerDebug56 = new TcpListener(IPAddress.Loopback, 0);
+        listenerDebug56.Start();
+        var portaDebug56 = ((IPEndPoint)listenerDebug56.LocalEndpoint).Port;
+
+        var listenerNpm56 = new TcpListener(IPAddress.Loopback, 0);
+        listenerNpm56.Start();
+        var portaNpmBloq56 = ((IPEndPoint)listenerNpm56.LocalEndpoint).Port;
+
+        var listenerCmd56 = new TcpListener(IPAddress.Loopback, 0);
+        listenerCmd56.Start();
+        var portaCmd56 = ((IPEndPoint)listenerCmd56.LocalEndpoint).Port;
+
+        var bases56 = Path.Combine(fx56, "bases");
+        var cmdLongo56 = So.Windows ? "ping 127.0.0.1 -t >nul" : "sleep 60";
+        var cfg56 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["basesDir"] = bases56,
+            ["tomcatHome"] = tomcat56,
+            ["javaHome"] = java56,
+            ["mavenHome"] = maven56,
+            ["nodeHome"] = node56,
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tc-v4-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = portaV4, ["portaShutdown"] = PortaLivre56(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-v6-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = portaV6, ["portaShutdown"] = PortaLivre56(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-build-shut-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = portaShutdown56, ["portaDebug"] = PortaLivre56(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["build"] = "mvn package", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-build-dbg-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(), ["portaDebug"] = portaDebug56,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["build"] = "mvn package", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-doc-ausente-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docAusente56 },
+                    },
+                },
+                ["tc-doc-sem-webinf-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docSemWebInf56 },
+                    },
+                },
+                ["tc-java-invalido-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["javaHome"] = javaSemBin56,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-conf-ausente-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["confOrigem"] = confAusente56,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-sem-server-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["confOrigem"] = confSemServer56,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["tc-server-invalido-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat", ["porta"] = PortaLivre56(), ["portaShutdown"] = PortaLivre56(),
+                    ["confOrigem"] = confInvalido56,
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray
+                    {
+                        new System.Text.Json.Nodes.JsonObject { ["ativo"] = true, ["repo"] = repo56, ["contexto"] = "/app", ["docBase"] = docValido56 },
+                    },
+                },
+                ["npm-build-bloq-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "npm", ["pasta"] = npmBloq56, ["script"] = "dev", ["build"] = "npm run build", ["porta"] = portaNpmBloq56,
+                },
+                ["npm-install-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "npm", ["pasta"] = npmInst56, ["script"] = "dev", ["build"] = "npm install", ["porta"] = PortaLivre56(),
+                },
+                ["cmd-porta-56"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando", ["pasta"] = cmdPasta56, ["comando"] = cmdLongo56, ["shell"] = "auto", ["porta"] = portaCmd56,
+                },
+            },
+        };
+        File.WriteAllText(Config.Arquivo, cfg56.ToJsonString());
+
+        var runner56 = new Runner(stopTimeoutSeg: 2);
+        var logs56 = new List<string>();
+        runner56.Logs.Direto = linha => { lock (logs56) logs56.Add(linha); };
+        var portaSrv56 = PortaLivre56();
+        var srv56 = new Servidor(runner56, portaSrv56);
+        try
+        {
+            Checar(await srv56.Iniciar(), "#56 servidor HTTP isolado deveria iniciar");
+            using var http56 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaSrv56) };
+
+            async Task<(System.Net.HttpStatusCode Status, string Corpo)> PostStart56(string perfil)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, "/api/p/" + perfil + "/start");
+                req.Headers.Add("X-PIT", "1");
+                using var resp = await http56.SendAsync(req);
+                return (resp.StatusCode, await resp.Content.ReadAsStringAsync());
+            }
+
+            // 1a) IPv4 ocupado
+            Checar(await Proc.PortaOcupada(portaV4), "#56 Proc.PortaOcupada deve detectar listener IPv4");
+            var cliV4 = await ExecutarCli("up", "tc-v4-56");
+            Checar(cliV4.Codigo != 0 && cliV4.Stderr.Contains($"porta {portaV4} em uso", StringComparison.Ordinal) &&
+                !Directory.Exists(Path.Combine(bases56, "tc-v4-56")),
+                $"#56 pit up com porta IPv4 ocupada deve falhar sem criar base; code={cliV4.Codigo} err='{cliV4.Stderr}'");
+
+            // 1b) IPv6 ocupado (quando o host suporta bind em ::1)
+            if (listenerV6 != null)
+            {
+                Checar(await Proc.PortaOcupada(portaV6), "#56 Proc.PortaOcupada deve detectar listener IPv6 (::1)");
+                var cliV6 = await ExecutarCli("up", "tc-v6-56");
+                Checar(cliV6.Codigo != 0 && cliV6.Stderr.Contains($"porta {portaV6} em uso", StringComparison.Ordinal) &&
+                    !Directory.Exists(Path.Combine(bases56, "tc-v6-56")),
+                    $"#56 pit up com porta IPv6 ocupada deve falhar sem criar base; code={cliV6.Codigo} err='{cliV6.Stderr}'");
+                var falhouV6 = false;
+                try { await runner56.Acao("tc-v6-56", "start"); }
+                catch (ErroRunner ex) { falhouV6 = ex.Message.Contains($"porta {portaV6} em uso", StringComparison.Ordinal); }
+                Checar(falhouV6, "#56 Runner.Acao start deve detectar porta IPv6 ocupada");
+            }
+
+            // 2) Portas verificadas ANTES do --build (Tomcat shutdown/debug e npm HTTP) sem rodar mvn/npm build.
+            var cliShut = await ExecutarCli("up", "tc-build-shut-56", "--build");
+            Checar(cliShut.Codigo != 0 && cliShut.Stderr.Contains("porta de shutdown", StringComparison.Ordinal) &&
+                !File.Exists(marcadorMvn56),
+                $"#56 pit up --build com shutdown ocupada deve falhar antes do mvn; code={cliShut.Codigo} err='{cliShut.Stderr}'");
+
+            var cliDbg = await ExecutarCli("up", "tc-build-dbg-56", "--debug", "--build");
+            Checar(cliDbg.Codigo != 0 && cliDbg.Stderr.Contains("porta de debug", StringComparison.Ordinal) &&
+                !File.Exists(marcadorMvn56),
+                $"#56 pit up --debug --build com debug ocupada deve falhar antes do mvn; code={cliDbg.Codigo} err='{cliDbg.Stderr}'");
+
+            var cliNpmBloq = await ExecutarCli("up", "npm-build-bloq-56", "--build");
+            Checar(cliNpmBloq.Codigo != 0 && cliNpmBloq.Stderr.Contains($"porta {portaNpmBloq56} em uso", StringComparison.Ordinal) &&
+                !File.Exists(marcadorNpmBloq56) && !Directory.Exists(Path.Combine(raiz, "cache", "npm-build-bloq-56")),
+                $"#56 pit up --build (npm) com porta ocupada deve falhar antes do build e sem criar cache; code={cliNpmBloq.Codigo} err='{cliNpmBloq.Stderr}'");
+
+            // 3) docBase fixo ausente e sem WEB-INF: ResolverDocBase retorna null; CLI e HTTP 400 falham sem criar p.Base.
+            Checar(Tomcat.ResolverDocBase(new Artefato { Contexto = "/app", DocBase = docAusente56 }) == null,
+                "#56 ResolverDocBase deve retornar null para docBase fixo inexistente");
+            Checar(Tomcat.ResolverDocBase(new Artefato { Contexto = "/app", DocBase = docSemWebInf56 }) == null,
+                "#56 ResolverDocBase deve retornar null para docBase fixo sem WEB-INF");
+            Checar(Tomcat.ResolverDocBase(new Artefato { Contexto = "/app", DocBase = docValido56 }) == docValido56,
+                "#56 ResolverDocBase deve aceitar docBase fixo existente com WEB-INF");
+
+            var cliDocAusente = await ExecutarCli("up", "tc-doc-ausente-56");
+            Checar(cliDocAusente.Codigo != 0 && cliDocAusente.Stderr.Contains("docBase configurado para /app não existe", StringComparison.Ordinal) &&
+                !Directory.Exists(Path.Combine(bases56, "tc-doc-ausente-56")),
+                $"#56 docBase inexistente na CLI deve falhar sem criar base; code={cliDocAusente.Codigo} err='{cliDocAusente.Stderr}'");
+            var (stDocAus, corpoDocAus) = await PostStart56("tc-doc-ausente-56");
+            Checar(stDocAus == System.Net.HttpStatusCode.BadRequest && corpoDocAus.Contains("docBase configurado para /app", StringComparison.Ordinal) &&
+                !Directory.Exists(Path.Combine(bases56, "tc-doc-ausente-56")),
+                $"#56 POST start com docBase inexistente deve retornar 400 sem criar base; status={(int)stDocAus} body='{corpoDocAus}'");
+
+            var cliDocSemWebInf = await ExecutarCli("up", "tc-doc-sem-webinf-56");
+            Checar(cliDocSemWebInf.Codigo != 0 && cliDocSemWebInf.Stderr.Contains("não tem WEB-INF", StringComparison.Ordinal) &&
+                !Directory.Exists(Path.Combine(bases56, "tc-doc-sem-webinf-56")),
+                $"#56 docBase sem WEB-INF na CLI deve falhar sem criar base; code={cliDocSemWebInf.Codigo} err='{cliDocSemWebInf.Stderr}'");
+            var (stDocWeb, corpoDocWeb) = await PostStart56("tc-doc-sem-webinf-56");
+            Checar(stDocWeb == System.Net.HttpStatusCode.BadRequest && corpoDocWeb.Contains("WEB-INF", StringComparison.Ordinal) &&
+                !Directory.Exists(Path.Combine(bases56, "tc-doc-sem-webinf-56")),
+                $"#56 POST start com docBase sem WEB-INF deve retornar 400 sem criar base; status={(int)stDocWeb} body='{corpoDocWeb}'");
+
+            // 4) JavaHome inválido, confOrigem ausente, server.xml ausente/inválido: falha clara sem criar p.Base.
+            foreach (var (perfil56, trecho56) in new[]
+            {
+                ("tc-java-invalido-56", So.Exe("java") + " não encontrado"),
+                ("tc-conf-ausente-56", "pasta de conf não existe"),
+                ("tc-sem-server-56", "server.xml não encontrado"),
+                ("tc-server-invalido-56", "server.xml sem <Connector"),
+            })
+            {
+                var cliErr = await ExecutarCli("up", perfil56);
+                Checar(cliErr.Codigo != 0 && cliErr.Stderr.Contains(trecho56, StringComparison.Ordinal) &&
+                    !Directory.Exists(Path.Combine(bases56, perfil56)),
+                    $"#56 CLI {perfil56} deve falhar com '{trecho56}' sem criar base; code={cliErr.Codigo} err='{cliErr.Stderr}'");
+                var (stErr, bodyErr) = await PostStart56(perfil56);
+                Checar(stErr == System.Net.HttpStatusCode.BadRequest && bodyErr.Contains(trecho56, StringComparison.Ordinal) &&
+                    !Directory.Exists(Path.Combine(bases56, perfil56)),
+                    $"#56 HTTP {perfil56} deve retornar 400 com '{trecho56}' sem criar base; status={(int)stErr} body='{bodyErr}'");
+            }
+            Checar(!File.Exists(marcadorCat56), "#56 nenhuma falha de pré-requisito deveria lançar o Catalina");
+
+            // 4b) Base existente intacta quando o 2º artefato falha no docBase.
+            var basePreservada56 = Path.Combine(bases56, "tc-preservada-56");
+            var perfilOk56 = new Perfil
+            {
+                Nome = "tc-preservada-56", Tipo = TipoPerfil.Tomcat, Home = tomcat56, JavaHome = java56,
+                Base = basePreservada56, ConfOrigem = Path.Combine(tomcat56, "conf"),
+                Porta = 18560, PortaShutdown = 18505,
+                Artefatos = [new Artefato { Repo = repo56, Contexto = "/ok", DocBase = docValido56 }],
+            };
+            Tomcat.PrepararBase(perfilOk56);
+            var serverAntes56 = Path.Combine(basePreservada56, "conf", "server.xml");
+            var ctxAntes56 = Path.Combine(basePreservada56, "conf", "Catalina", "localhost", "ok.xml");
+            File.WriteAllText(serverAntes56, "<!-- intacto-56 -->");
+            var perfilSegundoRuim56 = new Perfil
+            {
+                Nome = "tc-preservada-56", Tipo = TipoPerfil.Tomcat, Home = tomcat56, JavaHome = java56,
+                Base = basePreservada56, ConfOrigem = Path.Combine(tomcat56, "conf"),
+                Porta = 18561, PortaShutdown = 18506,
+                Artefatos =
+                [
+                    new Artefato { Repo = repo56, Contexto = "/ok", DocBase = docValido56 },
+                    new Artefato { Repo = repo56, Contexto = "/quebrado", DocBase = docAusente56 },
+                ],
+            };
+            var falhouSegundo56 = false;
+            try { Tomcat.PrepararBase(perfilSegundoRuim56); }
+            catch (ErroRunner ex) { falhouSegundo56 = ex.Message.Contains("docBase configurado para /quebrado", StringComparison.Ordinal); }
+            Checar(falhouSegundo56 && File.ReadAllText(serverAntes56) == "<!-- intacto-56 -->" && File.Exists(ctxAntes56),
+                "#56 falha no 2º artefato não pode alterar server.xml nem apagar contextos já gravados em p.Base");
+
+            // 5a) Não regressão: perfil Comando com porta ocupada continua subindo com aviso PortaOcupadaAntes.
+            await runner56.Acao("cmd-porta-56", "start");
+            Checar(runner56.EmExecucao().Contains("cmd-porta-56"), "#56 Comando com porta ocupada deve subir normalmente");
+            bool avisouPortaCmd56;
+            lock (logs56) avisouPortaCmd56 = logs56.Any(l => l.Contains($"[pit] AVISO porta {portaCmd56} já estava em uso antes desta execução", StringComparison.Ordinal));
+            Checar(avisouPortaCmd56, "#56 Comando com porta ocupada deve emitir aviso PortaOcupadaAntes");
+
+            // 5b) Não regressão: npm sem node_modules com --build que cria node_modules continua funcionando.
+            var cliNpmInst = await ExecutarCli("up", "npm-install-56", "--build");
+            Checar(cliNpmInst.Codigo == 0 && File.Exists(marcadorNpmInst56) &&
+                Directory.Exists(Path.Combine(npmInst56, "node_modules")) &&
+                cliNpmInst.Stdout.Contains("NPM56 run dev", StringComparison.Ordinal),
+                $"#56 npm --build criando node_modules deve funcionar; code={cliNpmInst.Codigo} out='{cliNpmInst.Stdout}' err='{cliNpmInst.Stderr}'");
+
+            Console.WriteLine($"OK #56 pré-requisitos antes do pit up (IPv4{(listenerV6 != null ? "+IPv6" : "")}, portas antes do --build, docBase/WEB-INF, JavaHome/confOrigem/server.xml sem tocar em p.Base, Comando e npm --build)");
+        }
+        finally
+        {
+            await srv56.Parar();
+            await runner56.PararTodos(["cmd-porta-56"]);
+            listenerV4.Stop();
+            listenerV6?.Stop();
+            listenerShutdown56.Stop();
+            listenerDebug56.Stop();
+            listenerNpm56.Stop();
+            listenerCmd56.Stop();
+        }
+    }
+
+    // #41: aviso opcional não bloqueante de muitos perfis no ar (AVISO_PERFIS_NO_AR) em Ajustes, Core, HTTP e CLI.
+    {
+        static int PortaLivre41()
+        {
+            using var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            return ((IPEndPoint)l.LocalEndpoint).Port;
+        }
+        static void MatarSeVivo41(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using var pr = Process.GetProcessById(pid);
+                if (!pr.HasExited) { pr.Kill(true); pr.WaitForExit(3000); }
+            }
+            catch { }
+        }
+
+        var envAnterior41 = File.Exists(Env.Arquivo) ? File.ReadAllText(Env.Arquivo) : null;
+        var pasta41 = Path.Combine(raiz, "aviso-41");
+        Directory.CreateDirectory(pasta41);
+        var cmdLongo41 = So.Windows ? "ping 127.0.0.1 -t >nul" : "sleep 60";
+        var nomes41 = new[] { "av41-1", "av41-2", "av41-3", "av41-4", "av41-5" };
+        var perfis41 = new System.Text.Json.Nodes.JsonObject();
+        foreach (var n41 in nomes41)
+        {
+            perfis41[n41] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["tipo"] = "comando",
+                ["comando"] = cmdLongo41,
+                ["shell"] = "auto",
+                ["pasta"] = pasta41,
+            };
+        }
+        File.WriteAllText(Config.Arquivo, new System.Text.Json.Nodes.JsonObject { ["perfis"] = perfis41 }.ToJsonString());
+
+        var runner41 = new Runner(stopTimeoutSeg: 2);
+        var logs41 = new List<(string Perfil, string Linha)>();
+        var corromperPerfisNaSubida41 = false;
+        runner41.Logs.Direto = linha =>
+        {
+            lock (logs41) logs41.Add(("*", linha));
+            if (corromperPerfisNaSubida41 && linha.StartsWith("[pit] comando |", StringComparison.Ordinal))
+            {
+                corromperPerfisNaSubida41 = false;
+                File.WriteAllText(Config.Arquivo, "{ json invalido");
+            }
+        };
+        var portaSrv41 = PortaLivre41();
+        var srv41 = new Servidor(runner41, portaSrv41);
+        var pidsExternos41 = new List<int>();
+        try
+        {
+            // 1) Validação do ajuste AVISO_PERFIS_NO_AR via Ajustes.Gravar (grava no .env da PIT_RAIZ).
+            foreach (var invalido41 in new[] { "0", "-2", "abc" })
+            {
+                var recusou41 = false;
+                try { Ajustes.Gravar(new Dictionary<string, string?> { ["AVISO_PERFIS_NO_AR"] = invalido41 }); }
+                catch (ErroRunner) { recusou41 = true; }
+                Checar(recusou41, $"#41 Ajustes.Gravar deve rejeitar AVISO_PERFIS_NO_AR='{invalido41}'");
+            }
+            Ajustes.Gravar(new Dictionary<string, string?> { ["STOP_TIMEOUT_SEG"] = "2", ["AVISO_PERFIS_NO_AR"] = "2" });
+            Checar(Ajustes.AvisoPerfisNoAr == 2 && Ajustes.Ler()["AVISO_PERFIS_NO_AR"] == "2",
+                "#41 Ajustes.Gravar('2') deve ativar AvisoPerfisNoAr=2");
+            Ajustes.Gravar(new Dictionary<string, string?> { ["AVISO_PERFIS_NO_AR"] = "" });
+            Checar(Ajustes.AvisoPerfisNoAr == null && Ajustes.Ler()["AVISO_PERFIS_NO_AR"] == "",
+                "#41 Ajustes.Gravar('') deve desligar AvisoPerfisNoAr");
+
+            // 2) Desligado por padrão: subir vários perfis (local + externo) não emite aviso.
+            var rDes1 = await runner41.Acao("av41-1", "start");
+            Checar(rDes1.Aviso == null, $"#41 sem limite configurado não deve avisar (av41-1): {rDes1.Aviso}");
+            var cliDes2 = await ExecutarCli("up", "av41-2", "--detach");
+            Checar(cliDes2.Codigo == 0 && !cliDes2.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 sem limite configurado CLI não deve avisar (av41-2): code={cliDes2.Codigo} out='{cliDes2.Stdout}' err='{cliDes2.Stderr}'");
+            if (PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-2")) is { Pid: > 0 } pidDes2) pidsExternos41.Add(pidDes2.Pid);
+            var rDes3 = await runner41.Acao("av41-3", "start");
+            Checar(rDes3.Aviso == null, $"#41 sem limite configurado não deve avisar ao subir 3º perfil: {rDes3.Aviso}");
+            await runner41.PararTodos(new[] { "av41-1", "av41-2", "av41-3" });
+            await EsperarAsync(async () => (await runner41.Status()).All(s => !s.EmUso), 10000);
+
+            // 3) Abaixo do limite (AVISO_PERFIS_NO_AR=2): com 1 perfil ativo, subir o 2º não emite aviso.
+            Ajustes.Gravar(new Dictionary<string, string?> { ["STOP_TIMEOUT_SEG"] = "2", ["AVISO_PERFIS_NO_AR"] = "2" });
+            var rLim1 = await runner41.Acao("av41-1", "start");
+            Checar(rLim1.Aviso == null, $"#41 com 0 ativos (limite 2) não deve avisar: {rLim1.Aviso}");
+            var cliLim2 = await ExecutarCli("up", "av41-2", "--detach");
+            Checar(cliLim2.Codigo == 0 && !cliLim2.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 com 1 ativo (limite 2) CLI não deve avisar ao subir o 2º: code={cliLim2.Codigo} out='{cliLim2.Stdout}' err='{cliLim2.Stderr}'");
+            if (PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-2")) is { Pid: > 0 } pidLim2) pidsExternos41.Add(pidLim2.Pid);
+
+            // 4) No limite e acima do limite (não bloqueante): 2 ativos (av41-1 local + av41-2 externo).
+            // 4a) Runner.Acao (Desktop/Bandeja): sobe 3º perfil e retorna aviso com contagem e limite.
+            var rLim3 = await runner41.Acao("av41-3", "start");
+            Checar(rLim3.Aviso != null &&
+                rLim3.Aviso.Contains("2 perfis no ar", StringComparison.Ordinal) &&
+                rLim3.Aviso.Contains("limite 2", StringComparison.Ordinal),
+                $"#41 ao subir 3º perfil com 2 ativos deve retornar aviso não bloqueante; obtido: '{rLim3.Aviso}'");
+            Checar(runner41.EmExecucao().Contains("av41-3"), "#41 aviso não pode bloquear a subida de av41-3");
+
+            // 4b) API HTTP POST /api/p/av41-4/start (UI Web / MCP): retorna 200 OK com campo JSON "aviso".
+            Checar(await srv41.Iniciar(), "#41 servidor HTTP isolado deveria iniciar");
+            using var http41 = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + portaSrv41) };
+            using (var req4 = new HttpRequestMessage(HttpMethod.Post, "/api/p/av41-4/start"))
+            {
+                req4.Headers.Add("X-PIT", "1");
+                using var resp4 = await http41.SendAsync(req4);
+                var body4 = await resp4.Content.ReadAsStringAsync();
+                var json4 = System.Text.Json.Nodes.JsonNode.Parse(body4) as System.Text.Json.Nodes.JsonObject;
+                var avisoHttp = json4?["aviso"]?.ToString() ?? "";
+                Checar(resp4.IsSuccessStatusCode &&
+                    avisoHttp.Contains("3 perfis no ar", StringComparison.Ordinal) &&
+                    avisoHttp.Contains("limite 2", StringComparison.Ordinal),
+                    $"#41 POST /api/p/av41-4/start deve subir e retornar aviso no JSON; status={(int)resp4.StatusCode} body='{body4}'");
+            }
+
+            // 4c) CLI pit up --detach: retorna código 0, imprime [pit] AVISO e sobe o 5º perfil.
+            var cliLim5 = await ExecutarCli("up", "av41-5", "--detach");
+            Checar(cliLim5.Codigo == 0 &&
+                cliLim5.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal) &&
+                cliLim5.Stdout.Contains("limite 2", StringComparison.Ordinal) &&
+                cliLim5.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal),
+                $"#41 pit up --detach acima do limite deve avisar sem bloquear; code={cliLim5.Codigo} out='{cliLim5.Stdout}' err='{cliLim5.Stderr}'");
+            var reg5 = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-5"));
+            Checar(reg5 is { Pid: > 0 } && So.ProcessoVivo(reg5.Value.Pid), "#41 av41-5 deve ficar vivo após aviso na CLI");
+            if (reg5 is { Pid: > 0 }) pidsExternos41.Add(reg5.Value.Pid);
+
+            // 5) Erro de subida não deve emitir aviso falso (perfil já no ar).
+            int avisosAntesErro;
+            lock (logs41) avisosAntesErro = logs41.Count(x => x.Linha.Contains("[pit] AVISO", StringComparison.Ordinal));
+            var falhouLocal = false;
+            try { await runner41.Acao("av41-1", "start"); }
+            catch (ErroRunner) { falhouLocal = true; }
+            int avisosDepoisErro;
+            lock (logs41) avisosDepoisErro = logs41.Count(x => x.Linha.Contains("[pit] AVISO", StringComparison.Ordinal));
+            Checar(falhouLocal && avisosDepoisErro == avisosAntesErro,
+                "#41 erro ao tentar subir perfil já no ar não deve emitir aviso falso no Runner");
+
+            var cliErro5 = await ExecutarCli("up", "av41-5", "--detach");
+            Checar(cliErro5.Codigo != 0 && !cliErro5.Stdout.Contains("[pit] AVISO", StringComparison.Ordinal),
+                $"#41 erro na CLI com perfil já no ar não deve emitir aviso falso; code={cliErro5.Codigo} out='{cliErro5.Stdout}' err='{cliErro5.Stderr}'");
+
+            // 6) P1: falha ao avaliar o aviso depois da subida (ex.: perfis.json inválido) não pode derrubar a ação nem deixar erro.
+            await runner41.Parar("av41-4");
+            await EsperarAsync(() => Task.FromResult(!runner41.EmExecucao().Contains("av41-4")), 5000);
+            var perfisValido41 = File.ReadAllText(Config.Arquivo);
+            int logsAntesFalhaAviso;
+            lock (logs41) logsAntesFalhaAviso = logs41.Count;
+            try
+            {
+                corromperPerfisNaSubida41 = true;
+                var rFalhaAviso = await runner41.Acao("av41-4", "start");
+                Checar(!corromperPerfisNaSubida41, "#41 o teste deveria ter corrompido perfis.json durante a subida de av41-4");
+                Checar(rFalhaAviso.Aviso == null,
+                    $"#41 falha ao avaliar aviso deve devolver Aviso == null; obtido: '{rFalhaAviso.Aviso}'");
+                Checar(runner41.EmExecucao().Contains("av41-4"),
+                    "#41 perfil av41-4 deve permanecer rodando quando a avaliação do aviso falha");
+                List<string> novosLogs41;
+                lock (logs41) novosLogs41 = logs41.Skip(logsAntesFalhaAviso).Select(x => x.Linha).ToList();
+                Checar(novosLogs41.Any(l => l.Contains("[pit] AVISO", StringComparison.Ordinal) && l.Contains("perfis.json", StringComparison.Ordinal)),
+                    $"#41 falha na avaliação do aviso deve registrar [pit] AVISO no log; logs: {string.Join(" | ", novosLogs41)}");
+                Checar(!novosLogs41.Any(l => l.Contains("[pit] ERRO", StringComparison.Ordinal)),
+                    $"#41 falha na avaliação do aviso não deve gravar [pit] ERRO; logs: {string.Join(" | ", novosLogs41)}");
+            }
+            finally
+            {
+                corromperPerfisNaSubida41 = false;
+                File.WriteAllText(Config.Arquivo, perfisValido41);
+            }
+
+            // 7) P2: reiniciar com limite atingido emite aviso (sem contar o próprio perfil) e conclui o reinício.
+            var pidAntesReinicio41 = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-1"))?.Pid ?? 0;
+            var rReinicio41 = await runner41.Acao("av41-1", "reiniciar");
+            Checar(rReinicio41.Aviso != null &&
+                rReinicio41.Aviso.Contains("limite 2", StringComparison.Ordinal) &&
+                !rReinicio41.Aviso.Contains("av41-1", StringComparison.Ordinal),
+                $"#41 reiniciar com outros perfis acima do limite deve avisar sem contar av41-1; obtido: '{rReinicio41.Aviso}'");
+            await EsperarAsync(() =>
+            {
+                var pidAtual = PidArquivo.Ler(Config.LerPerfil(Config.Ler(), "av41-1"))?.Pid ?? 0;
+                return Task.FromResult(pidAtual > 0 && pidAtual != pidAntesReinicio41 && runner41.EmExecucao().Contains("av41-1"));
+            }, 15000);
+
+            // 8) P2: AVISO_PERFIS_NO_AR inválido editado à mão no .env desliga o aviso sem falhar e loga uma única vez.
+            File.WriteAllText(Env.Arquivo, "STOP_TIMEOUT_SEG=2\nAVISO_PERFIS_NO_AR=abc\n");
+            Env.Recarregar();
+            await runner41.Parar("av41-4");
+            await runner41.Parar("av41-3");
+            await EsperarAsync(() => Task.FromResult(!runner41.EmExecucao().Contains("av41-4") && !runner41.EmExecucao().Contains("av41-3")), 5000);
+            int logsAntesEnvInvalido;
+            lock (logs41) logsAntesEnvInvalido = logs41.Count;
+            var rInv1 = await runner41.Acao("av41-4", "start");
+            var rInv2 = await runner41.Acao("av41-3", "start");
+            Checar(rInv1.Aviso == null && rInv2.Aviso == null,
+                $"#41 AVISO_PERFIS_NO_AR inválido no .env deve devolver Aviso == null; obtidos: '{rInv1.Aviso}', '{rInv2.Aviso}'");
+            int avisosEnvInvalido;
+            lock (logs41) avisosEnvInvalido = logs41.Skip(logsAntesEnvInvalido)
+                .Count(x => x.Linha.Contains("[pit] AVISO AVISO_PERFIS_NO_AR inválido no .env ('abc')", StringComparison.Ordinal));
+            Checar(avisosEnvInvalido == 1,
+                $"#41 AVISO_PERFIS_NO_AR inválido no .env deve logar exatamente 1 vez; obtido: {avisosEnvInvalido}");
+
+            Console.WriteLine("OK #41 ajuste AVISO_PERFIS_NO_AR e aviso não bloqueante de muitos perfis no ar (Core, API HTTP, CLI, restart e falha protegida)");
+        }
+        finally
+        {
+            await srv41.Parar();
+            await runner41.PararTodos(nomes41);
+            foreach (var pid in pidsExternos41) MatarSeVivo41(pid);
+            if (envAnterior41 != null) File.WriteAllText(Env.Arquivo, envAnterior41);
+            else try { File.Delete(Env.Arquivo); } catch { }
+            Env.Recarregar();
+        }
+    }
 
     // #57: último build/sync servido (leitor Git puro, cache/<perfil>/servido.json, status CLI/JSON/HTTP e ciclo de vida)
     {

@@ -17,19 +17,27 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         var segundoPlano = false;
         try
         {
+            Tomcat.ValidarProntoUrl(p);
             await ChecarLivre(p, debug).ConfigureAwait(false);
-            if (p.EhWar && p.Artefatos.Any(a => !Pacote.Extraido(a.Extracao)))
+            var precisaExtrairWar = p.EhWar && p.Artefatos.Any(a => !Pacote.Extraido(a.Extracao));
+            if (precisaExtrairWar) ValidarWar(p);
+            var vaiPrepararMaven = !p.EhWar && p.PrepararAoIniciar && !semCompilar && p.Artefatos.Count > 0;
+            if (vaiPrepararMaven) Maven.Validar(p);
+            Tomcat.ValidarPreRequisitos(p, exigirDocBase: !precisaExtrairWar && !vaiPrepararMaven);
+
+            if (precisaExtrairWar)
             {
                 // war ainda não extraído (primeira subida, versão nova): leva de segundos a minutos, segue em segundo
                 // plano como a compilação do app Java. Stop no meio cancela entre um arquivo e outro
-                ValidarWar(p);
                 segundoPlano = true;
                 var t0 = Agora.Ms;
-                _ = Task.Run(() =>
+                _ = Task.Run(async () =>
                 {
                     try
                     {
                         PrepararWar(r, nome, p, false, res);
+                        Runner.ChecarCancelado(res, "subida cancelada");
+                        await ChecarLivre(p, debug).ConfigureAwait(false);
                         Subir(r, nome, p, debug, res);
                     }
                     catch (Exception ex) { r.FalharSubida(nome, ex, t0); }
@@ -39,9 +47,8 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             }
             // Projeto Maven: Iniciar verifica a validade do último build e só executa Maven quando necessário.
             // O fluxo é assíncrono para a interface continuar responsiva durante o package.
-            if (!p.EhWar && p.PrepararAoIniciar && !semCompilar && p.Artefatos.Count > 0)
+            if (vaiPrepararMaven)
             {
-                Maven.Validar(p);
                 segundoPlano = true;
                 var inicio = Agora.Ms;
                 _ = Task.Run(async () =>
@@ -61,6 +68,7 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
                         }
                         else r.Log(nome, "[pit] fontes e artefatos sem alterações; pulando Maven");
                         Runner.ChecarCancelado(res, "subida cancelada");
+                        await ChecarLivre(p, debug).ConfigureAwait(false);
                         r.Log(nome, "[pit] preparação concluída em " + Agora.Duracao(Agora.Ms - inicio));
                         Subir(r, nome, p, debug, res);
                     }
@@ -75,14 +83,20 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
     }
 
     /// <summary>
-    /// No terminal: valida a URL de prontidão, faz o build se pedido, checa as portas, extrai o war que falta e prepara a
-    /// base como a tela, e sobe o catalina em primeiro plano. Avisa quando fica pronto; Ctrl+C só espera o Tomcat sair.
+    /// No terminal: valida URL de prontidão, portas e pré-requisitos antes do build, executa o build se pedido,
+    /// recheca as portas, extrai o war que falta, prepara a base e sobe o catalina. Ctrl+C só espera o Tomcat sair.
     /// </summary>
     public override async Task<int> IniciarNoConsole(Runner r, string nome, Perfil p, OpcoesConsole o, CancellationToken parar)
     {
         var prontidao = Tomcat.ValidarProntoUrl(p);
-        if (o.Build) await r.Build(nome, console: true).ConfigureAwait(false);
-        await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: HTTP, shutdown, debug, JMX, AJP
+        await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: HTTP, shutdown, debug, JMX, AJP (antes do build)
+        if (p.EhWar) ValidarWar(p);
+        Tomcat.ValidarPreRequisitos(p, exigirDocBase: !o.Build && !p.EhWar);
+        if (o.Build)
+        {
+            await r.Build(nome, console: true).ConfigureAwait(false);
+            await ChecarLivre(p, o.Debug).ConfigureAwait(false);
+        }
         if (p.EhWar) PrepararWar(r, nome, p, false, null);     // war ainda não extraído
         foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
         if (o.Desacoplar)
@@ -90,10 +104,12 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
             var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
             PidArquivo.Gravar(p, proc);
+            r.EmitirAvisoMuitosPerfis(nome);
             return ConcluirDesacoplado(p, proc, arquivoLog);
         }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);
+        r.EmitirAvisoMuitosPerfis(nome);
         using var cancelamento = CancellationTokenSource.CreateLinkedTokenSource(parar);
         var pronto = prontidao == null ? null : Tomcat.AguardarPronto(child, prontidao, cancelamento.Token);
         if (pronto == null) return await AguardarSaida(child).ConfigureAwait(false);

@@ -205,6 +205,7 @@ O arquivo global aceita, entre outras:
 | `BASES_DIR` | CATALINA_BASE dos perfis Tomcat |
 | `PACOTES_DIR` | pasta padrão de releases |
 | `STOP_TIMEOUT_SEG` | espera da parada graciosa de todos os tipos de perfil, inclusive comando, antes de forçar |
+| `AVISO_PERFIS_NO_AR` | aviso opcional não bloqueante ao subir quando já houver N ou mais perfis no ar (vazio = desligado) |
 | `RUNNER_ABRIR_NAVEGADOR` | abrir navegador ao executar `pit ui` |
 
 O arquivo `.env` real é local e ignorado pelo Git. O repositório contém apenas `.env.exemplo`.
