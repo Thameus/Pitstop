@@ -3519,6 +3519,220 @@ try
         }
     }
 
+    // #61: campo opcional aposPronto por perfil (sucesso 1x/subida, nova subida, falha sem derrubar, parada antes/durante, timeout, validação e CLI --detach)
+    {
+        var fx61 = Path.Combine(raiz, "apos-pronto-61");
+        Directory.CreateDirectory(fx61);
+        var marcadorOk61 = Path.Combine(fx61, "marcador-ok.txt");
+        var marcadorNao61 = Path.Combine(fx61, "marcador-nao.txt");
+
+        var cmdLongo61 = So.Windows ? "ping 127.0.0.1 -t >nul" : "sleep 60";
+        var cmdDuploPronto61 = "echo PRONTO_61\necho PRONTO_61\n" + cmdLongo61;
+        var hookOk61 = So.Windows
+            ? $"cmd /d /c \"echo ok-%PIT_PERFIL%>>\"{marcadorOk61}\" && echo saida-%PIT_PERFIL%\""
+            : $"printf 'ok-%s\\n' \"$PIT_PERFIL\" >> '{marcadorOk61}' && echo \"saida-$PIT_PERFIL\"";
+        var hookFalha61 = So.Windows ? "cmd /d /c exit 7" : "exit 7";
+        var hookNao61 = So.Windows
+            ? $"cmd /d /c \"echo nao>>\"{marcadorNao61}\"\""
+            : $"echo nao >> '{marcadorNao61}'";
+        var hookLento61 = So.Windows ? "ping 127.0.0.1 -n 30 >nul" : "sleep 30";
+
+        File.WriteAllText(Config.Arquivo, new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["ap61-sem"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdLongo61,
+                    ["shell"] = "auto",
+                    ["pasta"] = fx61,
+                },
+                ["ap61-ok"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdDuploPronto61,
+                    ["shell"] = "auto",
+                    ["pasta"] = fx61,
+                    ["prontoLog"] = "PRONTO_61",
+                    ["aposPronto"] = hookOk61,
+                },
+                ["ap61-falha"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdLongo61,
+                    ["shell"] = "auto",
+                    ["pasta"] = fx61,
+                    ["aposPronto"] = hookFalha61,
+                },
+                ["ap61-antes"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdLongo61,
+                    ["shell"] = "auto",
+                    ["pasta"] = fx61,
+                    ["prontoLog"] = "NUNCA_CASA_61",
+                    ["aposPronto"] = hookNao61,
+                },
+                ["ap61-cancel"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = cmdLongo61,
+                    ["shell"] = "auto",
+                    ["pasta"] = fx61,
+                    ["aposPronto"] = hookLento61,
+                },
+            },
+        }.ToJsonString());
+
+        var pidsEncerrados61 = new List<int>();
+        var runner61 = new Runner(
+            encerrar: (pid, forcar) => { lock (pidsEncerrados61) pidsEncerrados61.Add(pid); So.Encerrar(pid, forcar); },
+            stopTimeoutSeg: 2);
+        var logs61 = new Dictionary<string, List<string>>();
+        void GravarLote61(string perfil, List<string> lote)
+        {
+            lock (logs61)
+            {
+                if (!logs61.TryGetValue(perfil, out var lista)) { lista = []; logs61[perfil] = lista; }
+                lista.AddRange(lote);
+            }
+        }
+        bool TemLog61(string perfil, string trecho)
+        {
+            lock (logs61) return logs61.TryGetValue(perfil, out var l) && l.Any(x => x.Contains(trecho, StringComparison.Ordinal));
+        }
+        foreach (var n61 in new[] { "ap61-sem", "ap61-ok", "ap61-falha", "ap61-antes", "ap61-cancel" })
+        {
+            var nomeCap61 = n61;
+            runner61.Logs.Assinar(nomeCap61, lote => GravarLote61(nomeCap61, lote));
+        }
+
+        var pidsTimeout61 = new List<int>();
+        var runnerTimeout61 = new Runner(
+            encerrar: (pid, forcar) => { lock (pidsTimeout61) pidsTimeout61.Add(pid); So.Encerrar(pid, forcar); },
+            stopTimeoutSeg: 2,
+            timeoutAposPronto: TimeSpan.FromSeconds(1));
+        var logsTimeout61 = new List<string>();
+        runnerTimeout61.Logs.Assinar("ap61-cancel", lote => { lock (logsTimeout61) logsTimeout61.AddRange(lote); });
+
+        try
+        {
+            // 1) Perfil sem aposPronto: comportamento inalterado
+            await runner61.Iniciar("ap61-sem", debug: false);
+            await EsperarAsync(async () => (await runner61.Status()).First(s => s.Nome == "ap61-sem").Execucao?.Pronto != null, 10000);
+            await Task.Delay(300);
+            Checar(!TemLog61("ap61-sem", "[pit] aposPronto"), "#61 perfil sem aposPronto não deve disparar gancho");
+            await runner61.Parar("ap61-sem");
+            await EsperarAsync(() => Task.FromResult(!runner61.EmExecucao().Contains("ap61-sem")), 10000);
+
+            // 2) Execução com sucesso 1x por subida (mesmo com duas linhas casando prontoLog) + saída e PIT_PERFIL no log
+            await runner61.Iniciar("ap61-ok", debug: false);
+            await EsperarAsync(() => Task.FromResult(TemLog61("ap61-ok", "[pit] aposPronto concluído")), 15000);
+            await Task.Delay(300);
+            Checar(TemLog61("ap61-ok", "[pit] aposPronto | saida-ap61-ok"), "#61 saída do aposPronto e PIT_PERFIL devem aparecer no log");
+            Checar(File.Exists(marcadorOk61) && File.ReadAllLines(marcadorOk61).Length == 1,
+                "#61 aposPronto deve executar exatamente 1 vez na mesma subida");
+
+            // 3) Nova subida (parar e iniciar de novo) executa novamente 1x
+            await runner61.Parar("ap61-ok");
+            await EsperarAsync(() => Task.FromResult(!runner61.EmExecucao().Contains("ap61-ok")), 10000);
+            await runner61.Iniciar("ap61-ok", debug: false);
+            await EsperarAsync(() => Task.FromResult(File.Exists(marcadorOk61) && File.ReadAllLines(marcadorOk61).Length == 2), 15000);
+            Checar(File.ReadAllLines(marcadorOk61).Length == 2, "#61 nova subida deve executar aposPronto novamente");
+            await runner61.Parar("ap61-ok");
+            await EsperarAsync(() => Task.FromResult(!runner61.EmExecucao().Contains("ap61-ok")), 10000);
+
+            // 4) Falha no comando aposPronto registra erro no log sem derrubar o serviço
+            await runner61.Iniciar("ap61-falha", debug: false);
+            await EsperarAsync(() => Task.FromResult(TemLog61("ap61-falha", "[pit] ERRO aposPronto falhou (código 7)")), 15000);
+            var stFalha61 = (await runner61.Status()).First(s => s.Nome == "ap61-falha");
+            Checar(stFalha61.EmUso && stFalha61.Execucao?.Pronto != null && !stFalha61.Execucao.Falha && stFalha61.Execucao.LinhaFalha == null,
+                "#61 falha no aposPronto não pode derrubar o perfil nem marcar LinhaFalha");
+            await runner61.Parar("ap61-falha");
+            await EsperarAsync(() => Task.FromResult(!runner61.EmExecucao().Contains("ap61-falha")), 10000);
+
+            // 5) Parada antes de ficar pronto não dispara aposPronto
+            await runner61.Iniciar("ap61-antes", debug: false);
+            await EsperarAsync(() => Task.FromResult(runner61.EmExecucao().Contains("ap61-antes")), 10000);
+            await Task.Delay(300);
+            await runner61.Parar("ap61-antes");
+            await EsperarAsync(() => Task.FromResult(!runner61.EmExecucao().Contains("ap61-antes")), 10000);
+            Checar(!File.Exists(marcadorNao61) && !TemLog61("ap61-antes", "[pit] aposPronto:"),
+                "#61 parar antes de ficar pronto não deve disparar aposPronto");
+
+            // 6) Cancelamento durante aposPronto longo encerra o gancho sem órfão
+            lock (pidsEncerrados61) pidsEncerrados61.Clear();
+            await runner61.Iniciar("ap61-cancel", debug: false);
+            await EsperarAsync(() => Task.FromResult(TemLog61("ap61-cancel", "[pit] aposPronto:")), 15000);
+            await Task.Delay(300);
+            await runner61.Parar("ap61-cancel");
+            await EsperarAsync(() => Task.FromResult(TemLog61("ap61-cancel", "[pit] aposPronto cancelado") && !runner61.EmExecucao().Contains("ap61-cancel")), 15000);
+            int[] encerrados61;
+            lock (pidsEncerrados61) encerrados61 = pidsEncerrados61.Distinct().ToArray();
+            Checar(encerrados61.Length >= 2, $"#61 parada durante aposPronto deve encerrar tanto o gancho quanto o perfil (pids: {string.Join(',', encerrados61)})");
+            await EsperarAsync(() => Task.FromResult(encerrados61.All(pid => !So.ProcessoVivo(pid))), 15000);
+            Checar(encerrados61.All(pid => !So.ProcessoVivo(pid)), "#61 nenhum processo do perfil ou de aposPronto pode continuar vivo após parada");
+
+            // 7) Timeout do aposPronto (1s) encerra o gancho e mantém perfil no ar
+            await runnerTimeout61.Iniciar("ap61-cancel", debug: false);
+            await EsperarAsync(() =>
+            {
+                lock (logsTimeout61) return Task.FromResult(logsTimeout61.Any(l => l.Contains("[pit] ERRO aposPronto excedeu o tempo limite (1s)", StringComparison.Ordinal)));
+            }, 15000);
+            int[] encerradosTimeout61;
+            lock (pidsTimeout61) encerradosTimeout61 = pidsTimeout61.Distinct().ToArray();
+            Checar(encerradosTimeout61.Length >= 1, "#61 timeout de aposPronto deve chamar encerrarProcesso no gancho");
+            await EsperarAsync(() => Task.FromResult(encerradosTimeout61.All(pid => !So.ProcessoVivo(pid))), 15000);
+            Checar(encerradosTimeout61.All(pid => !So.ProcessoVivo(pid)), "#61 processo de aposPronto deve morrer após timeout");
+            var stVivo61 = (await runnerTimeout61.Status()).First(s => s.Nome == "ap61-cancel");
+            Checar(stVivo61.EmUso && stVivo61.Execucao?.Pronto != null, "#61 timeout de aposPronto não pode derrubar o perfil principal");
+            await runnerTimeout61.Parar("ap61-cancel");
+            await EsperarAsync(() => Task.FromResult(!runnerTimeout61.EmExecucao().Contains("ap61-cancel")), 10000);
+
+            // 8) Validação de linha única, preservação em Duplicar e Mesclar (MCP)
+            var recusouMultilinha61 = false;
+            try
+            {
+                OperacoesPerfil.Validar(new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = "echo oi",
+                    ["aposPronto"] = "echo a\necho b",
+                });
+            }
+            catch (ErroRunner) { recusouMultilinha61 = true; }
+            Checar(recusouMultilinha61, "#61 OperacoesPerfil.Validar deve recusar aposPronto com quebra de linha");
+
+            var recusouMesclar61 = false;
+            try
+            {
+                OperacoesPerfil.Mesclar("ap61-sem", new System.Text.Json.Nodes.JsonObject { ["aposPronto"] = "echo a\recho b" });
+            }
+            catch (ErroRunner) { recusouMesclar61 = true; }
+            Checar(recusouMesclar61, "#61 Config.Gravar/Mesclar deve recusar aposPronto multilinha");
+
+            OperacoesPerfil.Mesclar("ap61-sem", new System.Text.Json.Nodes.JsonObject { ["aposPronto"] = "echo mesclado" });
+            Checar(Config.LerPerfil(Config.Ler(), "ap61-sem").AposPronto == "echo mesclado", "#61 Mesclar deve persistir aposPronto");
+            OperacoesPerfil.Duplicar("ap61-sem", "ap61-copia", Config.Versao());
+            Checar(Config.LerPerfil(Config.Ler(), "ap61-copia").AposPronto == "echo mesclado", "#61 Duplicar deve preservar aposPronto");
+
+            // 9) CLI pit up --detach com aposPronto emite aviso explícito sem bloquear a subida
+            var cliDet61 = await ExecutarCli("up", "ap61-ok", "--detach");
+            Checar(cliDet61.Codigo == 0 && cliDet61.Stdout.Contains("[pit] AVISO aposPronto não é executado em --detach", StringComparison.Ordinal),
+                $"#61 pit up --detach deve avisar sobre aposPronto sem falhar: code={cliDet61.Codigo} out='{cliDet61.Stdout}' err='{cliDet61.Stderr}'");
+            var cliDown61 = await ExecutarCli("down", "ap61-ok");
+            Checar(cliDown61.Codigo == 0, $"#61 pit down ap61-ok após --detach falhou: code={cliDown61.Codigo} err='{cliDown61.Stderr}'");
+
+            Console.WriteLine("OK #61 aposPronto por perfil (sucesso 1x/subida, nova subida, falha sem derrubar, cancelamento, timeout, validação e CLI --detach)");
+        }
+        finally
+        {
+            await runner61.PararTodos(new[] { "ap61-sem", "ap61-ok", "ap61-falha", "ap61-antes", "ap61-cancel" });
+            await runnerTimeout61.PararTodos(new[] { "ap61-cancel" });
+        }
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally

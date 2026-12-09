@@ -37,10 +37,12 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
             var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
             var proc = LancarDesacoplado(r, nome, p, arquivoLog);
             r.EmitirAvisoMuitosPerfis(nome);
+            AvisarAposProntoNoConsole(p, desacoplar: true);
             return ConcluirDesacoplado(p, proc, arquivoLog);
         }
         var child = Lancar(r, nome, p, true);
         r.EmitirAvisoMuitosPerfis(nome);
+        AvisarAposProntoNoConsole(p, desacoplar: false);
         return await AguardarSaida(child).ConfigureAwait(false);
     }
 

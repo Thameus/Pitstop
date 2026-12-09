@@ -411,6 +411,7 @@ body.semPerfis .corpo{display:none}
            <label class="campo">URL do perfil<input class="inp" id="url"></label>
            <label class="campo">Auto-parar após ficar pronto (segundos)<input class="inp num" id="autoPararAposSeg" type="number" min="1" placeholder="vazio = desativado"></label>
         <label class="campo">Argumentos da JVM (CATALINA_OPTS, salvos neste perfil)<input class="inp" id="vmArgs" placeholder="-Xmx1g -Dvalidar-xxxxx=true"></label>
+        <label class="campo">Comando após ficar pronto (opcional)<input class="inp" id="aposPronto" placeholder="vazio = desativado (ex.: echo pronto)"></label>
         <details><summary>Verificação de prontidão</summary>
           <label class="campo" style="margin-top:12px">URL de prontidão (opcional; HTTP localhost na mesma porta)<input class="inp" id="prontoUrl" placeholder="http://localhost:8080/app/health"></label>
           <label class="campo">Falha quando o log contiver (texto literal)<input class="inp" id="falhaLog"></label>
@@ -442,6 +443,7 @@ body.semPerfis .corpo{display:none}
         <label class="campo">Pronto quando o log tiver (regex; vazio = 3 s depois de subir)<input class="inp" id="j_prontoLog"></label>
          <label class="campo">Falha quando o log contiver (texto literal)<input class="inp" id="j_falhaLog"></label>
          <label class="campo">Auto-parar após ficar pronto (segundos)<input class="inp num" id="j_autoPararAposSeg" type="number" min="1" placeholder="vazio = desativado"></label>
+         <label class="campo">Comando após ficar pronto (opcional)<input class="inp" id="j_aposPronto" placeholder="vazio = desativado (ex.: echo pronto)"></label>
         <label class="chk"><input type="checkbox" id="j_compilarAntes">Compilar antes de subir (só os módulos com fonte mais novo que as classes)</label>
       </div>
     </section>
@@ -471,6 +473,7 @@ body.semPerfis .corpo{display:none}
         <label class="campo">Pronto quando o log tiver (regex; vazio = 3 s depois de subir)<input class="inp" id="z_prontoLog"></label>
          <label class="campo">Falha quando o log contiver (texto literal)<input class="inp" id="z_falhaLog"></label>
          <label class="campo">Auto-parar após ficar pronto (segundos)<input class="inp num" id="z_autoPararAposSeg" type="number" min="1" placeholder="vazio = desativado"></label>
+         <label class="campo">Comando após ficar pronto (opcional)<input class="inp" id="z_aposPronto" placeholder="vazio = desativado (ex.: echo pronto)"></label>
       </div>
     </section>
 
@@ -494,6 +497,7 @@ body.semPerfis .corpo{display:none}
         <label class="campo">Pronto quando o log tiver (regex)<input class="inp" id="n_prontoLog" placeholder="vazio = Compiled successfully (Angular/webpack), ready in (Vite)"></label>
          <label class="campo">Falha quando o log contiver (texto literal)<input class="inp" id="n_falhaLog"></label>
          <label class="campo">Auto-parar após ficar pronto (segundos)<input class="inp num" id="n_autoPararAposSeg" type="number" min="1" placeholder="vazio = desativado"></label>
+         <label class="campo">Comando após ficar pronto (opcional)<input class="inp" id="n_aposPronto" placeholder="vazio = desativado (ex.: echo pronto)"></label>
       </div>
       <div class="bloco">
         <h2>Node e build</h2>
@@ -524,6 +528,7 @@ body.semPerfis .corpo{display:none}
            <label class="campo">Tempo limite (segundos)<input class="inp num" id="c_timeoutExecucaoSeg" type="number" min="1" placeholder="vazio = sem limite"></label>
            <label class="campo">Auto-parar após ficar pronto (segundos)<input class="inp num" id="c_autoPararAposSeg" type="number" min="1" placeholder="vazio = desativado"></label>
         </div>
+        <label class="campo">Comando após ficar pronto (opcional)<input class="inp" id="c_aposPronto" placeholder="vazio = desativado (ex.: echo pronto)"></label>
         <label class="campo">Variáveis de ambiente extras<textarea class="inp" id="c_env" rows="4" placeholder="CHAVE=valor; uma por linha ou separadas por ;"></textarea></label>
         <label class="chk"><input type="checkbox" id="c_abrirNavegadorPronto">Abrir a URL quando o processo ficar pronto</label>
         <label class="chk"><input type="checkbox" id="c_autoIniciar">Iniciar automaticamente quando o Pitstop abrir</label>
@@ -766,11 +771,11 @@ async function descobrir() {
   $('#projInfo').textContent = '· ' + descobertos.filter(p => p.artefatos.length).length + ' com war';
 }
 
-const campos = ['tomcatHome', 'javaHome', 'mavenHome', 'porta', 'portaDebug', 'portaJmx', 'portaShutdown', 'portaAjp', 'url', 'prontoUrl', 'falhaLog', 'vmArgs', 'confOrigem', 'projetosDir', 'autoPararAposSeg'];
-const camposJava = ['mainClass', 'modulo', 'trabalho', 'javaHome', 'javaHomeBuild', 'mavenHome', 'vmArgs', 'args', 'portaDebug', 'pathExtra', 'prontoLog', 'falhaLog', 'autoPararAposSeg'];
-const camposNpm = ['pasta', 'script', 'args', 'porta', 'url', 'prontoLog', 'falhaLog', 'nodeHome', 'build', 'env', 'autoPararAposSeg'];
-const camposZip = ['pacote', 'jar', 'trabalho', 'conf', 'confDestino', 'javaHome', 'vmArgs', 'args', 'portaDebug', 'pathExtra', 'prontoLog', 'falhaLog', 'autoPararAposSeg'];
-const camposComando = ['comando', 'pasta', 'shell', 'shellPersonalizado', 'envArquivo', 'porta', 'url', 'prontoLog', 'falhaLog', 'timeoutExecucaoSeg', 'autoPararAposSeg', 'env'];
+const campos = ['tomcatHome', 'javaHome', 'mavenHome', 'porta', 'portaDebug', 'portaJmx', 'portaShutdown', 'portaAjp', 'url', 'prontoUrl', 'falhaLog', 'vmArgs', 'confOrigem', 'projetosDir', 'autoPararAposSeg', 'aposPronto'];
+const camposJava = ['mainClass', 'modulo', 'trabalho', 'javaHome', 'javaHomeBuild', 'mavenHome', 'vmArgs', 'args', 'portaDebug', 'pathExtra', 'prontoLog', 'falhaLog', 'autoPararAposSeg', 'aposPronto'];
+const camposNpm = ['pasta', 'script', 'args', 'porta', 'url', 'prontoLog', 'falhaLog', 'nodeHome', 'build', 'env', 'autoPararAposSeg', 'aposPronto'];
+const camposZip = ['pacote', 'jar', 'trabalho', 'conf', 'confDestino', 'javaHome', 'vmArgs', 'args', 'portaDebug', 'pathExtra', 'prontoLog', 'falhaLog', 'autoPararAposSeg', 'aposPronto'];
+const camposComando = ['comando', 'pasta', 'shell', 'shellPersonalizado', 'envArquivo', 'porta', 'url', 'prontoLog', 'falhaLog', 'timeoutExecucaoSeg', 'autoPararAposSeg', 'aposPronto', 'env'];
 // perfil "war": Servidor igual ao Tomcat, sem a pasta de projetos (os wars vêm prontos)
 const camposWar = campos.filter(c => c !== 'projetosDir');
 // Registro único de tipos de perfil, vindo do Core (GET /api/tipos): nomes, abas, ações aceitas e padrões (portas, script)

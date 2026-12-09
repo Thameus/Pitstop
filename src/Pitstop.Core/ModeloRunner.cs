@@ -42,13 +42,21 @@ public sealed class Execucao
     public ObservadorSync? SyncWatcher { get; set; }
     public Uri? ProntidaoHttp { get; init; }
     public int SondaIniciada;
+    public string AposPronto { get; init; } = "";
+    public string AposProntoPasta { get; init; } = "";
+    public IReadOnlyDictionary<string, string>? AposProntoEnv { get; init; }
+    public Process? ProcessoAposPronto { get; set; }
+    public CancellationTokenSource? CancelamentoAposPronto { get; set; }
 
-    /// <summary>Execução com o que todo tipo copia do perfil (falhaLog, auto-parada); o resto são as particularidades do tipo.</summary>
+    /// <summary>Execução com o que todo tipo copia do perfil (falhaLog, auto-parada, aposPronto); o resto são as particularidades do tipo.</summary>
     internal static Execucao Nova(Process child, TipoExecucao tipo, Perfil p, Regex? prontoRe, bool debug = false,
-        bool saidaZeroNormal = false, Uri? prontidaoHttp = null) => new()
+        bool saidaZeroNormal = false, Uri? prontidaoHttp = null, string? pastaAposPronto = null) => new()
     {
         Child = child, Tipo = tipo, Debug = debug, SaidaZeroNormal = saidaZeroNormal, ProntoRe = prontoRe,
         FalhaLog = p.FalhaLog, AutoPararAposSeg = p.AutoPararAposSeg, ProntidaoHttp = prontidaoHttp,
+        AposPronto = p.AposPronto,
+        AposProntoPasta = Pitstop.AposPronto.PastaDe(p, pastaAposPronto),
+        AposProntoEnv = p.AposPronto != "" ? Pitstop.AposPronto.AmbienteDe(p) : null,
     };
 }
 

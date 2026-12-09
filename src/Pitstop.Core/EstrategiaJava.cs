@@ -81,6 +81,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
             else child = Lancar(r, nome, p, jar, o.Debug, true);
         }
         r.EmitirAvisoMuitosPerfis(nome);
+        AvisarAposProntoNoConsole(p, desacoplar: o.Desacoplar);
         return desacoplado != null
             ? ConcluirDesacoplado(p, desacoplado, arquivoLog)
             : await AguardarSaida(child!).ConfigureAwait(false);
@@ -118,7 +119,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         PidArquivo.Gravar(p, child);
         if (!console)
             _ = r.Acoplar(nome, Execucao.Nova(child, debug ? TipoExecucao.Debug : TipoExecucao.Java, p, ProntoRegex(p),
-                debug: debug, saidaZeroNormal: true));
+                debug: debug, saidaZeroNormal: true, pastaAposPronto: trabalho));
         return child;
     }
 

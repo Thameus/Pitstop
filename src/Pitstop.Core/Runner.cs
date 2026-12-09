@@ -26,17 +26,20 @@ public sealed class Runner
     readonly CancellationTokenSource autoParadaCancelamento = new();
     readonly Action<int, bool> encerrarProcesso;
     readonly int? stopTimeoutSeg;
+    readonly TimeSpan? timeoutAposPronto;
     Task? autoParadaMonitor;
     bool saindo;
     string? ultimoAvisoLimiteInvalido;
 
-    public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null)
+    public Runner(Action<int, bool>? encerrar = null, int? stopTimeoutSeg = null, TimeSpan? timeoutAposPronto = null)
     {
         encerrarProcesso = encerrar ?? So.Encerrar;
         this.stopTimeoutSeg = stopTimeoutSeg;
+        this.timeoutAposPronto = timeoutAposPronto;
     }
 
     internal int TimeoutParadaSeg => stopTimeoutSeg ?? Config.StopTimeout;
+    internal TimeSpan? TimeoutAposPronto => timeoutAposPronto;
 
     /// <summary>Mata (ou pede para sair, com <c>forcar</c> falso) a árvore do processo; nos testes é injetado.</summary>
     internal void EncerrarProcesso(int pid, bool forcar) => encerrarProcesso(pid, forcar);
@@ -68,6 +71,7 @@ public sealed class Runner
     internal void MarcarPronto(string nome, Execucao reg)
     {
         string? abrir = null;
+        CancellationTokenSource? ctsAposPronto = null;
         lock (trava)
         {
             if (estado.GetValueOrDefault(nome) != reg || reg.Pronto != null) return;
@@ -78,8 +82,76 @@ public sealed class Runner
                 GarantirMonitorAutoParada();
             }
             abrir = reg.AbrirUrlAoPronto;
+            if (!reg.Parando && reg.LinhaFalha == null && !saindo && reg.AposPronto != "")
+            {
+                ctsAposPronto = new CancellationTokenSource();
+                reg.CancelamentoAposPronto = ctsAposPronto;
+            }
         }
         if (abrir != null) Proc.AbrirUrl(abrir);
+        if (ctsAposPronto != null) _ = Task.Run(() => ExecutarAposPronto(nome, reg, ctsAposPronto));
+    }
+
+    async Task ExecutarAposPronto(string nome, Execucao reg, CancellationTokenSource cts)
+    {
+        try
+        {
+            await AposPronto.Executar(
+                reg.AposPronto,
+                reg.AposProntoPasta,
+                reg.AposProntoEnv,
+                linha => Log(nome, linha),
+                encerrarProcesso,
+                proc =>
+                {
+                    lock (trava)
+                    {
+                        if (proc == null)
+                        {
+                            reg.ProcessoAposPronto = null;
+                            return true;
+                        }
+                        if (reg.Parando || estado.GetValueOrDefault(nome) != reg || saindo || cts.IsCancellationRequested)
+                            return false;
+                        reg.ProcessoAposPronto = proc;
+                        return true;
+                    }
+                },
+                cts.Token,
+                timeoutAposPronto).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (trava)
+            {
+                if (reg.CancelamentoAposPronto == cts) reg.CancelamentoAposPronto = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    internal void CancelarAposPronto(Execucao reg)
+    {
+        CancellationTokenSource? cts;
+        Process? proc;
+        lock (trava)
+        {
+            cts = reg.CancelamentoAposPronto;
+            proc = reg.ProcessoAposPronto;
+        }
+        if (cts != null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        if (proc != null)
+        {
+            try
+            {
+                if (!proc.HasExited) encerrarProcesso(proc.Id, true);
+            }
+            catch (Exception ex) when (So.FalhaDeProcesso(ex) || ex is ObjectDisposedException) { }
+        }
     }
 
     /// <summary>Um único monitor para todos os prazos; nunca observa porta, log ou processo externo.</summary>
@@ -360,6 +432,7 @@ public sealed class Runner
                 if (reg.FechaArquivoLog && arquivosLogComando.Remove(nome, out var arq)) arquivo = arq;
             }
             reg.SyncWatcher?.Dispose();
+            CancelarAposPronto(reg);
             arquivo?.Dispose();
             if (reg.ScriptTemporario != null) ComandoApp.ApagarScript(reg.ScriptTemporario);
             return code;
@@ -432,6 +505,7 @@ public sealed class Runner
     public Task Parar(string nome)
     {
         var cancelouReinicio = false;
+        Execucao? execParando = null;
         lock (trava)
         {
             if (reinicios.GetValueOrDefault(nome) is { } ri)
@@ -444,8 +518,10 @@ public sealed class Runner
             {
                 exec.Parando = true;
                 exec.MotivoParada = "usuario";
+                execParando = exec;
             }
         }
+        if (execParando != null) CancelarAposPronto(execParando);
         if (cancelouReinicio) Log(nome, "[pit] reinício cancelado: fica parado");
         return PararAgora(nome);
     }
@@ -479,7 +555,11 @@ public sealed class Runner
         }
         var plano = p.Info.Estrategia.PlanoParada(this, nome, p, e);
         if (!await plano.Preparar().ConfigureAwait(false)) return;
-        if (e != null) lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; }
+        if (e != null)
+        {
+            lock (trava) { e.Parando = true; e.MotivoParada ??= "usuario"; }
+            CancelarAposPronto(e);
+        }
         Log(nome, plano.MensagemParando);
         await Encerrar(plano).ConfigureAwait(false);
         await plano.Finalizar().ConfigureAwait(false);
@@ -1106,6 +1186,10 @@ public sealed class Runner
             todos = estado.Values.ToArray();
             foreach (var r in reservas.Values.Concat(reinicios.Values)) r.Cancelado = true;   // o próximo passo de build/subida não começa
         }
-        foreach (var e in todos) encerrarProcesso(e.Child.Id, true);
+        foreach (var e in todos)
+        {
+            CancelarAposPronto(e);
+            encerrarProcesso(e.Child.Id, true);
+        }
     }
 }
