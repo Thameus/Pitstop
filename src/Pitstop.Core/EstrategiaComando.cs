@@ -32,10 +32,12 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         if (o.Desacoplar)
         {
             var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
+            r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true);
             return ConcluirDesacoplado(p, proc, arquivoLog, scriptDesacoplado);
         }
         var child = LancarConsole(p, out var script);
+        r.EmitirAvisoMuitosPerfis(nome);
         AvisarAposProntoNoConsole(p, desacoplar: false);
         try { return await AguardarSaida(child).ConfigureAwait(false); }
         finally { ComandoApp.ApagarScript(script); }

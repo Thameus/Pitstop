@@ -65,7 +65,7 @@ public static class NodeApp
         }
     }
 
-    public static void Validar(Perfil p)
+    public static void Validar(Perfil p, bool exigirNodeModules = true)
     {
         if (p.Pasta == "" || !File.Exists(Path.Combine(p.Pasta, "package.json")))
             throw new ErroRunner("perfil " + p.Nome + ": pasta sem package.json: " + p.Pasta);
@@ -74,7 +74,7 @@ public static class NodeApp
             throw new ErroRunner("perfil " + p.Nome + ": script \"" + p.Script + "\" não existe no package.json");
         if (BinNode(p) is { } b && !File.Exists(Path.Combine(b, So.Exe("node"))))
             throw new ErroRunner("perfil " + p.Nome + ": " + So.Exe("node") + " não encontrado em " + p.NodeHome);
-        if (!Directory.Exists(Path.Combine(p.Pasta, "node_modules")))
+        if (exigirNodeModules && !Directory.Exists(Path.Combine(p.Pasta, "node_modules")))
             throw new ErroRunner("perfil " + p.Nome + ": sem node_modules em " + p.Pasta + " — rode \"npm install\" (ou ponha no comando de Build)");
     }
 

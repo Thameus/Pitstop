@@ -200,18 +200,40 @@ sealed partial class Janela
             : "Build dos artefatos ativos");
 
         var u = st?.Ultimo is { Tipo: TipoExecucao.Build } ub ? ub : null;
-        var ultimo = u == null ? "—" : u.Ok ? "ok · " + Dur(u.Duracao) : u.Cancelado == true ? "cancelado" : "falhou";
+        var serv = st?.Servido;
+        var falhaRecente = u is { Ok: false } && (serv == null || u.Fim >= serv.Em);
+        string ultimo, ultimoDica;
+        if (falhaRecente)
+        {
+            ultimo = u!.Cancelado == true ? "cancelado" : "falhou";
+            ultimoDica = u.Erro ?? ultimo;
+        }
+        else if (serv != null)
+        {
+            ultimo = ResumoStatus.ServidoTexto(serv);
+            ultimoDica = ResumoStatus.ServidoDetalhe(serv);
+        }
+        else if (u != null)
+        {
+            ultimo = "ok · " + Dur(u.Duracao);
+            ultimoDica = ultimo;
+        }
+        else
+        {
+            ultimo = "—";
+            ultimoDica = "—";
+        }
         string Num(string k, int padrao) => (JsonAux.Num(p, k) ?? padrao).ToString();
         var porta = info.PortaOu(JsonAux.Num(p, "porta"));
         var java = JsonAux.Txt(p, "javaHome") is { } jh ? Base(jh) : JsonAux.Txt(cfg, "javaHome") is { } jg ? Base(jg) : "JAVA_HOME";
-        (string, string)[] linhas = tipo switch
+        (string Rotulo, string Valor, string? Dica)[] linhas = tipo switch
         {
-            TipoPerfil.Java => [("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Java", java), ("Módulo", Base(JsonAux.Txt(p, "modulo")) is { Length: > 0 } m ? m : "—"), ("Última compilação", ultimo)],
-            TipoPerfil.Zip => [("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Java", java), ("Versão", VersaoDe(pacote) is { Length: > 0 } vz ? vz : "—"), ("Última extração", ultimo)],
-            TipoPerfil.War => [("HTTP", porta.ToString()), ("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Versão", VersoesWar(p)), ("Última extração", ultimo)],
-            TipoPerfil.Npm => [("HTTP", porta.ToString()), ("Script", JsonAux.Txt(p, "script") ?? info.Script!), ("Node", JsonAux.Txt(p, "nodeHome") is { } nh ? Base(nh) : "PATH"), ("Último build", ultimo)],
-            TipoPerfil.Comando => [("Pasta", Base(st?.Pasta) is { Length: > 0 } pcwd ? pcwd : "HOME"), ("Shell", JsonAux.Txt(p, "shell") ?? "auto"), ("Porta", JsonAux.Num(p, "porta")?.ToString() ?? "—"), ("Última execução", UltimoComando(st?.Ultimo))],
-            _ => [("HTTP", porta.ToString()), ("Shutdown", info.ShutdownOu(JsonAux.Num(p, "portaShutdown"), porta).ToString()), ("Debug", Num("portaDebug", info.PortaDebugOu(null))), ("Último build", ultimo)],
+            TipoPerfil.Java => [("Debug", Num("portaDebug", info.PortaDebugOu(null)), null), ("Java", java, null), ("Módulo", Base(JsonAux.Txt(p, "modulo")) is { Length: > 0 } m ? m : "—", null), ("Última compilação", ultimo, ultimoDica)],
+            TipoPerfil.Zip => [("Debug", Num("portaDebug", info.PortaDebugOu(null)), null), ("Java", java, null), ("Versão", VersaoDe(pacote) is { Length: > 0 } vz ? vz : "—", null), ("Última extração", ultimo, ultimoDica)],
+            TipoPerfil.War => [("HTTP", porta.ToString(), null), ("Debug", Num("portaDebug", info.PortaDebugOu(null)), null), ("Versão", VersoesWar(p), null), ("Última extração", ultimo, ultimoDica)],
+            TipoPerfil.Npm => [("HTTP", porta.ToString(), null), ("Script", JsonAux.Txt(p, "script") ?? info.Script!, null), ("Node", JsonAux.Txt(p, "nodeHome") is { } nh ? Base(nh) : "PATH", null), ("Último build", ultimo, ultimoDica)],
+            TipoPerfil.Comando => [("Pasta", Base(st?.Pasta) is { Length: > 0 } pcwd ? pcwd : "HOME", null), ("Shell", JsonAux.Txt(p, "shell") ?? "auto", null), ("Porta", JsonAux.Num(p, "porta")?.ToString() ?? "—", null), ("Última execução", UltimoComando(st?.Ultimo), null)],
+            _ => [("HTTP", porta.ToString(), null), ("Shutdown", info.ShutdownOu(JsonAux.Num(p, "portaShutdown"), porta).ToString(), null), ("Debug", Num("portaDebug", info.PortaDebugOu(null)), null), ("Último build", ultimo, ultimoDica)],
         };
         PintarStats(linhas);
     }
@@ -230,7 +252,7 @@ sealed partial class Janela
         return l.Count > 0 ? string.Join(", ", l) : "—";
     }
 
-    void PintarStats((string Rotulo, string Valor)[] linhas)
+    void PintarStats((string Rotulo, string Valor, string? Dica)[] linhas)
     {
         if (stats.Children.Count != linhas.Length)
         {
@@ -251,7 +273,7 @@ sealed partial class Janela
             ((TextBlock)sp.Children[0]).Text = linhas[i].Rotulo;
             var v = (TextBlock)sp.Children[1];
             v.Text = linhas[i].Valor;
-            ToolTip.SetTip(v, linhas[i].Valor);
+            ToolTip.SetTip(v, linhas[i].Dica ?? linhas[i].Valor);
         }
     }
 
@@ -269,7 +291,9 @@ sealed partial class Janela
         {
             if (def.SalvaAntes) Salvar();
             var r = await Task.Run(() => runner.Acao(nome, a));
-            Aviso(def.Mensagem(tipo.Info(), r.Copiados), "on");
+            var texto = def.Mensagem(tipo.Info(), r.Copiados);
+            if (r.Aviso != null) Aviso(texto + " — " + r.Aviso, "busy");
+            else Aviso(texto, "on");
             if (def.AbreLog) EscolherAba("log");
         }
         catch (Exception e) { Aviso(e.Message, "err"); }
