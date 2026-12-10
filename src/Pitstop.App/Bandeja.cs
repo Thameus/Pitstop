@@ -114,6 +114,9 @@ sealed class Bandeja
 
     public Janela? JanelaAtual => janela;
 
+    /// <summary>Dispara uma atualização imediata do estado e menu da bandeja (ex.: logo ao esconder a janela).</summary>
+    public void AtualizarAgora() => Poll();
+
     // ---------------------------------------------------------------- estado
 
     /// <summary>Tipo do estado (cor do ponto e do ícone): a regra é a de <see cref="Estados.EstadoDe"/>, a mesma da janela e da tela web.</summary>

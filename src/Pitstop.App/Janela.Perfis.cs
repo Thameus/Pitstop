@@ -25,7 +25,11 @@ sealed partial class Janela
         var erro = ErroAtual;
         corpo.IsVisible = erro == null;
         invalido.IsVisible = erro != null;
-        if (erro != null) invalidoTxt.Text = erro;
+        if (erro != null)
+        {
+            invalidoTxt.Text = erro;
+            DesconectarLog();
+        }
         return erro != null;
     }
 
@@ -41,8 +45,20 @@ sealed partial class Janela
 
     void Carregar(string? sel)
     {
-        try { cfg = Config.Ler(); versao = Config.VersaoDe(cfg) ?? ""; }
-        catch (Exception e) { Aviso("não li o perfis.json: " + e.Message, "err"); return; }
+        try
+        {
+            cfg = Config.Ler();
+            versao = Config.VersaoDe(cfg) ?? "";
+            monitorConfig.RegistrarEstado(cfg, versao);
+        }
+        catch (Exception e)
+        {
+            var versaoErro = "";
+            try { versaoErro = Config.Versao(); } catch { /* segue com versão vazia */ }
+            monitorConfig.RegistrarErro(versaoErro, e.Message);
+            Aviso("não li o perfis.json: " + e.Message, "err");
+            return;
+        }
         var nomes = Config.NomesPerfis(cfg).ToList();
         sujo = false;
         PintarSujo();
@@ -51,15 +67,21 @@ sealed partial class Janela
         {
             atual = "";
             corpo.IsVisible = false;
+            invalido.IsVisible = false;
             vazio.IsVisible = true;
+            DesconectarLog();
             PintarPerfis();
             return;
         }
         corpo.IsVisible = true;
+        invalido.IsVisible = false;
         vazio.IsVisible = false;
         atual = sel != null && nomes.Contains(sel) ? sel : nomes[0];
-        prefs.Perfil = atual;
-        Prefs.Gravar();
+        if (prefs.Perfil != atual)
+        {
+            prefs.Perfil = atual;
+            Prefs.Gravar();
+        }
         PintarPerfis();
         if (MostrarInvalido()) { AtualizarStatus(); return; }
         Preencher();
@@ -69,8 +91,70 @@ sealed partial class Janela
 
     void Recarregar()
     {
-        Carregar(atual);
-        Aviso("recarregado do disco", "on");
+        var resultado = monitorConfig.Verificar(MotivoRecarga.Manual, atual, sujo, ocupadoOuDialogo: false, logConectado);
+        AplicarRecarga(resultado, atualizarStatus: true);
+    }
+
+    void AplicarRecarga(ResultadoRecarga resultado, bool atualizarStatus)
+    {
+        switch (resultado.Acao)
+        {
+            case AcaoRecarga.Nenhuma:
+                return;
+            case AcaoRecarga.AdiadaPorEdicaoLocal:
+                if (resultado.Notificar && resultado.Mensagem != null)
+                    Aviso(resultado.Mensagem, resultado.ClasseAviso ?? "busy");
+                return;
+            case AcaoRecarga.ErroLeitura:
+                if (resultado.Excecao != null) Diag.Aviso("recarregar perfis.json", resultado.Excecao);
+                if (resultado.Notificar && resultado.Mensagem != null)
+                    Aviso(resultado.Mensagem, resultado.ClasseAviso ?? "err");
+                return;
+            case AcaoRecarga.Recarregar:
+                cfg = resultado.Config!;
+                versao = resultado.Versao;
+                if (resultado.Motivo == MotivoRecarga.Manual || resultado.AtualizarEditor || resultado.SemPerfis)
+                {
+                    sujo = false;
+                    PintarSujo();
+                }
+                if (resultado.SemPerfis)
+                {
+                    atual = "";
+                    corpo.IsVisible = false;
+                    invalido.IsVisible = false;
+                    vazio.IsVisible = true;
+                    DesconectarLog();
+                    PintarPerfis();
+                }
+                else
+                {
+                    var mudouPerfil = atual != resultado.PerfilSelecionado;
+                    atual = resultado.PerfilSelecionado;
+                    vazio.IsVisible = false;
+                    if (mudouPerfil && prefs.Perfil != atual)
+                    {
+                        prefs.Perfil = atual;
+                        Prefs.Gravar();
+                    }
+                    PintarPerfis();
+                    if (!MostrarInvalido())
+                    {
+                        if (resultado.AtualizarEditor) Preencher();
+                        else PintarCabecalho();
+                        if (resultado.ReconectarLog) ConectarLog();
+                    }
+                }
+                if (resultado.Notificar && resultado.Mensagem != null)
+                    Aviso(resultado.Mensagem, resultado.ClasseAviso ?? "on");
+                else if (resultado.RecuperouDeErro)
+                {
+                    toastRelogio.Stop();
+                    toast.IsVisible = false;
+                }
+                if (atualizarStatus) AtualizarStatus();
+                return;
+        }
     }
 
     void Selecionar(string n)
@@ -323,6 +407,7 @@ sealed partial class Janela
         var p = Coletar();
         versao = OperacoesPerfil.Salvar(atual, p, versao);   // valida, confere a versão e grava (arquivo intacto se recusar)
         Perfis[atual] = p;
+        monitorConfig.RegistrarEstado(cfg, versao);
         DepoisDeSalvar(p);
         sujo = false;
         PintarSujo();
