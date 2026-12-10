@@ -38,6 +38,7 @@ sealed partial class Janela
     StackPanel logVazio = null!;
     TextBlock logVazioTitulo = null!, logVazioTexto = null!;
     IDisposable? assinaturaLog;
+    bool logConectado;
     int geracaoLog;
     readonly DispatcherTimer filtroRelogio = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
@@ -137,7 +138,20 @@ sealed partial class Janela
         visiveis.Clear();
         AtualizarLogVazio();
         var g = ++geracaoLog;
+        logConectado = true;
         assinaturaLog = runner.Logs.Assinar(atual, lote => Dispatcher.UIThread.Post(() => { if (g == geracaoLog) Receber(lote); }));
+    }
+
+    /// <summary>Desconecta o ouvinte de log (quando não há perfis ou o perfil atual é inválido).</summary>
+    void DesconectarLog()
+    {
+        assinaturaLog?.Dispose();
+        assinaturaLog = null;
+        logConectado = false;
+        geracaoLog++;
+        linhasLog.Clear();
+        visiveis.Clear();
+        AtualizarLogVazio();
     }
 
     void Receber(List<string> lote)

@@ -29,7 +29,9 @@ sealed partial class Janela : Window
     bool sujo, preenchendo, ocupado;
     List<StatusPerfil> status = [];
     readonly DispatcherTimer relogio = new() { Interval = TimeSpan.FromSeconds(3) };
+    readonly MonitorConfig monitorConfig = new();
     bool consultando;
+    MotivoRecarga? motivoPendente;
 
     // lateral
     readonly StackPanel listaPerfis = new() { Spacing = 2 };
@@ -335,6 +337,7 @@ sealed partial class Janela : Window
     void EscolherAba(string id)
     {
         if (!TipoAtual.Info().Abas.Contains(id)) id = "log";
+        var mudou = abaAtual != id || prefs.Aba != id;
         abaAtual = id;
         foreach (var (k, (aba, painel)) in abasPorId)
         {
@@ -342,20 +345,25 @@ sealed partial class Janela : Window
             painel.IsVisible = k == id;
         }
         if (id == "log") RolarLogSeSeguindo();
-        prefs.Aba = id;
-        Prefs.Gravar();
+        if (mudou)
+        {
+            prefs.Aba = id;
+            Prefs.Gravar();
+        }
     }
 
     // ---------------------------------------------------------------- mostrar, esconder, fechar
 
     public void Trazer()
     {
+        var estavaOculta = !IsVisible || WindowState == WindowState.Minimized;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = prefs.Max ? WindowState.Maximized : WindowState.Normal;
         Activate();
         Topmost = true;   // trazer para a frente a partir da bandeja nem sempre ganha o foco
         Topmost = false;
-        AtualizarStatus();
+        if (!relogio.IsEnabled) relogio.Start();
+        AtualizarStatus(estavaOculta ? MotivoRecarga.AbrirBandeja : MotivoRecarga.Periodico);
     }
 
     void Fechando(object? s, WindowClosingEventArgs e)
@@ -368,7 +376,18 @@ sealed partial class Janela : Window
             try { Salvar(); }
             catch (Exception ex) { Aviso("não salvei " + atual + ": " + ex.Message, "err"); return; }
         }
+        if (!sujo && !ocupado && !veu.IsVisible)
+        {
+            try
+            {
+                var resultado = monitorConfig.Verificar(MotivoRecarga.AntesDeFechar, atual, sujo, ocupado || veu.IsVisible || deVez, logConectado);
+                AplicarRecarga(resultado, atualizarStatus: false);
+            }
+            catch (Exception ex) { Diag.Aviso("recarregar perfis.json antes de fechar", ex); }
+        }
+        relogio.Stop();
         Hide();
+        bandeja.AtualizarAgora();
     }
 
     public void FecharDeVez()
@@ -446,20 +465,49 @@ sealed partial class Janela : Window
 
     static string ComRam(string ram) => ram.Length == 0 ? "" : " · " + ram;
 
-    async void AtualizarStatus()
+    async void AtualizarStatus(MotivoRecarga motivo = MotivoRecarga.Periodico)
     {
         PintarRodape();
-        if (consultando || !IsVisible) return;
+        if (deVez || !IsVisible) return;
+        if (consultando)
+        {
+            if (motivo == MotivoRecarga.AbrirBandeja) motivoPendente = MotivoRecarga.AbrirBandeja;
+            return;
+        }
         consultando = true;
         try
         {
-            status = await Task.Run(() => runner.Status());
+            var pausadoAntes = ocupado || veu.IsVisible;
+            var apenasVersao = sujo;
+            var leitura = pausadoAntes
+                ? (MonitorConfig.LeituraDisco?)null
+                : await Task.Run(() => monitorConfig.LerSeNecessario(motivo, apenasVersao));
+
+            if (deVez || !IsVisible) return;
+
+            if (leitura is { } l)
+            {
+                var resultado = monitorConfig.AplicarLeitura(l, motivo, atual, sujo, ocupado || veu.IsVisible || deVez, logConectado);
+                AplicarRecarga(resultado, atualizarStatus: false);
+            }
+
+            var novoStatus = await Task.Run(() => runner.Status());
+            if (deVez || !IsVisible) return;
+            status = novoStatus;
             PintarPerfis();
             PintarCabecalho();
             PintarStatusPaineis();
         }
-        catch (Exception e) { Diag.Aviso("atualizar status da janela", e); }   // perfis.json inválido também cai aqui: o erro aparece ao salvar/recarregar; async void não pode lançar
-        finally { consultando = false; }
+        catch (Exception e) { Diag.Aviso("atualizar status da janela", e); }   // perfis.json inválido também cai aqui: o erro aparece via MonitorConfig; async void não pode lançar
+        finally
+        {
+            consultando = false;
+            if (motivoPendente is { } pendente)
+            {
+                motivoPendente = null;
+                if (!deVez && IsVisible) AtualizarStatus(pendente);
+            }
+        }
     }
 
     void PintarRodape()

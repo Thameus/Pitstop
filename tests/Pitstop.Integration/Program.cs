@@ -4008,6 +4008,171 @@ try
         }
     }
 
+    // #111: MonitorConfig (detecção por versão, recarga incremental sem perturbar foco/log, proteção de sujo/diálogo, erro deduplicado + recuperação e F5 manual).
+    {
+        var cfg111 = new System.Text.Json.Nodes.JsonObject
+        {
+            ["perfis"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["app-a"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "tomcat",
+                    ["porta"] = 18111,
+                    ["portaShutdown"] = 18036,
+                    ["portaDebug"] = 15111,
+                    ["vmArgs"] = "-Xmx512m",
+                    ["artefatos"] = new System.Text.Json.Nodes.JsonArray(),
+                },
+                ["app-b"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["comando"] = "echo b",
+                    ["shell"] = "auto",
+                },
+            },
+        };
+        File.WriteAllText(Config.Arquivo, cfg111.ToJsonString(JsonAux.Indentado) + "\n");
+
+        var monitor = new MonitorConfig();
+        var lida0 = Config.Ler();
+        var v0 = Config.VersaoDe(lida0)!;
+        monitor.RegistrarEstado(lida0, v0);
+
+        // 1) Sem mudança no disco: Periodico, AbrirBandeja e AntesDeFechar retornam Nenhuma.
+        foreach (var m in new[] { MotivoRecarga.Periodico, MotivoRecarga.AbrirBandeja, MotivoRecarga.AntesDeFechar })
+        {
+            var r = monitor.Verificar(m, "app-a", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+            Checar(r.Acao == AcaoRecarga.Nenhuma && !r.Notificar, $"#111 sem mudança no disco ({m}) deveria ser Nenhuma");
+        }
+
+        // 2) Outro perfil adicionado/editado por fora (OperacoesPerfil.Copiar): só lateral/cabeçalho (sem mexer no editor nem no log).
+        OperacoesPerfil.Copiar("app-a", "app-c", Config.Versao(), repo: null, porta: 18121);
+        var rOutro = monitor.Verificar(MotivoRecarga.Periodico, "app-a", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rOutro.Acao == AcaoRecarga.Recarregar &&
+            rOutro.PerfilSelecionado == "app-a" &&
+            !rOutro.SemPerfis &&
+            !rOutro.AtualizarEditor &&
+            !rOutro.ReconectarLog &&
+            !rOutro.Notificar &&
+            rOutro.Config?["perfis"]?["app-c"] != null,
+            "#111 adicionar outro perfil por fora deve recarregar sem atualizar editor nem reconectar log");
+
+        // 3) Perfil atual editado por fora (OperacoesPerfil.DefinirVmArg): atualiza editor sem reconectar log nem notificar.
+        OperacoesPerfil.DefinirVmArg("app-a", "-Dmodo=teste", Config.Versao(), remover: false);
+        var rAtual = monitor.Verificar(MotivoRecarga.AbrirBandeja, "app-a", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rAtual.Acao == AcaoRecarga.Recarregar &&
+            rAtual.PerfilSelecionado == "app-a" &&
+            rAtual.AtualizarEditor &&
+            !rAtual.ReconectarLog &&
+            !rAtual.Notificar &&
+            (rAtual.Config?["perfis"]?["app-a"]?["vmArgs"]?.GetValue<string>() ?? "").Contains("-Dmodo=teste", StringComparison.Ordinal),
+            "#111 editar perfil atual por fora deve atualizar editor mantendo log conectado");
+
+        // Alteração global (javaHome) também marca AtualizarEditor == true sem reconectar log.
+        Config.AlterarAtual(c => c["javaHome"] = "/opt/jdk-fake");
+        var rGlobal = monitor.Verificar(MotivoRecarga.Periodico, "app-a", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rGlobal.Acao == AcaoRecarga.Recarregar && rGlobal.AtualizarEditor && !rGlobal.ReconectarLog && !rGlobal.Notificar,
+            "#111 mudança em chave global deve atualizar editor mantendo log conectado");
+
+        // 4) Perfil atual removido por fora -> seleciona próximo com AtualizarEditor + ReconectarLog; todos removidos -> SemPerfis.
+        Config.Remover("app-a", Config.Versao());
+        var rRemAtual = monitor.Verificar(MotivoRecarga.Periodico, "app-a", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rRemAtual.Acao == AcaoRecarga.Recarregar &&
+            !rRemAtual.SemPerfis &&
+            rRemAtual.PerfilSelecionado == "app-b" &&
+            rRemAtual.AtualizarEditor &&
+            rRemAtual.ReconectarLog,
+            $"#111 remoção do perfil atual deve trocar para próximo com editor+log (selecionado='{rRemAtual.PerfilSelecionado}')");
+
+        Config.Remover("app-b", Config.Versao());
+        Config.Remover("app-c", Config.Versao());
+        var rVazio = monitor.Verificar(MotivoRecarga.Periodico, "app-b", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rVazio.Acao == AcaoRecarga.Recarregar && rVazio.SemPerfis && rVazio.PerfilSelecionado == "",
+            "#111 remoção de todos os perfis deve retornar SemPerfis=true e PerfilSelecionado vazio");
+
+        // Perfil recriado após vazio -> volta a selecionar com editor + log.
+        OperacoesPerfil.Mesclar("app-novo", new System.Text.Json.Nodes.JsonObject { ["tipo"] = "comando", ["comando"] = "echo novo", ["shell"] = "auto" });
+        var rVoltou = monitor.Verificar(MotivoRecarga.AbrirBandeja, "", sujo: false, ocupadoOuDialogo: false, logConectado: false);
+        Checar(rVoltou.Acao == AcaoRecarga.Recarregar && !rVoltou.SemPerfis && rVoltou.PerfilSelecionado == "app-novo" &&
+            rVoltou.AtualizarEditor && rVoltou.ReconectarLog,
+            "#111 criação de perfil após estado vazio deve selecionar o novo com editor+log");
+
+        // 5) Edição pendente (sujo == true) + mudança externa: adia sem mudar VersaoConhecida, avisa 1x por versão; limpar sujo recarrega.
+        var versaoAntesSujo = monitor.VersaoConhecida;
+        OperacoesPerfil.Mesclar("app-novo", new System.Text.Json.Nodes.JsonObject { ["comando"] = "echo externo-1" });
+        var rSujo1 = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: true, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rSujo1.Acao == AcaoRecarga.AdiadaPorEdicaoLocal &&
+            rSujo1.Notificar &&
+            rSujo1.ClasseAviso == "busy" &&
+            monitor.VersaoConhecida == versaoAntesSujo,
+            "#111 primeira verificação com sujo+mudança externa deve adiar, preservar versao e avisar 1x");
+        var rSujo2 = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: true, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rSujo2.Acao == AcaoRecarga.AdiadaPorEdicaoLocal && !rSujo2.Notificar && monitor.VersaoConhecida == versaoAntesSujo,
+            "#111 repetição com a mesma versão externa e sujo deve deduplicar aviso");
+        var rSujoFechar = monitor.Verificar(MotivoRecarga.AntesDeFechar, "app-novo", sujo: true, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rSujoFechar.Acao == AcaoRecarga.AdiadaPorEdicaoLocal && !rSujoFechar.Notificar,
+            "#111 AntesDeFechar com sujo não deve notificar");
+        var rLimpo = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rLimpo.Acao == AcaoRecarga.Recarregar && rLimpo.AtualizarEditor &&
+            rLimpo.Config?["perfis"]?["app-novo"]?["comando"]?.GetValue<string>() == "echo externo-1",
+            "#111 ao limpar sujo, próximo ciclo deve recarregar a mudança externa");
+
+        // 6) Bloqueio por ação/diálogo (ocupadoOuDialogo == true): recarga automática retorna Nenhuma mesmo com disco alterado.
+        OperacoesPerfil.Mesclar("app-novo", new System.Text.Json.Nodes.JsonObject { ["comando"] = "echo bloqueado-dialogo" });
+        foreach (var m in new[] { MotivoRecarga.Periodico, MotivoRecarga.AbrirBandeja, MotivoRecarga.AntesDeFechar })
+        {
+            var rBloq = monitor.Verificar(m, "app-novo", sujo: false, ocupadoOuDialogo: true, logConectado: true);
+            Checar(rBloq.Acao == AcaoRecarga.Nenhuma && !rBloq.Notificar, $"#111 ocupadoOuDialogo=true ({m}) deve pausar recarga automática");
+        }
+        var rDesbloq = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rDesbloq.Acao == AcaoRecarga.Recarregar, "#111 após liberar diálogo/ação, recarga automática deve aplicar mudança");
+
+        // 7) perfis.json inválido/corrompido e recuperação: erro deduplicado, silencioso em AntesDeFechar, aviso único ao recuperar.
+        var jsonValido111 = File.ReadAllText(Config.Arquivo);
+        File.WriteAllText(Config.Arquivo, "{ json quebrado");
+        var rErr1 = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rErr1.Acao == AcaoRecarga.ErroLeitura && rErr1.Notificar && rErr1.ClasseAviso == "err",
+            "#111 perfis.json quebrado deve retornar ErroLeitura com Notificar=true na primeira vez");
+        var rErr2 = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rErr2.Acao == AcaoRecarga.ErroLeitura && !rErr2.Notificar,
+            "#111 perfis.json quebrado igual não deve repetir toast de erro");
+        var rErrFechar = monitor.Verificar(MotivoRecarga.AntesDeFechar, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rErrFechar.Acao == AcaoRecarga.ErroLeitura && !rErrFechar.Notificar,
+            "#111 AntesDeFechar com perfis.json quebrado deve ser silencioso sem lançar");
+        var rErrManual = monitor.Verificar(MotivoRecarga.Manual, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rErrManual.Acao == AcaoRecarga.ErroLeitura && rErrManual.Notificar && rErrManual.ClasseAviso == "err",
+            "#111 F5 manual em perfis.json quebrado deve retornar ErroLeitura (sem mensagem de sucesso)");
+
+        File.WriteAllText(Config.Arquivo, jsonValido111);
+        var rRecup = monitor.Verificar(MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rRecup.Acao == AcaoRecarga.Recarregar && rRecup.RecuperouDeErro && rRecup.Notificar &&
+            rRecup.ClasseAviso == "on" && rRecup.Mensagem == "perfis.json recarregado",
+            "#111 restaurar JSON válido deve recuperar com RecuperouDeErro=true e aviso on");
+
+        // 8) F5 manual (MotivoRecarga.Manual): recarrega mesmo sem mudança e com sujo=true, com editor+log+notificação.
+        var rManual = monitor.Verificar(MotivoRecarga.Manual, "app-novo", sujo: true, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rManual.Acao == AcaoRecarga.Recarregar &&
+            rManual.AtualizarEditor &&
+            rManual.ReconectarLog &&
+            rManual.Notificar &&
+            rManual.ClasseAviso == "on" &&
+            rManual.Mensagem == "recarregado do disco",
+            "#111 F5 manual deve forçar recarga completa com mensagem 'recarregado do disco'");
+
+        // 9) Proteção contra corrida pós-await: leitura em Task.Run obsoleta após RegistrarEstado local é descartada.
+        OperacoesPerfil.Mesclar("app-novo", new System.Text.Json.Nodes.JsonObject { ["comando"] = "echo leitura-externa" });
+        var leituraAntiga = monitor.LerSeNecessario(MotivoRecarga.Periodico);
+        OperacoesPerfil.Mesclar("app-novo", new System.Text.Json.Nodes.JsonObject { ["comando"] = "echo salvo-local" });
+        var cfgLocal = Config.Ler();
+        monitor.RegistrarEstado(cfgLocal, Config.VersaoDe(cfgLocal)!);
+        var rObsoleta = monitor.AplicarLeitura(leituraAntiga, MotivoRecarga.Periodico, "app-novo", sujo: false, ocupadoOuDialogo: false, logConectado: true);
+        Checar(rObsoleta.Acao == AcaoRecarga.Nenhuma &&
+            Config.Ler()["perfis"]!["app-novo"]!["comando"]!.GetValue<string>() == "echo salvo-local",
+            "#111 leitura assíncrona obsoleta após gravação local concorrente deve ser descartada");
+
+        Console.WriteLine("OK #111 MonitorConfig: versão, recarga incremental (outro/atual/removido/vazio), proteção sujo/diálogo, erro deduplicado/recuperação, F5 manual e corrida pós-await");
+    }
+
     Console.WriteLine("INTEGRATION OK");
 }
 finally
