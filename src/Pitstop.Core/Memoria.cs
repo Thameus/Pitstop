@@ -153,14 +153,16 @@ public static class MemoriaProcessos
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return null;
         try
         {
-            var item = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
-            if (!Process32First(snapshot, ref item)) return null;
+            var item = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snapshot, ref item)) return null;
             do
             {
                 var pid = (int)item.th32ProcessID;
-                if (!pais.TryGetValue((int)item.th32ParentProcessID, out var lista)) pais[(int)item.th32ParentProcessID] = lista = [];
+                var pai = (int)item.th32ParentProcessID;
+                if (pid <= 0 || pai <= 0 || pid == pai) continue;
+                if (!pais.TryGetValue(pai, out var lista)) pais[pai] = lista = [];
                 lista.Add(pid);
-            } while (Process32Next(snapshot, ref item));
+            } while (Process32NextW(snapshot, ref item));
         }
         finally { CloseHandle(snapshot); }
         return pais;
@@ -189,14 +191,26 @@ public static class MemoriaProcessos
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct PROCESSENTRY32
+    struct PROCESSENTRY32W
     {
-        public uint dwSize, cntUsage, th32ProcessID, th32DefaultHeapID, th32ModuleID, cntThreads, th32ParentProcessID;
-        public int pcPriClassBase, dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public UIntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
     }
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool Process32First(IntPtr snapshot, ref PROCESSENTRY32 entry);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool Process32Next(IntPtr snapshot, ref PROCESSENTRY32 entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
 }
