@@ -156,6 +156,77 @@ public static class So
         return ordem;
     }
 
+    // ---------------------------------------------------------------- sessão Linux (/proc)
+
+    public readonly record struct ProcessoSessao(int Pid, long Inicio, string Nome);
+
+    /// <summary>Sessão (SID) do processo atual no Linux; nulo fora do Linux ou se /proc estiver indisponível.</summary>
+    public static int? SessaoAtual() => SessaoProcesso(Environment.ProcessId);
+
+    /// <summary>Sessão (SID) de <paramref name="pid"/> lida de /proc/&lt;pid&gt;/stat no Linux.</summary>
+    public static int? SessaoProcesso(int pid)
+    {
+        if (!OperatingSystem.IsLinux() || pid <= 0) return null;
+        return LerStatLinux(pid, out var estado, out var sid, out _) && estado is not ("Z" or "X" or "x") && sid > 0
+            ? sid
+            : null;
+    }
+
+    static bool LerStatLinux(int pid, out string estado, out int sid, out long starttime)
+    {
+        estado = "";
+        sid = 0;
+        starttime = 0;
+        try
+        {
+            var stat = File.ReadAllText($"/proc/{pid}/stat");
+            var fim = stat.LastIndexOf(')');
+            if (fim < 0 || fim + 2 >= stat.Length) return false;
+            var resto = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            // campos após "(comm)": [0]=state, [1]=ppid, [2]=pgrp, [3]=session (SID), ..., [19]=starttime
+            if (resto.Length <= 19) return false;
+            estado = resto[0];
+            return int.TryParse(resto[3], out sid) && long.TryParse(resto[19], out starttime);
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return false; }
+    }
+
+    /// <summary>
+    /// Lista processos vivos da sessão Linux <paramref name="sid"/> iniciados a partir de <paramref name="inicioMinimo"/>,
+    /// ignorando o próprio processo, zumbis, PIDs em <paramref name="ignorar"/> e comandos <c>catalina stop</c>.
+    /// </summary>
+    public static List<ProcessoSessao> ProcessosDaSessao(int sid, long? inicioMinimo = null, IReadOnlySet<int>? ignorar = null)
+    {
+        var lista = new List<ProcessoSessao>();
+        if (!OperatingSystem.IsLinux() || sid <= 0) return lista;
+        var meuPid = Environment.ProcessId;
+        try
+        {
+            // Enumerar "/proc" sem padrão glob ("[0-9]*" é tratado como literal no .NET em Linux).
+            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 0 || pid == meuPid) continue;
+                if (ignorar != null && ignorar.Contains(pid)) continue;
+                if (!LerStatLinux(pid, out var estado, out var sidProc, out var inicio)) continue;
+                if (sidProc != sid || estado is "Z" or "X" or "x") continue;
+                if (inicioMinimo is long min && inicio < min) continue;
+                try
+                {
+                    var bytes = File.ReadAllBytes(Path.Combine(dir, "cmdline"));
+                    if (bytes.Length > 0)
+                    {
+                        var args = Encoding.UTF8.GetString(bytes).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                        if (EhComandoStopTomcat(args)) continue;
+                    }
+                }
+                catch (Exception e) when (FalhaDeProcesso(e)) { /* processo saiu ou cmdline ilegível */ }
+                lista.Add(new ProcessoSessao(pid, inicio, NomeProcesso(pid) ?? ""));
+            }
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { Diag.Aviso("listar processos da sessão " + sid + " em /proc", e); }
+        return lista;
+    }
+
     // ---------------------------------------------------------------- descoberta de processos Tomcat e porta
 
     public readonly record struct ProcessoTomcat(int Pid, long? Inicio, string BaseNormalizada, string Nome);

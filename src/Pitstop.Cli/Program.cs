@@ -106,8 +106,15 @@ static partial class Cli
     static Task<int> Logs(ContextoCli c)
     {
         var p = c.Perfil;
-        if (!p.EhComando && !p.EhTomcat) throw new ErroRunner("logs persistidos estão disponíveis para perfis Comando e Tomcat");
-        var linhas = p.EhComando ? LogArquivoComando.LerUltimo(p, Config.ReplayMax) : Tomcat.LerUltimoLog(p, Config.ReplayMax);
+        IEnumerable<string> linhas;
+        if (p.EhTomcat)
+            linhas = Tomcat.LerUltimoLog(p, Config.ReplayMax);
+        else if (p.EhComando)
+            linhas = LogArquivoComando.LerUltimo(p, Config.ReplayMax);
+        else if (LogArquivoComando.Arquivos(p).Length > 0)
+            linhas = LogArquivoComando.LerUltimo(p, Config.ReplayMax);
+        else
+            throw new ErroRunner("nenhum log persistido encontrado para " + p.Nome + " (disponível para Comando, Tomcat ou perfis iniciados com --detach)");
         foreach (var l in linhas) Console.WriteLine(l);
         return Task.FromResult(0);
     }

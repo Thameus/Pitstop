@@ -37,11 +37,11 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
         Directory.CreateDirectory(p.Cache);
         if (o.Desacoplar)
         {
-            var arquivoLog = Path.Combine(p.Cache, "logs", "detach.log");
+            var arquivoLog = LogArquivoComando.ReservarArquivo(p, "detach-");
             var proc = LancarDesacoplado(r, nome, p, arquivoLog);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true);
-            return ConcluirDesacoplado(p, proc, arquivoLog);
+            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto: p.Porta > 0 ? p.Porta : null, prontoRe: ProntoRegex(p)).ConfigureAwait(false);
         }
         var child = Lancar(r, nome, p, true);
         r.EmitirAvisoMuitosPerfis(nome);

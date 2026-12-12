@@ -51,4 +51,12 @@ internal static class Tempos
     // ---- condição pré-subida
     /// <summary>Prazo máximo do comando opcional <c>antesDeSubir</c> antes de encerrar a árvore e bloquear a subida.</summary>
     public static readonly TimeSpan TimeoutAntesDeSubir = TimeSpan.FromSeconds(30);
+
+    // ---- modo desacoplado (--detach)
+    /// <summary>Intervalo entre sondagens de saída, prontidão e descendentes em <c>pit up --detach</c>.</summary>
+    public static readonly TimeSpan SondaConcluirDesacoplado = TimeSpan.FromMilliseconds(200);
+    /// <summary>Prazo máximo esperando critério de prontidão (porta ou prontoLog) no modo <c>--detach</c> antes de liberar o terminal.</summary>
+    public static readonly TimeSpan TimeoutConcluirDesacoplado = TimeSpan.FromSeconds(10);
+    /// <summary>Janela de estabilização no modo <c>--detach</c> quando o perfil não tem porta nem critério de log.</summary>
+    public static readonly TimeSpan EstabilizacaoDesacoplado = TimeSpan.FromMilliseconds(2500);
 }

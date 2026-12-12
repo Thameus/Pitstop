@@ -50,51 +50,168 @@ internal abstract class EstrategiaPerfil
     }
 
     /// <summary>
-    /// Fecha o <c>pit up --detach</c>: espera um instante para ver se o processo morre logo ao iniciar (erro com o fim do log),
-    /// grava no pit.arvore os descendentes já nascidos e imprime onde o perfil ficou. Devolve o código de saída da CLI.
+    /// Fecha o <c>pit up --detach</c>: sonda saída, descendentes e critério de prontidão (porta ou <paramref name="prontoRe"/>,
+    /// até <see cref="Tempos.TimeoutConcluirDesacoplado"/>; sem critério, aguarda <see cref="Tempos.EstabilizacaoDesacoplado"/>)
+    /// para detectar falhas além dos primeiros 500 ms sem bloquear indefinidamente, acumula descendentes em pit.arvore e
+    /// imprime onde o perfil ficou.
     /// <paramref name="script"/>: script temporário do Comando, apagado aqui se o processo não ficou rodando; senão o pit.script o guarda e o PidArquivo.Limpar apaga na parada.
     /// </summary>
-    protected static int ConcluirDesacoplado(Perfil p, ProcessoDesacoplado proc, string? arquivoLog, string? script = null)
+    protected static async Task<int> ConcluirDesacopladoAsync(
+        Perfil p,
+        ProcessoDesacoplado proc,
+        string? arquivoLog,
+        int? portaPronto = null,
+        Regex? prontoRe = null,
+        string? script = null)
     {
         var manterScript = false;
+        var temCriterio = portaPronto is > 0 || prontoRe != null;
+        var prazoMs = (long)(temCriterio ? Tempos.TimeoutConcluirDesacoplado : Tempos.EstabilizacaoDesacoplado).TotalMilliseconds;
+        var sondaMs = (int)Tempos.SondaConcluirDesacoplado.TotalMilliseconds;
+        var inicioMs = Agora.Ms;
+        var inicioProc = proc.Inicio();
+        var nomeProc = proc.NomeProcesso();
+        var procSaiuZero = false;
+        var ignorarPai = new HashSet<int> { proc.Pid };
+
         try
         {
-            if (proc.AguardarSaida(500, out var codigo))
+            while (true)
             {
-                if (codigo != 0)
+                if (!procSaiuZero)
                 {
-                    EncerrarDescendentesELimpar(p, proc.Pid);
-                    var resumo = string.Join(Environment.NewLine,
-                        Diag.LerFim(arquivoLog, 10).Where(l => !string.IsNullOrWhiteSpace(l)));
-                    var detalhe = resumo != "" ? Environment.NewLine + resumo : "";
-                    throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){detalhe}");
+                    var restante = (int)Math.Max(0, prazoMs - (Agora.Ms - inicioMs));
+                    var esperar = Math.Min(sondaMs, restante);
+                    if (proc.AguardarSaida(esperar, out var codigo))
+                    {
+                        if (codigo != 0)
+                        {
+                            PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                            EncerrarDescendentesELimpar(p, proc.Pid);
+                            throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigo}){ResumoLogFalha(arquivoLog)}");
+                        }
+
+                        PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                        var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: ignorarPai);
+                        if (sobreviventes.Count == 0)
+                        {
+                            PidArquivo.Limpar(p);
+                            Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                            return 0;
+                        }
+                        PidArquivo.AtualizarPrincipal(p, sobreviventes);
+                        procSaiuZero = true;
+                    }
+                    else
+                    {
+                        PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                    }
                 }
-                PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
-                var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: new HashSet<int> { proc.Pid });
-                if (sobreviventes.Count > 0)
+                else
                 {
+                    var restante = (int)Math.Max(0, prazoMs - (Agora.Ms - inicioMs));
+                    if (restante > 0)
+                        await Task.Delay(Math.Min(sondaMs, restante)).ConfigureAwait(false);
+                    PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                    var sobreviventes = PidArquivo.ResolverAtivos(p, ignorar: ignorarPai);
+                    if (sobreviventes.Count == 0)
+                    {
+                        if (temCriterio && !await ProntoConfirmadoAsync(portaPronto, prontoRe, arquivoLog).ConfigureAwait(false))
+                        {
+                            PidArquivo.Limpar(p);
+                            throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (encerrou antes de ficar pronto){ResumoLogFalha(arquivoLog)}");
+                        }
+                        PidArquivo.Limpar(p);
+                        Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                        return 0;
+                    }
                     PidArquivo.AtualizarPrincipal(p, sobreviventes);
+                }
+
+                if (temCriterio && await ProntoConfirmadoAsync(portaPronto, prontoRe, arquivoLog).ConfigureAwait(false))
+                {
+                    PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                    var ativos = PidArquivo.ResolverAtivos(p, ignorar: procSaiuZero ? ignorarPai : null);
+                    if (procSaiuZero && ativos.Count > 0) PidArquivo.AtualizarPrincipal(p, ativos);
                     manterScript = true;
                     if (script != null) PidArquivo.GravarScript(p, script);
-                    ImprimirInicioDesacoplado(p, PidArquivo.EscolherPrincipal(sobreviventes).Pid, arquivoLog);
+                    var pidExibir = ativos.Count > 0
+                        ? PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p)?.Pid).Pid
+                        : (PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid);
+                    ImprimirInicioDesacoplado(p, pidExibir, arquivoLog);
                     return 0;
                 }
-                PidArquivo.Limpar(p);
-                Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
-                return 0;
-            }
 
-            PidArquivo.CapturarDescendentesAgora(p, proc.Pid, proc.NomeProcesso());
-            manterScript = true;
-            if (script != null) PidArquivo.GravarScript(p, script);
-            ImprimirInicioDesacoplado(p, PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid, arquivoLog);
-            return 0;
+                if (Agora.Ms - inicioMs >= prazoMs)
+                {
+                    PidArquivo.CapturarDescendentesAgora(p, proc.Pid, nomeProc, inicioProc);
+                    if (!procSaiuZero && proc.AguardarSaida(0, out var codigoFinal))
+                    {
+                        if (codigoFinal != 0)
+                        {
+                            EncerrarDescendentesELimpar(p, proc.Pid);
+                            throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (código {codigoFinal}){ResumoLogFalha(arquivoLog)}");
+                        }
+                        var sobreviventesFinal = PidArquivo.ResolverAtivos(p, ignorar: ignorarPai);
+                        if (sobreviventesFinal.Count == 0)
+                        {
+                            PidArquivo.Limpar(p);
+                            Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                            return 0;
+                        }
+                        PidArquivo.AtualizarPrincipal(p, sobreviventesFinal);
+                        procSaiuZero = true;
+                    }
+                    var ativosFinais = PidArquivo.ResolverAtivos(p, ignorar: procSaiuZero ? ignorarPai : null);
+                    if (procSaiuZero && ativosFinais.Count == 0)
+                    {
+                        if (temCriterio)
+                        {
+                            PidArquivo.Limpar(p);
+                            throw new ErroRunner($"{p.Nome} falhou logo ao iniciar (encerrou antes de ficar pronto){ResumoLogFalha(arquivoLog)}");
+                        }
+                        PidArquivo.Limpar(p);
+                        Console.WriteLine($"[pit] {p.Nome} concluiu logo ao iniciar (código 0)");
+                        return 0;
+                    }
+                    manterScript = true;
+                    if (script != null) PidArquivo.GravarScript(p, script);
+                    var pidFinal = ativosFinais.Count > 0
+                        ? PidArquivo.EscolherPrincipal(ativosFinais, PidArquivo.Ler(p)?.Pid).Pid
+                        : (PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid);
+                    ImprimirInicioDesacoplado(p, pidFinal, arquivoLog);
+                    return 0;
+                }
+            }
         }
         finally
         {
             proc.Dispose();
             if (script != null && !manterScript) ComandoApp.ApagarScript(script);
         }
+    }
+
+    static async Task<bool> ProntoConfirmadoAsync(int? portaPronto, Regex? prontoRe, string? arquivoLog)
+    {
+        if (portaPronto is int porta and > 0 && await Proc.PortaOcupada(porta, 200).ConfigureAwait(false))
+            return true;
+        if (prontoRe != null && !string.IsNullOrWhiteSpace(arquivoLog) && File.Exists(arquivoLog))
+        {
+            foreach (var linha in Diag.LerFim(arquivoLog, 500))
+            {
+                try { if (prontoRe.IsMatch(linha)) return true; }
+                catch (RegexMatchTimeoutException) { /* linha muito longa não interrompe a sondagem */ }
+            }
+        }
+        return false;
+    }
+
+    static string ResumoLogFalha(string? arquivoLog)
+    {
+        if (string.IsNullOrWhiteSpace(arquivoLog) || !File.Exists(arquivoLog)) return "";
+        var resumo = string.Join(Environment.NewLine,
+            Diag.LerFim(arquivoLog, 10).Where(l => !string.IsNullOrWhiteSpace(l)));
+        return resumo != "" ? Environment.NewLine + resumo : "";
     }
 
     static void EncerrarDescendentesELimpar(Perfil p, int pidPai)

@@ -193,9 +193,11 @@ public static class PidArquivo
 {
     public readonly record struct Registro(int Pid, long? Inicio);
     public readonly record struct EntradaArvore(int Pid, long? Inicio, string Nome);
+    public readonly record struct RegistroSessao(int Sid, long? InicioMinimo);
 
     static string Caminho(Perfil p) => Path.Combine(p.Base, "pit.pid");
     static string CaminhoArvore(Perfil p) => Path.Combine(p.Base, "pit.arvore");
+    static string CaminhoSessao(Perfil p) => Path.Combine(p.Base, "pit.sessao");
     static string CaminhoScript(Perfil p) => Path.Combine(p.Base, "pit.script");
 
     public static string NomeProcessoSeguro(Process p)
@@ -210,6 +212,18 @@ public static class PidArquivo
         : p.EhTomcat ? [So.Shell, "java", "javaw"]
         : [So.Shell, "node"];
 
+    /// <summary>Grava pit.pid e pit.arvore inicial para o processo informado.</summary>
+    public static void Gravar(Perfil p, int pid, long? inicio, string nome)
+    {
+        try
+        {
+            Directory.CreateDirectory(p.Base);
+            File.WriteAllText(Caminho(p), pid + "|" + (inicio?.ToString() ?? ""));
+            GravarArvore(p, [new EntradaArvore(pid, inicio, nome)]);
+        }
+        catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
+    }
+
     public static void Gravar(Perfil p, Process child)
     {
         var pidPai = child.Id;
@@ -218,9 +232,7 @@ public static class PidArquivo
         try
         {
             inicio = So.Inicio(child);
-            Directory.CreateDirectory(p.Base);
-            File.WriteAllText(Caminho(p), pidPai + "|" + inicio);
-            GravarArvore(p, [new EntradaArvore(pidPai, inicio, nomePai)]);
+            Gravar(p, pidPai, inicio, nomePai);
         }
         catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
 
@@ -313,46 +325,136 @@ public static class PidArquivo
             ? So.EncontrarProcessosTomcat(p.Base, tomcats, ignorar).Select(j => new EntradaArvore(j.Pid, j.Inicio, j.Nome))
             : [];
 
-    /// <summary>Grava pit.pid e pit.arvore inicial para um processo lançado no modo --detach.</summary>
+    /// <summary>Grava pit.pid, pit.arvore inicial e (no Linux, quando isolada) pit.sessao para um processo lançado no modo --detach.</summary>
     public static void Gravar(Perfil p, ProcessoDesacoplado proc)
     {
         try
         {
             var inicio = proc.Inicio();
             var nomePai = proc.NomeProcesso();
-            Directory.CreateDirectory(p.Base);
-            File.WriteAllText(Caminho(p), proc.Pid + "|" + inicio);
-            GravarArvore(p, [new EntradaArvore(proc.Pid, inicio, nomePai)]);
+            Gravar(p, proc.Pid, inicio, nomePai);
+            TentarRegistrarSessao(p, proc.Pid, inicio);
         }
         catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
     }
 
     /// <summary>
-    /// Captura sincronamente os descendentes já nascidos de <paramref name="pidPai"/> (e eventuais JVMs Tomcat da base)
-    /// e persiste em pit.arvore antes da saída da CLI no modo --detach.
+    /// Captura sincronamente os descendentes de <paramref name="pidPai"/> (acumulando com entradas vivas já presentes
+    /// em pit.arvore, JVMs Tomcat da base e processos da sessão Linux isolada) e persiste em pit.arvore apenas quando houver mudança.
     /// </summary>
-    public static void CapturarDescendentesAgora(Perfil p, int pidPai, string? nomeFallback = null)
+    public static void CapturarDescendentesAgora(Perfil p, int pidPai, string? nomeFallback = null, long? inicioMinimoSessao = null)
     {
         try
         {
+            var anteriores = LerArvore(p);
+            var atual = Ler(p);
+            if (atual != null && atual.Value.Pid != pidPai && !anteriores.Any(x => x.Pid == atual.Value.Pid))
+                return;
+
             var arvore = ArvoreProcessos.Capturar();
-            var entradas = new List<EntradaArvore>();
-            if (So.ProcessoVivo(pidPai))
-                entradas.Add(new EntradaArvore(pidPai, So.TentarInicio(pidPai), So.NomeProcesso(pidPai) ?? nomeFallback ?? ""));
-            foreach (var item in DescendentesVivos(pidPai, arvore))
-                if (entradas.All(x => x.Pid != item.Pid))
-                    entradas.Add(item);
-            foreach (var jvm in JvmsTomcat(p))
-                if (entradas.All(x => x.Pid != jvm.Pid))
-                    entradas.Add(jvm);
-            if (entradas.Count > 0)
+            var mapa = new Dictionary<int, EntradaArvore>();
+
+            void AdicionarComDescendentes(EntradaArvore item)
             {
-                var atual = Ler(p);
-                if (atual == null || atual.Value.Pid == pidPai)
-                    GravarArvore(p, entradas);
+                if (!EntradaViva(item)) return;
+                mapa.TryAdd(item.Pid, item);
+                foreach (var d in DescendentesVivos(item.Pid, arvore))
+                    mapa.TryAdd(d.Pid, d);
             }
+
+            foreach (var ant in anteriores)
+            {
+                if (EntradaViva(ant))
+                {
+                    AdicionarComDescendentes(ant);
+                }
+                else
+                {
+                    foreach (var d in DescendentesVivos(ant.Pid, arvore))
+                        if (ant.Inicio is not long iniAnt || d.Inicio is not long iniDesc || iniDesc >= iniAnt)
+                            mapa.TryAdd(d.Pid, d);
+                }
+            }
+
+            if (So.ProcessoVivo(pidPai))
+            {
+                AdicionarComDescendentes(new EntradaArvore(pidPai, So.TentarInicio(pidPai) ?? inicioMinimoSessao, So.NomeProcesso(pidPai) ?? nomeFallback ?? ""));
+            }
+            else
+            {
+                foreach (var d in DescendentesVivos(pidPai, arvore))
+                    if (inicioMinimoSessao is not long iniPai || d.Inicio is not long iniDesc || iniDesc >= iniPai)
+                        mapa.TryAdd(d.Pid, d);
+            }
+
+            foreach (var jvm in JvmsTomcat(p))
+                AdicionarComDescendentes(jvm);
+
+            if (OperatingSystem.IsLinux())
+            {
+                if (LerSessao(p) == null)
+                {
+                    if (!TentarRegistrarSessao(p, pidPai, inicioMinimoSessao))
+                    {
+                        foreach (var item in mapa.Values)
+                            if (TentarRegistrarSessao(p, item.Pid, inicioMinimoSessao ?? item.Inicio))
+                                break;
+                    }
+                }
+                foreach (var item in ProcessosSessaoVivos(p))
+                    AdicionarComDescendentes(item);
+            }
+
+            if (mapa.Count == 0) return;
+
+            var mudou = mapa.Count != anteriores.Count ||
+                mapa.Values.Any(novo => !anteriores.Any(ant => ant.Pid == novo.Pid && ant.Inicio == novo.Inicio && ant.Nome == novo.Nome));
+            if (mudou)
+                GravarArvore(p, mapa.Values);
         }
         catch (Exception e) when (So.FalhaDeProcesso(e)) { Diag.Aviso("capturar descendentes de " + p.Nome, e); }
+    }
+
+    public static RegistroSessao? LerSessao(Perfil p)
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try
+        {
+            var arq = CaminhoSessao(p);
+            if (!File.Exists(arq)) return null;
+            var t = File.ReadAllText(arq).Trim().Split('|');
+            if (int.TryParse(t[0], out var sid) && sid > 0)
+                return new RegistroSessao(sid, t.Length > 1 && long.TryParse(t[1], out var i) ? i : null);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("ler " + CaminhoSessao(p), e); }
+        return null;
+    }
+
+    static bool TentarRegistrarSessao(Perfil p, int pid, long? inicioMinimo)
+    {
+        if (!OperatingSystem.IsLinux() || pid <= 0) return false;
+        var sid = So.SessaoProcesso(pid);
+        var atual = So.SessaoAtual();
+        if (sid is not int s || s <= 0 || atual is not int a || s == a) return false;
+        try
+        {
+            var ini = inicioMinimo ?? So.TentarInicio(pid);
+            Directory.CreateDirectory(p.Base);
+            File.WriteAllText(CaminhoSessao(p), s + "|" + (ini?.ToString() ?? ""));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoSessao(p), e); return false; }
+    }
+
+    static List<EntradaArvore> ProcessosSessaoVivos(Perfil p, IReadOnlySet<int>? ignorar = null)
+    {
+        if (!OperatingSystem.IsLinux()) return [];
+        if (LerSessao(p) is not { } sessao || sessao.Sid <= 0) return [];
+        if (So.SessaoAtual() is int minha && sessao.Sid == minha) return [];
+        return So.ProcessosDaSessao(sessao.Sid, sessao.InicioMinimo, ignorar)
+            .Select(x => new EntradaArvore(x.Pid, x.Inicio, x.Nome))
+            .ToList();
     }
 
     public static Registro? Ler(Perfil p)
@@ -418,6 +520,7 @@ public static class PidArquivo
     {
         ApagarRegistro(Caminho(p));
         ApagarRegistro(CaminhoArvore(p));
+        ApagarRegistro(CaminhoSessao(p));
         ApagarScriptRegistrado(p);
     }
 
@@ -531,7 +634,8 @@ public static class PidArquivo
         }
 
         var arvoreDisco = LerArvore(p);
-        if (Ler(p) is { } r && (ignorar == null || !ignorar.Contains(r.Pid)))
+        var regPid = Ler(p);
+        if (regPid is { } r && (ignorar == null || !ignorar.Contains(r.Pid)))
         {
             var naArvore = arvoreDisco.FirstOrDefault(x => x.Pid == r.Pid && x.Inicio == r.Inicio);
             if (naArvore.Pid > 0 && EntradaViva(naArvore))
@@ -546,7 +650,28 @@ public static class PidArquivo
         foreach (var jvm in JvmsTomcat(p, tomcats, ignorar))
             AdicionarComDescendentes(jvm);
 
-        return encontrados.Values.ToList();
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (var item in ProcessosSessaoVivos(p, ignorar))
+                AdicionarComDescendentes(item);
+        }
+
+        var lista = encontrados.Values.ToList();
+        if (arvoreDisco.Count > 0 && lista.Count > 0 && regPid != null && ignorar == null)
+        {
+            var temNovo = lista.Any(novo => !arvoreDisco.Any(ant => ant.Pid == novo.Pid && ant.Inicio == novo.Inicio));
+            if (temNovo && Ler(p) == regPid)
+            {
+                var mesclados = new Dictionary<int, EntradaArvore>();
+                foreach (var ant in arvoreDisco)
+                    if (EntradaViva(ant)) mesclados.TryAdd(ant.Pid, ant);
+                foreach (var item in lista)
+                    mesclados[item.Pid] = item;
+                GravarArvore(p, mesclados.Values);
+            }
+        }
+
+        return lista;
     }
 
     public static EntradaArvore? ResolverPrincipal(
@@ -596,7 +721,7 @@ static class Job
         var h = CreateJobObject(IntPtr.Zero, null);
         if (h == IntPtr.Zero) return h;
         var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-        info.BasicLimitInformation.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        info.BasicLimitInformation.LimitFlags = 0x2000 | 0x0800;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
         var tam = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
         var ptr = Marshal.AllocHGlobal(tam);
         try
@@ -738,9 +863,11 @@ static class DesacopladoWindows
     const uint FileAttributeNormal = 0x00000080;
     const int StartfUseStdHandles = 0x00000100;
     const uint CreateNoWindow = 0x08000000;
+    const uint CreateBreakawayFromJob = 0x01000000;
     const uint CreateNewProcessGroup = 0x00000200;
     const uint CreateUnicodeEnvironment = 0x00000400;
     const uint ExtendedStartupInfoPresent = 0x00080000;
+    const int ErrorAccessDenied = 5;
     const uint WaitObject0 = 0;
     static readonly IntPtr ProcThreadAttributeHandleList = new(0x00020002);
 
@@ -801,7 +928,8 @@ static class DesacopladoWindows
                 throw ErroWin32("configurar handles herdados", Marshal.GetLastWin32Error());
 
             envPtr = AlocarBlocoAmbiente(psi.Environment);
-            var cmdLine = new StringBuilder(MontarLinhaComando(psi));
+            var cmdLineTexto = MontarLinhaComando(psi);
+            var cmdLine = new StringBuilder(cmdLineTexto);
             var cwd = string.IsNullOrWhiteSpace(psi.WorkingDirectory) ? null : psi.WorkingDirectory;
 
             var siEx = new STARTUPINFOEX
@@ -818,8 +946,21 @@ static class DesacopladoWindows
             };
 
             const uint flags = CreateNoWindow | CreateNewProcessGroup | CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
-            if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envPtr, cwd, ref siEx, out pi))
-                throw ErroWin32("iniciar " + psi.FileName, Marshal.GetLastWin32Error());
+            if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags | CreateBreakawayFromJob, envPtr, cwd, ref siEx, out pi))
+            {
+                var erro = Marshal.GetLastWin32Error();
+                if (erro == ErrorAccessDenied)
+                {
+                    Diag.Registrar("[aviso] CREATE_BREAKAWAY_FROM_JOB negado pelo Job Object atual ao iniciar " + psi.FileName + "; tentando sem a flag");
+                    cmdLine = new StringBuilder(cmdLineTexto);
+                    if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envPtr, cwd, ref siEx, out pi))
+                        throw ErroWin32("iniciar " + psi.FileName, Marshal.GetLastWin32Error());
+                }
+                else
+                {
+                    throw ErroWin32("iniciar " + psi.FileName, erro);
+                }
+            }
 
             var nomeExe = Path.GetFileNameWithoutExtension(psi.FileName.Trim().Trim('"'));
             var safeHandle = new SafeProcessHandle(pi.hProcess, ownsHandle: true);

@@ -104,12 +104,15 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
         if (o.Desacoplar)
         {
-            var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
+            var arquivoLog = LogArquivoComando.ReservarArquivoEm(Path.Combine(p.Base, "logs"), "pit-detach*.log", "pit-detach-");
             var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
             PidArquivo.Gravar(p, proc);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true, suportaProntoUrl: true);
-            return ConcluirDesacoplado(p, proc, arquivoLog);
+            return await ConcluirDesacopladoAsync(
+                p, proc, arquivoLog,
+                portaPronto: p.Porta > 0 ? p.Porta : null,
+                prontoRe: new Regex("Server startup in", RegexOptions.None, TimeSpan.FromMilliseconds(200))).ConfigureAwait(false);
         }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);

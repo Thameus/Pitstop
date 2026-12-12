@@ -65,7 +65,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         await ChecarLivre(p, o.Debug).ConfigureAwait(false);   // a mesma da tela: porta de debug e java.exe do pit.pid
         await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         Directory.CreateDirectory(p.Cache);
-        var arquivoLog = o.Desacoplar ? Path.Combine(p.Cache, "logs", "detach.log") : null;
+        var arquivoLog = o.Desacoplar ? LogArquivoComando.ReservarArquivo(p, "detach-") : null;
         Process? child = null;
         ProcessoDesacoplado? desacoplado = null;
         if (p.EhZip)
@@ -86,7 +86,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         r.EmitirAvisoMuitosPerfis(nome);
         AvisarAposProntoNoConsole(p, desacoplar: o.Desacoplar);
         return desacoplado != null
-            ? ConcluirDesacoplado(p, desacoplado, arquivoLog)
+            ? await ConcluirDesacopladoAsync(p, desacoplado, arquivoLog, portaPronto: null, prontoRe: ProntoRegex(p)).ConfigureAwait(false)
             : await AguardarSaida(child!).ConfigureAwait(false);
     }
 

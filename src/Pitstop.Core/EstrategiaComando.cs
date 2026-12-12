@@ -33,10 +33,13 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         await r.ExecutarAntesDeSubir(nome, p, null, parar).ConfigureAwait(false);
         if (o.Desacoplar)
         {
+            var portaOcupada = p.Porta > 0 && await Proc.PortaOcupada(p.Porta).ConfigureAwait(false);
             var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true);
-            return ConcluirDesacoplado(p, proc, arquivoLog, scriptDesacoplado);
+            var portaPronto = p.Porta > 0 && !portaOcupada ? p.Porta : (int?)null;
+            var prontoRe = p.ProntoLog != "" ? new Regex(Regex.Escape(p.ProntoLog), RegexOptions.None, TimeSpan.FromMilliseconds(200)) : null;
+            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto, prontoRe, scriptDesacoplado).ConfigureAwait(false);
         }
         var child = LancarConsole(p, out var script);
         r.EmitirAvisoMuitosPerfis(nome);
@@ -267,6 +270,8 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         public override Task Sinalizar()
         {
             r.EncerrarProcesso(pid, false);
+            foreach (var item in ativos)
+                if (item.Pid != pid) r.EncerrarProcesso(item.Pid, false);
             return Task.CompletedTask;
         }
 
@@ -279,8 +284,11 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
 
         public override Task<bool> Forcar()
         {
+            var paraMatar = p != null ? PidArquivo.ResolverAtivos(p) : [];
             r.Log(nome, "[pit] não encerrou em " + r.TimeoutParadaSeg + "s; forçando a árvore do processo " + pid);
             r.EncerrarProcesso(pid, true);
+            foreach (var item in paraMatar)
+                if (item.Pid != pid) r.EncerrarProcesso(item.Pid, true);
             return Task.FromResult(true);
         }
 
