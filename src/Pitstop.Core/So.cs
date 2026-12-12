@@ -500,8 +500,20 @@ public static class So
         {
             using var pr = Process.GetProcessById(pid);
             if (!pr.HasExited) pr.Kill(entireProcessTree: true);
+            return;
         }
-        catch (Exception e) when (FalhaDeProcesso(e)) { /* já saiu ou sem permissão: o stop confere depois se ainda vive */ }
+        catch (AggregateException)
+        {
+            // algum processo da árvore já saiu ou negou acesso (ex.: conhost): tenta matar apenas o pid alvo
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return; /* já saiu ou sem permissão: o stop confere depois se ainda vive */ }
+
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            if (!pr.HasExited) pr.Kill();
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { /* já saiu ou sem permissão */ }
     }
 
     static void TaskKill(int pid, bool forcar)

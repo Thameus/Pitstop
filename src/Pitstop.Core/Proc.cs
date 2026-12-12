@@ -605,7 +605,10 @@ public static class PidArquivo
         foreach (var d in So.Descendentes(pidRaiz, arvore))
         {
             if (!So.ProcessoVivo(d)) continue;
-            lista.Add(new EntradaArvore(d, So.TentarInicio(d), So.NomeProcesso(d) ?? ""));
+            var nome = So.NomeProcesso(d) ?? "";
+            // conhost.exe é criado pelo subsistema de console do Windows e não representa um processo do perfil
+            if (So.Windows && nome.Equals("conhost", StringComparison.OrdinalIgnoreCase)) continue;
+            lista.Add(new EntradaArvore(d, So.TentarInicio(d), nome));
         }
         return lista;
     }

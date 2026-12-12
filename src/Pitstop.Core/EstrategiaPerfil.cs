@@ -222,8 +222,11 @@ internal abstract class EstrategiaPerfil
                 So.Encerrar(item.Pid, forcar: true);
             So.Encerrar(pidPai, forcar: true);
         }
-        catch (Exception e) when (So.FalhaDeProcesso(e)) { Diag.Aviso("encerrar " + p.Nome + " após falha ao iniciar", e); }
-        PidArquivo.Limpar(p);
+        catch (Exception e) when (So.FalhaDeProcesso(e) || e is AggregateException) { Diag.Aviso("encerrar " + p.Nome + " após falha ao iniciar", e); }
+        finally
+        {
+            PidArquivo.Limpar(p);
+        }
     }
 
     static void ImprimirInicioDesacoplado(Perfil p, int pid, string? arquivoLog)
