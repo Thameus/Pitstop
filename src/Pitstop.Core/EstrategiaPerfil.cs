@@ -74,6 +74,9 @@ internal abstract class EstrategiaPerfil
         var procSaiuZero = false;
         var ignorarPai = new HashSet<int> { proc.Pid };
 
+        // Registra pit.script logo antes do laço de espera para que um Ctrl+C na CLI não deixe exec-* sem rastreamento.
+        if (script != null) PidArquivo.GravarScript(p, script);
+
         try
         {
             while (true)
@@ -134,7 +137,6 @@ internal abstract class EstrategiaPerfil
                     var ativos = PidArquivo.ResolverAtivos(p, ignorar: procSaiuZero ? ignorarPai : null);
                     if (procSaiuZero && ativos.Count > 0) PidArquivo.AtualizarPrincipal(p, ativos);
                     manterScript = true;
-                    if (script != null) PidArquivo.GravarScript(p, script);
                     var pidExibir = ativos.Count > 0
                         ? PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p)?.Pid).Pid
                         : (PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid);
@@ -175,11 +177,13 @@ internal abstract class EstrategiaPerfil
                         return 0;
                     }
                     manterScript = true;
-                    if (script != null) PidArquivo.GravarScript(p, script);
                     var pidFinal = ativosFinais.Count > 0
                         ? PidArquivo.EscolherPrincipal(ativosFinais, PidArquivo.Ler(p)?.Pid).Pid
                         : (PidArquivo.ResolverPrincipal(p)?.Pid ?? proc.Pid);
-                    ImprimirInicioDesacoplado(p, pidFinal, arquivoLog);
+                    var avisoTimeout = temCriterio
+                        ? $"prontidão ainda não confirmada em {(int)Tempos.TimeoutConcluirDesacoplado.TotalSeconds} s"
+                        : null;
+                    ImprimirInicioDesacoplado(p, pidFinal, arquivoLog, avisoTimeout);
                     return 0;
                 }
             }
@@ -187,7 +191,11 @@ internal abstract class EstrategiaPerfil
         finally
         {
             proc.Dispose();
-            if (script != null && !manterScript) ComandoApp.ApagarScript(script);
+            if (script != null && !manterScript)
+            {
+                ComandoApp.ApagarScript(script);
+                PidArquivo.LimparScript(p);
+            }
         }
     }
 
@@ -229,9 +237,10 @@ internal abstract class EstrategiaPerfil
         }
     }
 
-    static void ImprimirInicioDesacoplado(Perfil p, int pid, string? arquivoLog)
+    static void ImprimirInicioDesacoplado(Perfil p, int pid, string? arquivoLog, string? aviso = null)
     {
         var partes = new List<string> { $"[pit] {p.Nome} iniciado em segundo plano (pid {pid})" };
+        if (!string.IsNullOrWhiteSpace(aviso)) partes.Add(aviso);
         if (!string.IsNullOrWhiteSpace(p.Url)) partes.Add(p.Url);
         if (!string.IsNullOrWhiteSpace(arquivoLog)) partes.Add("log: " + arquivoLog);
         Console.WriteLine(string.Join(" | ", partes));

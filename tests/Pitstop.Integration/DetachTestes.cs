@@ -468,6 +468,14 @@ internal static class DetachTestes
                     ["prontoLog"] = "APP_PRONTO_RAPIDO_102",
                     ["comando"] = So.Windows ? "echo APP_PRONTO_RAPIDO_102\nping 127.0.0.1 -t >nul" : "echo APP_PRONTO_RAPIDO_102\nsleep 60",
                 },
+                ["timeout-sem-pronto-102"] = new JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["pasta"] = pastaCmd,
+                    ["shell"] = "auto",
+                    ["prontoLog"] = "NUNCA_APARECE_102",
+                    ["comando"] = So.Windows ? "echo SEM_PRONTO_102\nping 127.0.0.1 -t >nul" : "echo SEM_PRONTO_102\nsleep 60",
+                },
                 ["neto-tardio-102"] = new JsonObject
                 {
                     ["tipo"] = "comando",
@@ -520,6 +528,8 @@ internal static class DetachTestes
 
             await TestarFalhaPos500MsAsync(checar, Cli, cfgLida, pids);
             await TestarDescendentesTardiosAsync(checar, Cli, cfgLida, pidNeto1Arq, pidNeto2Arq, pids);
+            if (OperatingSystem.IsLinux())
+                await TestarSessaoObsoletaLinuxAsync(checar, Cli, cfgLida, exeTeste, fx, pids);
             await TestarJavaENpmETomcatAsync(checar, Cli, marcaBuildJava, pidJavaArq, npmPasta, portaNpm, pidNpmArq, catalinaPreservado, pidTcArq, pids);
 
             if (OperatingSystem.IsWindows())
@@ -643,6 +653,30 @@ internal static class DetachTestes
             $"#102 perfil com prontoLog rápido deve concluir bem antes do timeout de 10 s (code={prontoRap.Codigo}, ms={swRapido.ElapsedMilliseconds}, err='{prontoRap.Stderr}')");
         var downRap = await cli(null, ["down", "pronto-rapido-102"]);
         checar(downRap.Codigo == 0 && !So.ProcessoVivo(regRap!.Value.Pid), "#102 pit down deve parar perfil rápido");
+
+        // P2 #1 (pit.script gravado antes do fim da espera), P2 #2 (escrita atômica sem .tmp residual) e P2 #4 (aviso de timeout sem prontidão).
+        var pTimeout = Config.LerPerfil(cfgLida, "timeout-sem-pronto-102");
+        var arqScriptTimeout = Path.Combine(pTimeout.Base, "pit.script");
+        var upTimeoutTask = cli(null, ["up", "timeout-sem-pronto-102", "--detach"]);
+        var scriptCedo = await EsperarAsync(() => Task.FromResult(File.Exists(arqScriptTimeout)), 5000);
+        var cliAindaEsperando = !upTimeoutTask.IsCompleted;
+        checar(scriptCedo && cliAindaEsperando,
+            $"#102 pit.script deve ser gravado logo no início da espera (existe={scriptCedo}, cliEsperando={cliAindaEsperando})");
+        var upTimeout = await upTimeoutTask;
+        var regTimeout = PidArquivo.Ler(pTimeout);
+        if (regTimeout is { Pid: > 0 }) pids.Add(regTimeout.Value.Pid);
+        var tmpsRestantes = Directory.Exists(pTimeout.Base)
+            ? Directory.GetFiles(pTimeout.Base, "*.tmp.*").Length
+            : 0;
+        checar(upTimeout.Codigo == 0 &&
+            upTimeout.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal) &&
+            upTimeout.Stdout.Contains("prontidão ainda não confirmada", StringComparison.Ordinal) &&
+            tmpsRestantes == 0 &&
+            regTimeout is { Pid: > 0 } && So.ProcessoVivo(regTimeout.Value.Pid),
+            $"#102 timeout de 10 s com critério deve manter 'iniciado em segundo plano', avisar prontidão não confirmada e não deixar .tmp (code={upTimeout.Codigo}, tmps={tmpsRestantes}, out='{upTimeout.Stdout}', err='{upTimeout.Stderr}')");
+        var downTimeout = await cli(null, ["down", "timeout-sem-pronto-102"]);
+        checar(downTimeout.Codigo == 0 && !So.ProcessoVivo(regTimeout!.Value.Pid) && !File.Exists(arqScriptTimeout),
+            $"#102 pit down deve parar perfil que atingiu timeout de prontidão e limpar pit.script (code={downTimeout.Codigo})");
     }
 
     static async Task TestarDescendentesTardiosAsync(
@@ -676,8 +710,11 @@ internal static class DetachTestes
             var pNeto2 = Config.LerPerfil(cfgLida, "neto-pos-cli-102");
             var pidWrapper2 = PidArquivo.Ler(pNeto2)?.Pid ?? 0;
             if (pidWrapper2 > 0) pids.Add(pidWrapper2);
-            checar(upNeto2.Codigo == 0 && PidArquivo.LerSessao(pNeto2) is { Sid: > 0 },
-                $"#102 Linux: pit.sessao deve ser gravado em --detach (code={upNeto2.Codigo}, err='{upNeto2.Stderr}')");
+            var sessaoNeto2 = PidArquivo.LerSessao(pNeto2);
+            checar(upNeto2.Codigo == 0 &&
+                sessaoNeto2 is { Sid: > 0, InicioLider: >= 0 } &&
+                string.Equals(sessaoNeto2.Value.BootId, So.BootIdLinux(), StringComparison.Ordinal),
+                $"#102 Linux: pit.sessao deve ser gravado com sid|inicioLider|bootId em --detach (code={upNeto2.Codigo}, sessao={sessaoNeto2}, err='{upNeto2.Stderr}')");
             checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNeto2Arq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNeto2Arq))), 8000),
                 "#102 Linux: neto nascido após retorno da CLI deve gravar seu PID");
             var pidNeto2 = int.Parse(File.ReadAllText(pidNeto2Arq).Trim());
@@ -693,6 +730,107 @@ internal static class DetachTestes
             checar(downNeto2.Codigo == 0 && !So.ProcessoVivo(pidNeto2) &&
                 PidArquivo.Ler(pNeto2) == null && PidArquivo.LerArvore(pNeto2).Count == 0 && PidArquivo.LerSessao(pNeto2) == null,
                 $"#102 Linux: pit down deve encerrar neto pós-CLI via SID e limpar pit.sessao (code={downNeto2.Codigo}, vivo={So.ProcessoVivo(pidNeto2)})");
+        }
+    }
+
+    static async Task TestarSessaoObsoletaLinuxAsync(
+        Action<bool, string> checar,
+        Func<IReadOnlyDictionary<string, string>?, string[], Task<(int Codigo, string Stdout, string Stderr)>> cli,
+        JsonObject cfgLida,
+        string exeTeste,
+        string fx,
+        List<int> pids)
+    {
+        var pObs = Config.LerPerfil(cfgLida, "neto-pos-cli-102");
+        PidArquivo.Limpar(pObs);
+        Directory.CreateDirectory(pObs.Base);
+        var arqSessao = Path.Combine(pObs.Base, "pit.sessao");
+        var bootAtual = So.BootIdLinux();
+        checar(!string.IsNullOrWhiteSpace(bootAtual), "#102 Linux: So.BootIdLinux() deve retornar o boot_id atual");
+
+        async Task<int> IniciarSessaoAuxiliarAsync(string pidArq, int duracaoMs)
+        {
+            if (File.Exists(pidArq)) File.Delete(pidArq);
+            var psi = new ProcessStartInfo
+            {
+                FileName = "setsid",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add(exeTeste);
+            psi.ArgumentList.Add("--fake-neto-vivo");
+            psi.ArgumentList.Add("--pid-out");
+            psi.ArgumentList.Add(pidArq);
+            psi.ArgumentList.Add("--duracao-ms");
+            psi.ArgumentList.Add(duracaoMs.ToString());
+            using var pr = Process.Start(psi) ?? throw new Exception("não iniciou sessão auxiliar com setsid");
+            checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidArq))), 8000),
+                "#102 Linux: sessão auxiliar deve gravar seu PID");
+            var pid = int.Parse(File.ReadAllText(pidArq).Trim());
+            pids.Add(pid);
+            return pid;
+        }
+
+        // Sessão auxiliar independente (simula outro processo do sistema que compartilha ou reciclou um SID).
+        var pidAux = await IniciarSessaoAuxiliarAsync(Path.Combine(fx, "sessao-aux-102.pid"), 60000);
+        try
+        {
+            var sidAux = So.SessaoProcesso(pidAux);
+            var inicioAux = So.InicioStatLinux(pidAux);
+            checar(sidAux is int s && s == pidAux && s != So.SessaoAtual() && inicioAux is long,
+                $"#102 Linux: processo auxiliar deve ser líder de sessão isolada (pid={pidAux}, sid={sidAux}, atual={So.SessaoAtual()}, inicio={inicioAux})");
+            var sid = sidAux!.Value;
+            var inicio = inicioAux!.Value;
+
+            // (a) boot_id diferente: não pode adotar e deve apagar pit.sessao.
+            File.WriteAllText(arqSessao, $"{sid}|{inicio}|00000000-0000-0000-0000-000000000000");
+            var ativosBoot = PidArquivo.ResolverAtivos(pObs);
+            checar(ativosBoot.Count == 0 && !File.Exists(arqSessao) && PidArquivo.LerSessao(pObs) == null && So.ProcessoVivo(pidAux),
+                $"#102 Linux: pit.sessao com boot_id diferente deve ser descartado e apagado sem adotar sessão auxiliar (ativos={ativosBoot.Count}, existe={File.Exists(arqSessao)})");
+
+            // (a2) formato legado/incompleto (sem boot_id): não pode adotar e deve apagar pit.sessao.
+            File.WriteAllText(arqSessao, $"{sid}|{inicio}");
+            var ativosLegado = PidArquivo.ResolverAtivos(pObs);
+            checar(ativosLegado.Count == 0 && !File.Exists(arqSessao) && PidArquivo.LerSessao(pObs) == null && So.ProcessoVivo(pidAux),
+                $"#102 Linux: pit.sessao em formato legado/incompleto deve ser descartado e apagado sem adotar sessão auxiliar (ativos={ativosLegado.Count}, existe={File.Exists(arqSessao)})");
+
+            // (b) SID reciclado no mesmo boot (starttime diferente do líder vivo): ResolverAtivos não adota e pit down não mata.
+            var inicioAntigo = inicio > 10 ? inicio - 10 : inicio + 10;
+            File.WriteAllText(arqSessao, $"{sid}|{inicioAntigo}|{bootAtual}");
+            var ativosReciclado = PidArquivo.ResolverAtivos(pObs);
+            checar(ativosReciclado.Count == 0 && !File.Exists(arqSessao) && PidArquivo.LerSessao(pObs) == null,
+                $"#102 Linux: pit.sessao com SID reciclado (starttime diferente) não deve adotar sessão auxiliar e deve ser apagado (ativos={ativosReciclado.Count}, existe={File.Exists(arqSessao)})");
+
+            // Também comprovar via `pit down` direto com pit.sessao reciclado gravado em disco.
+            File.WriteAllText(arqSessao, $"{sid}|{inicioAntigo}|{bootAtual}");
+            _ = await cli(null, ["down", "neto-pos-cli-102"]);
+            checar(So.ProcessoVivo(pidAux) && !File.Exists(arqSessao),
+                $"#102 Linux: pit down com pit.sessao de SID reciclado não pode matar sessão auxiliar (vivo={So.ProcessoVivo(pidAux)}, existe={File.Exists(arqSessao)})");
+
+            // (c1) remoção automática de pit.sessao quando a sessão esvazia.
+            var pidCurto = await IniciarSessaoAuxiliarAsync(Path.Combine(fx, "sessao-curta-102.pid"), 300);
+            var sidCurto = So.SessaoProcesso(pidCurto) ?? pidCurto;
+            var inicioCurto = So.TentarInicio(pidCurto) ?? 1L;
+            File.WriteAllText(arqSessao, $"{sidCurto}|{inicioCurto}|{bootAtual}");
+            checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidCurto)), 8000),
+                "#102 Linux: sessão curta deveria encerrar antes da checagem de limpeza");
+            checar(File.Exists(arqSessao), "#102 Linux: pit.sessao deve existir antes de ResolverAtivos limpar sessão vazia");
+            var ativosVazio = PidArquivo.ResolverAtivos(pObs);
+            checar(ativosVazio.Count == 0 && !File.Exists(arqSessao) && PidArquivo.LerSessao(pObs) == null,
+                $"#102 Linux: ResolverAtivos deve apagar pit.sessao quando a sessão esvaziar (ativos={ativosVazio.Count}, existe={File.Exists(arqSessao)})");
+
+            // (c2) remoção automática de pit.sessao ao chamar PidArquivo.Gravar (nova execução sem sessão).
+            File.WriteAllText(arqSessao, $"{sid}|{inicio}|{bootAtual}");
+            checar(File.Exists(arqSessao), "#102 Linux: pit.sessao deve existir antes de PidArquivo.Gravar");
+            PidArquivo.Gravar(pObs, 424244, 123456L, "sh");
+            checar(!File.Exists(arqSessao) && PidArquivo.LerSessao(pObs) == null,
+                $"#102 Linux: PidArquivo.Gravar deve apagar pit.sessao antigo ao iniciar nova execução (existe={File.Exists(arqSessao)})");
+            PidArquivo.Limpar(pObs);
+        }
+        finally
+        {
+            MatarSeVivo(pidAux);
+            PidArquivo.Limpar(pObs);
         }
     }
 

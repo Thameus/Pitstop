@@ -193,7 +193,7 @@ public static class PidArquivo
 {
     public readonly record struct Registro(int Pid, long? Inicio);
     public readonly record struct EntradaArvore(int Pid, long? Inicio, string Nome);
-    public readonly record struct RegistroSessao(int Sid, long? InicioMinimo);
+    public readonly record struct RegistroSessao(int Sid, long InicioLider, string BootId);
 
     static string Caminho(Perfil p) => Path.Combine(p.Base, "pit.pid");
     static string CaminhoArvore(Perfil p) => Path.Combine(p.Base, "pit.arvore");
@@ -212,12 +212,13 @@ public static class PidArquivo
         : p.EhTomcat ? [So.Shell, "java", "javaw"]
         : [So.Shell, "node"];
 
-    /// <summary>Grava pit.pid e pit.arvore inicial para o processo informado.</summary>
+    /// <summary>Grava pit.pid e pit.arvore inicial para o processo informado, descartando eventual pit.sessao de execução anterior.</summary>
     public static void Gravar(Perfil p, int pid, long? inicio, string nome)
     {
         try
         {
             Directory.CreateDirectory(p.Base);
+            ApagarRegistro(CaminhoSessao(p));
             File.WriteAllText(Caminho(p), pid + "|" + (inicio?.ToString() ?? ""));
             GravarArvore(p, [new EntradaArvore(pid, inicio, nome)]);
         }
@@ -333,7 +334,7 @@ public static class PidArquivo
             var inicio = proc.Inicio();
             var nomePai = proc.NomeProcesso();
             Gravar(p, proc.Pid, inicio, nomePai);
-            TentarRegistrarSessao(p, proc.Pid, inicio);
+            TentarRegistrarSessao(p, proc.Pid);
         }
         catch (Exception e) when (So.FalhaDeProcesso(e)) { /* sem arquivo só perde o stop de outra instância */ }
     }
@@ -394,10 +395,10 @@ public static class PidArquivo
             {
                 if (LerSessao(p) == null)
                 {
-                    if (!TentarRegistrarSessao(p, pidPai, inicioMinimoSessao))
+                    if (!TentarRegistrarSessao(p, pidPai))
                     {
                         foreach (var item in mapa.Values)
-                            if (TentarRegistrarSessao(p, item.Pid, inicioMinimoSessao ?? item.Inicio))
+                            if (TentarRegistrarSessao(p, item.Pid))
                                 break;
                     }
                 }
@@ -415,33 +416,58 @@ public static class PidArquivo
         catch (Exception e) when (So.FalhaDeProcesso(e)) { Diag.Aviso("capturar descendentes de " + p.Nome, e); }
     }
 
-    public static RegistroSessao? LerSessao(Perfil p)
+    public static RegistroSessao? LerSessao(Perfil p) => LerSessaoValidada(p)?.Registro;
+
+    static (RegistroSessao Registro, string Bruto)? LerSessaoValidada(Perfil p)
     {
         if (!OperatingSystem.IsLinux()) return null;
         try
         {
             var arq = CaminhoSessao(p);
             if (!File.Exists(arq)) return null;
-            var t = File.ReadAllText(arq).Trim().Split('|');
-            if (int.TryParse(t[0], out var sid) && sid > 0)
-                return new RegistroSessao(sid, t.Length > 1 && long.TryParse(t[1], out var i) ? i : null);
+            var bruto = File.ReadAllText(arq).Trim();
+            var t = bruto.Split('|');
+            if (t.Length != 3 ||
+                !int.TryParse(t[0], out var sid) || sid <= 0 ||
+                !long.TryParse(t[1], out var inicioLider) || inicioLider < 0 ||
+                string.IsNullOrWhiteSpace(t[2]))
+            {
+                ApagarSessaoSeIgual(p, bruto);
+                return null;
+            }
+            var bootAtual = So.BootIdLinux();
+            if (string.IsNullOrEmpty(bootAtual) || !string.Equals(t[2], bootAtual, StringComparison.Ordinal))
+            {
+                ApagarSessaoSeIgual(p, bruto);
+                return null;
+            }
+            // Se o PID do líder ainda (ou novamente) existe em /proc com outro starttime, o SID foi reciclado.
+            if (So.InicioStatLinux(sid) is long inicioAtual && inicioAtual != inicioLider)
+            {
+                ApagarSessaoSeIgual(p, bruto);
+                return null;
+            }
+            return (new RegistroSessao(sid, inicioLider, t[2]), bruto);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("ler " + CaminhoSessao(p), e); }
         return null;
     }
 
-    static bool TentarRegistrarSessao(Perfil p, int pid, long? inicioMinimo)
+    static bool TentarRegistrarSessao(Perfil p, int pid)
     {
         if (!OperatingSystem.IsLinux() || pid <= 0) return false;
         var sid = So.SessaoProcesso(pid);
         var atual = So.SessaoAtual();
         if (sid is not int s || s <= 0 || atual is not int a || s == a) return false;
+        var bootId = So.BootIdLinux();
+        var inicioLider = So.InicioStatLinux(s);
+        if (string.IsNullOrEmpty(bootId) || inicioLider is not long iniLider || iniLider < 0) return false;
+        if (pid != s && So.InicioStatLinux(pid) is long iniPid && iniLider > iniPid) return false;
         try
         {
-            var ini = inicioMinimo ?? So.TentarInicio(pid);
             Directory.CreateDirectory(p.Base);
-            File.WriteAllText(CaminhoSessao(p), s + "|" + (ini?.ToString() ?? ""));
+            EscreverAtomico(CaminhoSessao(p), $"{s}|{iniLider}|{bootId}");
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoSessao(p), e); return false; }
@@ -450,11 +476,27 @@ public static class PidArquivo
     static List<EntradaArvore> ProcessosSessaoVivos(Perfil p, IReadOnlySet<int>? ignorar = null)
     {
         if (!OperatingSystem.IsLinux()) return [];
-        if (LerSessao(p) is not { } sessao || sessao.Sid <= 0) return [];
+        if (LerSessaoValidada(p) is not var (sessao, bruto) || sessao.Sid <= 0) return [];
         if (So.SessaoAtual() is int minha && sessao.Sid == minha) return [];
-        return So.ProcessosDaSessao(sessao.Sid, sessao.InicioMinimo, ignorar)
+        var encontrados = So.ProcessosDaSessao(sessao.Sid, sessao.InicioLider, ignorar)
             .Select(x => new EntradaArvore(x.Pid, x.Inicio, x.Nome))
             .ToList();
+        if (encontrados.Count == 0 && ignorar == null)
+            ApagarSessaoSeIgual(p, bruto);
+        return encontrados;
+    }
+
+    static void ApagarSessaoSeIgual(Perfil p, string esperado)
+    {
+        var arq = CaminhoSessao(p);
+        try
+        {
+            if (!File.Exists(arq)) return;
+            if (string.Equals(File.ReadAllText(arq).Trim(), esperado, StringComparison.Ordinal))
+                File.Delete(arq);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("apagar " + arq, e); }
     }
 
     public static Registro? Ler(Perfil p)
@@ -492,14 +534,32 @@ public static class PidArquivo
 
     static void GravarArvore(Perfil p, IEnumerable<EntradaArvore> entradas)
     {
+        var destino = CaminhoArvore(p);
         try
         {
             Directory.CreateDirectory(p.Base);
             var linhas = entradas.GroupBy(x => x.Pid).Select(g => g.First())
                 .Select(x => $"{x.Pid}|{x.Inicio?.ToString() ?? ""}|{x.Nome}");
-            File.WriteAllLines(CaminhoArvore(p), linhas);
+            var conteudo = string.Join(Environment.NewLine, linhas);
+            if (conteudo.Length > 0) conteudo += Environment.NewLine;
+            EscreverAtomico(destino, conteudo);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoArvore(p), e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + destino, e); }
+    }
+
+    static void EscreverAtomico(string destino, string conteudo)
+    {
+        var tmp = destino + ".tmp." + Guid.NewGuid().ToString("N")[..6];
+        try
+        {
+            File.WriteAllText(tmp, conteudo);
+            File.Move(tmp, destino, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch { /* melhor esforço ao limpar temporário */ }
+            throw;
+        }
     }
 
     /// <summary>Atualiza pit.pid (no formato compatível pid|inicio) e pit.arvore para processos sobreviventes.</summary>
@@ -534,6 +594,9 @@ public static class PidArquivo
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("gravar " + CaminhoScript(p), e); }
     }
+
+    /// <summary>Remove apenas o ponteiro pit.script (usado quando o script temporário já foi descartado antes de concluir).</summary>
+    public static void LimparScript(Perfil p) => ApagarRegistro(CaminhoScript(p));
 
     // só apaga um exec-* dentro da pasta de scripts do próprio perfil: o caminho vem de um arquivo e não é confiável
     static void ApagarScriptRegistrado(Perfil p)
@@ -704,8 +767,11 @@ public static class PidArquivo
 }
 
 /// <summary>
-/// Job Object com KILL_ON_JOB_CLOSE. O handle só fecha quando o processo do runner termina (de qualquer jeito,
-/// inclusive kill pelo Gerenciador de Tarefas): aí o Windows derruba os Tomcats/Maven/java filhos. Só Windows.
+/// Job Object com KILL_ON_JOB_CLOSE e BREAKAWAY_OK. O handle só fecha quando o processo do runner termina
+/// (de qualquer jeito, inclusive kill pelo Gerenciador de Tarefas): aí o Windows derruba os filhos comuns
+/// (Tomcats/Maven/java). JOB_OBJECT_LIMIT_BREAKAWAY_OK permite que apenas processos lançados explicitamente
+/// com CREATE_BREAKAWAY_FROM_JOB (modo --detach) saiam deste Job, mantendo o encerramento automático dos demais filhos.
+/// Só Windows.
 /// </summary>
 static class Job
 {
@@ -718,6 +784,10 @@ static class Job
         catch (Exception e) when (So.FalhaDeProcesso(e)) { /* o filho já saiu: nada a prender no job */ }
     }
 
+    /// <summary>
+    /// Cria o Job do runner com KILL_ON_JOB_CLOSE (encerra filhos comuns ao fechar) e BREAKAWAY_OK
+    /// (autoriza escape explícito via CREATE_BREAKAWAY_FROM_JOB no --detach).
+    /// </summary>
     static IntPtr Criar()
     {
         if (!So.Windows) return IntPtr.Zero;

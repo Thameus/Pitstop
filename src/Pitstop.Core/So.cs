@@ -160,6 +160,22 @@ public static class So
 
     public readonly record struct ProcessoSessao(int Pid, long Inicio, string Nome);
 
+    static readonly string? BootIdCache = LerBootIdLinux();
+
+    static string? LerBootIdLinux()
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try
+        {
+            var txt = File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
+            return txt.Length > 0 ? txt : null;
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return null; }
+    }
+
+    /// <summary>Identificador único do boot atual no Linux (/proc/sys/kernel/random/boot_id); nulo fora do Linux ou se indisponível.</summary>
+    public static string? BootIdLinux() => BootIdCache;
+
     /// <summary>Sessão (SID) do processo atual no Linux; nulo fora do Linux ou se /proc estiver indisponível.</summary>
     public static int? SessaoAtual() => SessaoProcesso(Environment.ProcessId);
 
@@ -170,6 +186,13 @@ public static class So
         return LerStatLinux(pid, out var estado, out var sid, out _) && estado is not ("Z" or "X" or "x") && sid > 0
             ? sid
             : null;
+    }
+
+    /// <summary>Marca de início (starttime em /proc/&lt;pid&gt;/stat) do PID no Linux; nulo fora do Linux ou se o PID não existir.</summary>
+    public static long? InicioStatLinux(int pid)
+    {
+        if (!OperatingSystem.IsLinux() || pid <= 0) return null;
+        return LerStatLinux(pid, out _, out _, out var starttime) ? starttime : null;
     }
 
     static bool LerStatLinux(int pid, out string estado, out int sid, out long starttime)
