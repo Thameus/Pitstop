@@ -709,7 +709,7 @@ public static class PidArquivo
         }
 
         var raizes = new List<int>();
-        if (principalVivo && pidPrincipal > 0 && alvos.ContainsKey(pidPrincipal) && !cobertos.Contains(pidPrincipal))
+        if (pidPrincipal > 0 && alvos.ContainsKey(pidPrincipal) && !cobertos.Contains(pidPrincipal))
             raizes.Add(pidPrincipal);
         foreach (var alvoPid in alvos.Keys)
             if (alvoPid != pidPrincipal && !cobertos.Contains(alvoPid))

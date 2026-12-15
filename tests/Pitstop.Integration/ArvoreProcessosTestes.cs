@@ -187,6 +187,18 @@ internal static class ArvoreProcessosTestes
         checar(raizes.SequenceEqual([100, 400]),
             $"#102 sinalização única: deve retornar apenas raízes independentes [100,400] pulando filhos/netos e mortos (obtido: [{string.Join(",", raizes)}])");
 
+        // Cenário externo (pit down, e == null -> principalVivo == false) com pidPrincipal vivo em ativos: deve retornar [100,400], nunca vazio.
+        var raizesExterno = PidArquivo.SelecionarRaizesParaEncerrar(
+            pidPrincipal: 100,
+            inicioPrincipal: 500,
+            principalVivo: false,
+            ativos: ativos,
+            arvore: arvore,
+            obterInicio: pid => inicios.TryGetValue(pid, out var t) ? t : null,
+            verificarViva: e => inicios.ContainsKey(e.Pid));
+        checar(raizesExterno.SequenceEqual([100, 400]),
+            $"#102 sinalização única (externo/pit down): pidPrincipal vivo em ativos deve ser retornado [100,400] (obtido: [{string.Join(",", raizesExterno)}])");
+
         // Pai principal morto (100 fora): 200 vira a única raiz da subárvore [200,300].
         var iniciosSem100 = new Dictionary<int, long> { [200] = 510, [300] = 520 };
         var raizesSemPai = PidArquivo.SelecionarRaizesParaEncerrar(

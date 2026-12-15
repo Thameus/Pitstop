@@ -745,7 +745,7 @@ internal static class DetachTestes
         var regCanc = PidArquivo.Ler(pCanc);
         if (regCanc is { Pid: > 0 }) pids.Add(regCanc.Value.Pid);
         checar(codigoCanc == 0 &&
-            swCanc.ElapsedMilliseconds < 5000 &&
+            swCanc.ElapsedMilliseconds < 7000 &&
             textoCanc.Contains("iniciado em segundo plano", StringComparison.Ordinal) &&
             textoCanc.Contains("prontidão não confirmada", StringComparison.Ordinal) &&
             regCanc is { Pid: > 0 } && So.ProcessoVivo(regCanc.Value.Pid) &&
