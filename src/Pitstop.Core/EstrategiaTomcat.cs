@@ -104,12 +104,16 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
         foreach (var x in Tomcat.PrepararBase(p)) Console.WriteLine("[pit] " + x.Contexto + " -> " + x.DocBase);
         if (o.Desacoplar)
         {
-            var arquivoLog = Path.Combine(p.Base, "logs", "pit-detach.log");
+            var arquivoLog = LogArquivoComando.ReservarArquivoEm(Path.Combine(p.Base, "logs"), "pit-detach*.log", "pit-detach-");
             var proc = Tomcat.CatalinaDesacoplado(p, o.Debug ? "jpda run" : "run", o.Debug, arquivoLog);
             PidArquivo.Gravar(p, proc);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true, suportaProntoUrl: true);
-            return ConcluirDesacoplado(p, proc, arquivoLog);
+            return await ConcluirDesacopladoAsync(
+                p, proc, arquivoLog,
+                portaPronto: p.Porta > 0 ? p.Porta : null,
+                prontoRe: new Regex("Server startup in", RegexOptions.None, TimeSpan.FromMilliseconds(200)),
+                parar: parar).ConfigureAwait(false);
         }
         var child = Tomcat.Catalina(p, o.Debug ? "jpda run" : "run", o.Debug, redirecionar: false);
         PidArquivo.Gravar(p, child);
@@ -353,13 +357,18 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             var ignorar = IgnorarStop(arvore);
             if (e != null)
             {
+                long? inicioChild = null;
                 try
                 {
                     if (!e.Child.HasExited && So.ProcessoVivo(e.Child.Id))
-                        conhecidos[e.Child.Id] = new PidArquivo.EntradaArvore(e.Child.Id, So.TentarInicio(e.Child.Id), PidArquivo.NomeProcessoSeguro(e.Child));
+                    {
+                        inicioChild = So.TentarInicio(e.Child.Id);
+                        conhecidos[e.Child.Id] = new PidArquivo.EntradaArvore(e.Child.Id, inicioChild, PidArquivo.NomeProcessoSeguro(e.Child));
+                    }
                 }
                 catch (Exception ex) when (So.FalhaDeProcesso(ex)) { /* o processo acoplado saiu agora: os descendentes abaixo cobrem o resto */ }
-                foreach (var d in PidArquivo.DescendentesVivos(e.Child.Id, arvore))
+                inicioChild ??= conhecidos.TryGetValue(e.Child.Id, out var prevChild) ? prevChild.Inicio : null;
+                foreach (var d in PidArquivo.DescendentesVivos(e.Child.Id, arvore, inicioChild))
                     if (ignorar == null || !ignorar.Contains(d.Pid)) conhecidos[d.Pid] = d;
             }
             foreach (var item in PidArquivo.ResolverAtivos(p, arvore, ignorar: ignorar))
@@ -373,7 +382,7 @@ internal sealed class EstrategiaTomcat : EstrategiaPerfil
             }
             foreach (var v in vivos.ToArray())
             {
-                foreach (var d in PidArquivo.DescendentesVivos(v.Pid, arvore))
+                foreach (var d in PidArquivo.DescendentesVivos(v.Pid, arvore, v.Inicio))
                 {
                     if (ignorar != null && ignorar.Contains(d.Pid)) continue;
                     conhecidos[d.Pid] = d;

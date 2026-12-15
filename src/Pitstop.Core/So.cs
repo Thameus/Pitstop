@@ -134,26 +134,158 @@ public static class So
         catch (Exception e) when (FalhaDeProcesso(e)) { return null; /* saiu ou sem acesso: sem nome */ }
     }
 
-    /// <summary>Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz).</summary>
-    public static List<int> Descendentes(int raiz, ArvoreProcessos? arvore = null)
+    /// <summary>
+    /// Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz),
+    /// filtrando <c>início(filho) &gt;= início(pai)</c> em cada nível para impedir adoção de processos alheios
+    /// por reúso de PID. Quando <paramref name="inicioRaiz"/> é informado e o PID da raiz já pertence a outro
+    /// processo (<c>atual != inicioRaiz</c>), devolve lista vazia sem descer.
+    /// </summary>
+    public static List<int> Descendentes(
+        int raiz,
+        ArvoreProcessos? arvore = null,
+        long? inicioRaiz = null,
+        Func<int, long?>? obterInicio = null)
     {
         if (raiz <= 0) return [];
         var mapa = (arvore ?? ArvoreProcessos.Capturar())?.Filhos;
         if (mapa == null) return [];
+        var consultar = obterInicio ?? TentarInicio;
+        var cacheInicio = new Dictionary<int, long?>();
+        long? InicioDe(int pid)
+        {
+            if (cacheInicio.TryGetValue(pid, out var salvo)) return salvo;
+            var lido = consultar(pid);
+            cacheInicio[pid] = lido;
+            return lido;
+        }
+
+        var atualRaiz = InicioDe(raiz);
+        long iniRaiz;
+        if (inicioRaiz is long esperado)
+        {
+            // Se o PID da raiz ainda (ou novamente) existe com outra marca de início, já pertence a outro dono.
+            if (atualRaiz is long atual && atual != esperado) return [];
+            iniRaiz = esperado;
+        }
+        else if (atualRaiz is long atual)
+        {
+            iniRaiz = atual;
+        }
+        else
+        {
+            // Sem marca de início conhecida nem legível para a raiz, não há como validar a linhagem com segurança.
+            return [];
+        }
+
         var ordem = new List<int>();
         var visitados = new HashSet<int> { raiz };
-        void Andar(int atual)
+        void Andar(int atual, long iniAtual)
         {
             if (!mapa.TryGetValue(atual, out var filhos)) return;
             foreach (var f in filhos)
             {
                 if (!visitados.Add(f)) continue;
-                Andar(f);
+                if (InicioDe(f) is not long iniFilho || iniFilho < iniAtual) continue;
+                Andar(f, iniFilho);
                 ordem.Add(f);
             }
         }
-        Andar(raiz);
+        Andar(raiz, iniRaiz);
         return ordem;
+    }
+
+    // ---------------------------------------------------------------- sessão Linux (/proc)
+
+    public readonly record struct ProcessoSessao(int Pid, long Inicio, string Nome);
+
+    static readonly string? BootIdCache = LerBootIdLinux();
+
+    static string? LerBootIdLinux()
+    {
+        if (!OperatingSystem.IsLinux()) return null;
+        try
+        {
+            var txt = File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
+            return txt.Length > 0 ? txt : null;
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return null; }
+    }
+
+    /// <summary>Identificador único do boot atual no Linux (/proc/sys/kernel/random/boot_id); nulo fora do Linux ou se indisponível.</summary>
+    public static string? BootIdLinux() => BootIdCache;
+
+    /// <summary>Sessão (SID) do processo atual no Linux; nulo fora do Linux ou se /proc estiver indisponível.</summary>
+    public static int? SessaoAtual() => SessaoProcesso(Environment.ProcessId);
+
+    /// <summary>Sessão (SID) de <paramref name="pid"/> lida de /proc/&lt;pid&gt;/stat no Linux.</summary>
+    public static int? SessaoProcesso(int pid)
+    {
+        if (!OperatingSystem.IsLinux() || pid <= 0) return null;
+        return LerStatLinux(pid, out var estado, out var sid, out _) && estado is not ("Z" or "X" or "x") && sid > 0
+            ? sid
+            : null;
+    }
+
+    /// <summary>Marca de início (starttime em /proc/&lt;pid&gt;/stat) do PID no Linux; nulo fora do Linux ou se o PID não existir.</summary>
+    public static long? InicioStatLinux(int pid)
+    {
+        if (!OperatingSystem.IsLinux() || pid <= 0) return null;
+        return LerStatLinux(pid, out _, out _, out var starttime) ? starttime : null;
+    }
+
+    static bool LerStatLinux(int pid, out string estado, out int sid, out long starttime)
+    {
+        estado = "";
+        sid = 0;
+        starttime = 0;
+        try
+        {
+            var stat = File.ReadAllText($"/proc/{pid}/stat");
+            var fim = stat.LastIndexOf(')');
+            if (fim < 0 || fim + 2 >= stat.Length) return false;
+            var resto = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            // campos após "(comm)": [0]=state, [1]=ppid, [2]=pgrp, [3]=session (SID), ..., [19]=starttime
+            if (resto.Length <= 19) return false;
+            estado = resto[0];
+            return int.TryParse(resto[3], out sid) && long.TryParse(resto[19], out starttime);
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return false; }
+    }
+
+    /// <summary>
+    /// Lista processos vivos da sessão Linux <paramref name="sid"/> iniciados a partir de <paramref name="inicioMinimo"/>,
+    /// ignorando o próprio processo, zumbis, PIDs em <paramref name="ignorar"/> e comandos <c>catalina stop</c>.
+    /// </summary>
+    public static List<ProcessoSessao> ProcessosDaSessao(int sid, long? inicioMinimo = null, IReadOnlySet<int>? ignorar = null)
+    {
+        var lista = new List<ProcessoSessao>();
+        if (!OperatingSystem.IsLinux() || sid <= 0) return lista;
+        var meuPid = Environment.ProcessId;
+        try
+        {
+            // Enumerar "/proc" sem padrão glob ("[0-9]*" é tratado como literal no .NET em Linux).
+            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(dir), out var pid) || pid <= 0 || pid == meuPid) continue;
+                if (ignorar != null && ignorar.Contains(pid)) continue;
+                if (!LerStatLinux(pid, out var estado, out var sidProc, out var inicio)) continue;
+                if (sidProc != sid || estado is "Z" or "X" or "x") continue;
+                if (inicioMinimo is long min && inicio < min) continue;
+                try
+                {
+                    var bytes = File.ReadAllBytes(Path.Combine(dir, "cmdline"));
+                    if (bytes.Length > 0)
+                    {
+                        var args = Encoding.UTF8.GetString(bytes).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                        if (EhComandoStopTomcat(args)) continue;
+                    }
+                }
+                catch (Exception e) when (FalhaDeProcesso(e)) { /* processo saiu ou cmdline ilegível */ }
+                lista.Add(new ProcessoSessao(pid, inicio, NomeProcesso(pid) ?? ""));
+            }
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { Diag.Aviso("listar processos da sessão " + sid + " em /proc", e); }
+        return lista;
     }
 
     // ---------------------------------------------------------------- descoberta de processos Tomcat e porta
@@ -429,8 +561,20 @@ public static class So
         {
             using var pr = Process.GetProcessById(pid);
             if (!pr.HasExited) pr.Kill(entireProcessTree: true);
+            return;
         }
-        catch (Exception e) when (FalhaDeProcesso(e)) { /* já saiu ou sem permissão: o stop confere depois se ainda vive */ }
+        catch (AggregateException)
+        {
+            // algum processo da árvore já saiu ou negou acesso (ex.: conhost): tenta matar apenas o pid alvo
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { return; /* já saiu ou sem permissão: o stop confere depois se ainda vive */ }
+
+        try
+        {
+            using var pr = Process.GetProcessById(pid);
+            if (!pr.HasExited) pr.Kill();
+        }
+        catch (Exception e) when (FalhaDeProcesso(e)) { /* já saiu ou sem permissão */ }
     }
 
     static void TaskKill(int pid, bool forcar)
@@ -451,10 +595,11 @@ public static class So
         catch { /* taskkill ausente/negado: o fallback e o timeout do stop vão tratar */ }
     }
 
-    /// <summary>pid e descendentes, filhos primeiro (lidos de /proc/&lt;pid&gt;/stat: o 4º campo é o pai).</summary>
+    /// <summary>pid e descendentes, filhos primeiro (lidos de /proc/&lt;pid&gt;/stat: ppid e starttime com filtro início(filho) &gt;= início(pai) por nível).</summary>
     static List<int> ArvoreUnix(int raiz)
     {
         var filhos = new Dictionary<int, List<int>>();
+        var inicios = new Dictionary<int, long>();
         try
         {
             foreach (var d in Directory.EnumerateDirectories("/proc"))
@@ -464,23 +609,38 @@ public static class So
                 {
                     var stat = File.ReadAllText(Path.Combine(d, "stat"));
                     // "pid (comm) estado ppid ...": o comm pode ter espaço e parêntese, então corta no último ')'
-                    var resto = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
-                    if (resto.Length > 1 && int.TryParse(resto[1], out var pai))
+                    var fim = stat.LastIndexOf(')');
+                    if (fim < 0 || fim + 2 >= stat.Length) continue;
+                    var resto = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (resto.Length > 19 && int.TryParse(resto[1], out var pai) && long.TryParse(resto[19], out var ini))
+                    {
+                        inicios[pid] = ini;
                         (filhos.TryGetValue(pai, out var l) ? l : filhos[pai] = []).Add(pid);
+                    }
                 }
                 catch { /* processo saiu durante a leitura */ }
             }
         }
         catch { /* sem /proc: fica só o próprio pid */ }
         var ordem = new List<int>();
+        if (!inicios.TryGetValue(raiz, out var iniRaiz))
+        {
+            ordem.Add(raiz);
+            return ordem;
+        }
         var visitados = new HashSet<int>();
-        void Andar(int p)
+        void Andar(int p, long iniP)
         {
             if (!visitados.Add(p)) return;
-            if (filhos.TryGetValue(p, out var l)) foreach (var f in l) Andar(f);
+            if (filhos.TryGetValue(p, out var l))
+            {
+                foreach (var f in l)
+                    if (inicios.TryGetValue(f, out var iniF) && iniF >= iniP)
+                        Andar(f, iniF);
+            }
             ordem.Add(p);
         }
-        Andar(raiz);
+        Andar(raiz, iniRaiz);
         return ordem;
     }
 

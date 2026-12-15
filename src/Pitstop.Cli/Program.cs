@@ -106,8 +106,15 @@ static partial class Cli
     static Task<int> Logs(ContextoCli c)
     {
         var p = c.Perfil;
-        if (!p.EhComando && !p.EhTomcat) throw new ErroRunner("logs persistidos estão disponíveis para perfis Comando e Tomcat");
-        var linhas = p.EhComando ? LogArquivoComando.LerUltimo(p, Config.ReplayMax) : Tomcat.LerUltimoLog(p, Config.ReplayMax);
+        IEnumerable<string> linhas;
+        if (p.EhTomcat)
+            linhas = Tomcat.LerUltimoLog(p, Config.ReplayMax);
+        else if (p.EhComando)
+            linhas = LogArquivoComando.LerUltimo(p, Config.ReplayMax);
+        else if (LogArquivoComando.Arquivos(p).Length > 0)
+            linhas = LogArquivoComando.LerUltimo(p, Config.ReplayMax);
+        else
+            throw new ErroRunner("nenhum log persistido encontrado para " + p.Nome + " (disponível para Comando, Tomcat ou perfis iniciados com --detach)");
         foreach (var l in linhas) Console.WriteLine(l);
         return Task.FromResult(0);
     }
@@ -274,15 +281,13 @@ static partial class Cli
     /// </summary>
     static async Task<int> NoTerminal(Runner runner, string nome, bool debug, bool build, bool semCompilar, bool detach)
     {
-        // --detach: o processo sobe fora deste console e a CLI sai logo (sem Ctrl+C a repassar)
-        if (detach) return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar, Desacoplar: true));
         using var cancelamento = new CancellationTokenSource();
         using var sinal = PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
         {
             c.Cancel = true;
             cancelamento.Cancel();
         });
-        return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar), cancelamento.Token);
+        return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar, Desacoplar: detach), cancelamento.Token);
     }
 
     /// <summary>Tela com console: fechar a janela ou Ctrl+C derruba o runner e os Tomcats dele.</summary>

@@ -280,15 +280,18 @@ public sealed class LogArquivoComando : IDisposable
         writer = new StreamWriter(fs, new UTF8Encoding(false)) { AutoFlush = true };
     }
 
-    /// <summary>Cria a pasta de logs, rotaciona antigos e devolve o caminho de um novo arquivo de log.</summary>
-    public static string ReservarArquivo(Perfil p)
+    /// <summary>Cria a pasta, rotaciona antigos pelo padrão informado e devolve o caminho de um novo arquivo de log.</summary>
+    public static string ReservarArquivoEm(string dir, string padrao = "*.log", string prefixo = "", int maxArquivos = MaxArquivos)
     {
-        var dir = Diretorio(p);
         Directory.CreateDirectory(dir);
-        Rotacionar(dir, MaxArquivos - 1);
-        var nome = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6] + ".log";
+        Rotacionar(dir, Math.Max(0, maxArquivos - 1), padrao);
+        var nome = prefixo + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6] + ".log";
         return Path.Combine(dir, nome);
     }
+
+    /// <summary>Cria a pasta de logs do perfil, rotaciona antigos e devolve o caminho de um novo arquivo de log.</summary>
+    public static string ReservarArquivo(Perfil p, string prefixo = "") =>
+        ReservarArquivoEm(Diretorio(p), "*.log", prefixo, MaxArquivos);
 
     public static LogArquivoComando Abrir(Perfil p) => new(ReservarArquivo(p));
 
@@ -327,11 +330,15 @@ public sealed class LogArquivoComando : IDisposable
 
     public static string Diretorio(Perfil p) => Path.Combine(p.Cache, "logs");
 
-    public static string[] Arquivos(Perfil p)
+    public static string[] Arquivos(Perfil p) => ArquivosEm(Diretorio(p), "*.log");
+
+    public static string[] ArquivosEm(string dir, string padrao = "*.log")
     {
-        var dir = Diretorio(p);
         if (!Directory.Exists(dir)) return [];
-        return Directory.GetFiles(dir, "*.log").OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
+        return Directory.GetFiles(dir, padrao)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .ThenByDescending(f => Path.GetFileName(f), StringComparer.Ordinal)
+            .ToArray();
     }
 
     public static IEnumerable<string> LerUltimo(Perfil p, int maxLinhas = 1500)
@@ -339,11 +346,10 @@ public sealed class LogArquivoComando : IDisposable
         return Diag.LerFim(Arquivos(p).FirstOrDefault(), maxLinhas);
     }
 
-    static void Rotacionar(string dir, int manter)
+    static void Rotacionar(string dir, int manter, string padrao = "*.log")
     {
         if (!Directory.Exists(dir)) return;
-        var arquivos = Directory.GetFiles(dir, "*.log")
-            .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
+        var arquivos = ArquivosEm(dir, padrao);
         foreach (var velho in arquivos.Skip(Math.Max(0, manter)))
             try { File.Delete(velho); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Diag.Aviso("log antigo não apagado: " + velho, e); }

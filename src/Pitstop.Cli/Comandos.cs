@@ -144,7 +144,7 @@ static partial class Cli
         new()
         {
             Nome = "logs", Posicional = Posicional.Perfil,
-            Ajuda = [new("logs <perfil>", "último log persistido de Comando ou Tomcat")],
+            Ajuda = [new("logs <perfil>", "último log persistido (Comando, Tomcat ou execuções --detach)")],
             Executar = Logs,
         },
         new()

@@ -4,6 +4,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
+if (Pitstop.Integration.DetachTestes.TentarHelperAsync(args).GetAwaiter().GetResult())
+    return;
+
 if (args is ["--readiness-helper"])
 {
     await Task.Delay(TimeSpan.FromSeconds(30));
@@ -4172,6 +4175,8 @@ try
 
         Console.WriteLine("OK #111 MonitorConfig: versão, recarga incremental (outro/atual/removido/vazio), proteção sujo/diálogo, erro deduplicado/recuperação, F5 manual e corrida pós-await");
     }
+
+    Pitstop.Integration.DetachTestes.ExecutarAsync(Checar, raiz, dll).GetAwaiter().GetResult();
 
     Console.WriteLine("INTEGRATION OK");
 }

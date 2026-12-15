@@ -84,23 +84,28 @@ public static class MemoriaProcessos
     static ResultadoMemoria MedirLinux(int raiz, ArvoreProcessos arvore)
     {
         if (!LerStat(raiz, out var identidadeRaiz, out _)) return new(null, "indisponivel");
-        var fila = new Queue<int>([raiz]);
+        var fila = new Queue<(int Pid, long InicioPai)>([(raiz, identidadeRaiz.StartTime)]);
+        var visitados = new HashSet<int> { raiz };
         long total = 0;
         while (fila.Count > 0)
         {
-            var pid = fila.Dequeue();
+            var (pid, inicioPai) = fila.Dequeue();
             if (!LerStat(pid, out var identidade, out _))
             {
                 if (pid == raiz) return new(null, "indisponivel");
                 continue; // filho que terminou depois do snapshot
             }
+            if (pid == raiz && identidade.StartTime != identidadeRaiz.StartTime) return new(null, "indisponivel");
+            if (pid != raiz && identidade.StartTime < inicioPai) continue; // reúso de PID: não somar nem descer
             try
             {
-                if (pid == raiz && identidade.StartTime != identidadeRaiz.StartTime) return new(null, "indisponivel");
                 total = checked(total + checked(identidade.RssPaginas * Environment.SystemPageSize));
             }
             catch (OverflowException) { return new(null, "indisponivel"); /* soma estourou: sem número confiável */ }
-            if (arvore.Filhos.TryGetValue(pid, out var descendentes)) foreach (var filho in descendentes) fila.Enqueue(filho);
+            if (arvore.Filhos.TryGetValue(pid, out var descendentes))
+                foreach (var filho in descendentes)
+                    if (visitados.Add(filho))
+                        fila.Enqueue((filho, identidade.StartTime));
         }
         return new(total, "disponivel");
     }
@@ -125,15 +130,19 @@ public static class MemoriaProcessos
 
     static ResultadoMemoria MedirWindows(int raiz, DateTime identidadeRaiz, ArvoreProcessos arvore)
     {
-        var fila = new Queue<int>([raiz]);
+        var fila = new Queue<(int Pid, DateTime InicioPai)>([(raiz, identidadeRaiz)]);
+        var visitados = new HashSet<int> { raiz };
         long total = 0;
         while (fila.Count > 0)
         {
-            var pid = fila.Dequeue();
+            var (pid, inicioPai) = fila.Dequeue();
+            DateTime inicio;
             try
             {
                 using var p = Process.GetProcessById(pid);
-                if (pid == raiz && p.StartTime != identidadeRaiz) return new(null, "indisponivel");
+                inicio = p.StartTime;
+                if (pid == raiz && inicio != identidadeRaiz) return new(null, "indisponivel");
+                if (pid != raiz && inicio < inicioPai) continue; // reúso de PID: não somar nem descer
                 total = checked(total + p.WorkingSet64);
             }
             catch (Exception e) when (So.FalhaDeProcesso(e))
@@ -141,7 +150,10 @@ public static class MemoriaProcessos
                 if (pid == raiz) return new(null, "indisponivel");
                 continue; // filho que terminou (ou sem acesso) depois do snapshot: ignorado
             }
-            if (arvore.Filhos.TryGetValue(pid, out var descendentes)) foreach (var filho in descendentes) fila.Enqueue(filho);
+            if (arvore.Filhos.TryGetValue(pid, out var descendentes))
+                foreach (var filho in descendentes)
+                    if (visitados.Add(filho))
+                        fila.Enqueue((filho, inicio));
         }
         return new(total, "disponivel");
     }
@@ -153,14 +165,16 @@ public static class MemoriaProcessos
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return null;
         try
         {
-            var item = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
-            if (!Process32First(snapshot, ref item)) return null;
+            var item = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snapshot, ref item)) return null;
             do
             {
                 var pid = (int)item.th32ProcessID;
-                if (!pais.TryGetValue((int)item.th32ParentProcessID, out var lista)) pais[(int)item.th32ParentProcessID] = lista = [];
+                var pai = (int)item.th32ParentProcessID;
+                if (pid <= 0 || pai <= 0 || pid == pai) continue;
+                if (!pais.TryGetValue(pai, out var lista)) pais[pai] = lista = [];
                 lista.Add(pid);
-            } while (Process32Next(snapshot, ref item));
+            } while (Process32NextW(snapshot, ref item));
         }
         finally { CloseHandle(snapshot); }
         return pais;
@@ -189,14 +203,26 @@ public static class MemoriaProcessos
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct PROCESSENTRY32
+    struct PROCESSENTRY32W
     {
-        public uint dwSize, cntUsage, th32ProcessID, th32DefaultHeapID, th32ModuleID, cntThreads, th32ParentProcessID;
-        public int pcPriClassBase, dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public UIntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
     }
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool Process32First(IntPtr snapshot, ref PROCESSENTRY32 entry);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool Process32Next(IntPtr snapshot, ref PROCESSENTRY32 entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+    [DllImport("kernel32.dll", EntryPoint = "Process32NextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
 }

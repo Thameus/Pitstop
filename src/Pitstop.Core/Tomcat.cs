@@ -18,13 +18,15 @@ public static class Tomcat
         UseProxy = false,
     }) { Timeout = TimeSpan.FromSeconds(2) };
 
-    /// <summary>Lê o arquivo catalina mais recente da base do perfil, sem acessar caminhos configuráveis pelo usuário.</summary>
+    /// <summary>Lê o arquivo de log mais recente da base do perfil (catalina*.log ou pit-detach*.log), sem acessar caminhos configuráveis pelo usuário.</summary>
     public static IEnumerable<string> LerUltimoLog(Perfil p, int maxLinhas = 1500)
     {
         var dir = Path.Combine(p.Base, "logs");
         if (!Directory.Exists(dir)) return [];
         var arq = Directory.GetFiles(dir, "catalina*.log")
+            .Concat(Directory.GetFiles(dir, "pit-detach*.log"))
             .OrderByDescending(File.GetLastWriteTimeUtc)
+            .ThenByDescending(f => Path.GetFileName(f), StringComparer.Ordinal)
             .FirstOrDefault();
         return Diag.LerFim(arq, maxLinhas);
     }
