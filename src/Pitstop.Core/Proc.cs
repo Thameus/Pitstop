@@ -244,7 +244,7 @@ public static class PidArquivo
         void CapturarDescendentes()
         {
             var arvore = ArvoreProcessos.Capturar();
-            var encontrados = DescendentesVivos(pidPai, arvore);
+            var encontrados = DescendentesVivos(pidPai, arvore, inicio);
             foreach (var jvm in JvmsTomcat(p))
                 if (encontrados.All(x => x.Pid != jvm.Pid))
                     encontrados.Add(jvm);
@@ -359,7 +359,7 @@ public static class PidArquivo
             {
                 if (!EntradaViva(item)) return;
                 mapa.TryAdd(item.Pid, item);
-                foreach (var d in DescendentesVivos(item.Pid, arvore))
+                foreach (var d in DescendentesVivos(item.Pid, arvore, item.Inicio))
                     mapa.TryAdd(d.Pid, d);
             }
 
@@ -369,23 +369,22 @@ public static class PidArquivo
                 {
                     AdicionarComDescendentes(ant);
                 }
-                else
+                else if (ant.Inicio != null)
                 {
-                    foreach (var d in DescendentesVivos(ant.Pid, arvore))
-                        if (ant.Inicio is not long iniAnt || d.Inicio is not long iniDesc || iniDesc >= iniAnt)
-                            mapa.TryAdd(d.Pid, d);
+                    foreach (var d in DescendentesVivos(ant.Pid, arvore, ant.Inicio))
+                        mapa.TryAdd(d.Pid, d);
                 }
             }
 
-            if (So.ProcessoVivo(pidPai))
+            var entradaPai = new EntradaArvore(pidPai, inicioMinimoSessao ?? So.TentarInicio(pidPai), So.NomeProcesso(pidPai) ?? nomeFallback ?? "");
+            if (EntradaViva(entradaPai))
             {
-                AdicionarComDescendentes(new EntradaArvore(pidPai, So.TentarInicio(pidPai) ?? inicioMinimoSessao, So.NomeProcesso(pidPai) ?? nomeFallback ?? ""));
+                AdicionarComDescendentes(entradaPai);
             }
-            else
+            else if (inicioMinimoSessao != null)
             {
-                foreach (var d in DescendentesVivos(pidPai, arvore))
-                    if (inicioMinimoSessao is not long iniPai || d.Inicio is not long iniDesc || iniDesc >= iniPai)
-                        mapa.TryAdd(d.Pid, d);
+                foreach (var d in DescendentesVivos(pidPai, arvore, inicioMinimoSessao))
+                    mapa.TryAdd(d.Pid, d);
             }
 
             foreach (var jvm in JvmsTomcat(p))
@@ -662,10 +661,10 @@ public static class PidArquivo
         catch (Exception ex) when (So.FalhaDeProcesso(ex)) { return false; /* saiu ou sem acesso: não vale como vivo */ }
     }
 
-    public static List<EntradaArvore> DescendentesVivos(int pidRaiz, ArvoreProcessos? arvore = null)
+    public static List<EntradaArvore> DescendentesVivos(int pidRaiz, ArvoreProcessos? arvore = null, long? inicioRaiz = null)
     {
         var lista = new List<EntradaArvore>();
-        foreach (var d in So.Descendentes(pidRaiz, arvore))
+        foreach (var d in So.Descendentes(pidRaiz, arvore, inicioRaiz))
         {
             if (!So.ProcessoVivo(d)) continue;
             var nome = So.NomeProcesso(d) ?? "";
@@ -674,6 +673,48 @@ public static class PidArquivo
             lista.Add(new EntradaArvore(d, So.TentarInicio(d), nome));
         }
         return lista;
+    }
+
+    /// <summary>
+    /// Filtra entradas ainda vivas e remove PIDs que já são descendentes de outro alvo vivo no mesmo conjunto,
+    /// garantindo que <see cref="So.Encerrar"/> sinalize cada processo da árvore uma única vez.
+    /// </summary>
+    public static List<int> SelecionarRaizesParaEncerrar(
+        int pidPrincipal,
+        long? inicioPrincipal,
+        bool principalVivo,
+        IReadOnlyList<EntradaArvore> ativos,
+        ArvoreProcessos? arvore = null,
+        Func<int, long?>? obterInicio = null,
+        Func<EntradaArvore, bool>? verificarViva = null)
+    {
+        var viva = verificarViva ?? EntradaViva;
+        var alvos = new Dictionary<int, long?>();
+        if (principalVivo && pidPrincipal > 0)
+            alvos[pidPrincipal] = inicioPrincipal;
+        foreach (var item in ativos)
+        {
+            if (item.Pid <= 0 || !viva(item)) continue;
+            if (!alvos.TryGetValue(item.Pid, out var ini) || ini == null)
+                alvos[item.Pid] = item.Inicio;
+        }
+        if (alvos.Count <= 1) return alvos.Keys.ToList();
+
+        var snapshot = arvore ?? ArvoreProcessos.Capturar();
+        var cobertos = new HashSet<int>();
+        foreach (var (alvoPid, alvoInicio) in alvos)
+        {
+            foreach (var d in So.Descendentes(alvoPid, snapshot, alvoInicio, obterInicio))
+                if (alvos.ContainsKey(d)) cobertos.Add(d);
+        }
+
+        var raizes = new List<int>();
+        if (principalVivo && pidPrincipal > 0 && alvos.ContainsKey(pidPrincipal) && !cobertos.Contains(pidPrincipal))
+            raizes.Add(pidPrincipal);
+        foreach (var alvoPid in alvos.Keys)
+            if (alvoPid != pidPrincipal && !cobertos.Contains(alvoPid))
+                raizes.Add(alvoPid);
+        return raizes;
     }
 
     /// <summary>
@@ -692,7 +733,7 @@ public static class PidArquivo
             if (ignorar != null && ignorar.Contains(item.Pid)) return;
             if (!EntradaViva(item)) return;
             encontrados[item.Pid] = item;
-            foreach (var d in DescendentesVivos(item.Pid, arvore))
+            foreach (var d in DescendentesVivos(item.Pid, arvore, item.Inicio))
             {
                 if (ignorar != null && ignorar.Contains(d.Pid)) continue;
                 encontrados.TryAdd(d.Pid, d);
@@ -767,11 +808,11 @@ public static class PidArquivo
 }
 
 /// <summary>
-/// Job Object com KILL_ON_JOB_CLOSE e BREAKAWAY_OK. O handle só fecha quando o processo do runner termina
-/// (de qualquer jeito, inclusive kill pelo Gerenciador de Tarefas): aí o Windows derruba os filhos comuns
-/// (Tomcats/Maven/java). JOB_OBJECT_LIMIT_BREAKAWAY_OK permite que apenas processos lançados explicitamente
-/// com CREATE_BREAKAWAY_FROM_JOB (modo --detach) saiam deste Job, mantendo o encerramento automático dos demais filhos.
-/// Só Windows.
+/// Job Object com KILL_ON_JOB_CLOSE. O handle só fecha quando o processo do runner termina
+/// (de qualquer jeito, inclusive kill pelo Gerenciador de Tarefas): aí o Windows derruba todos os filhos
+/// gerenciados pelo runner (Tomcats/Maven/java) sem permitir que escapem do Job e virem órfãos.
+/// O modo <c>--detach</c> da CLI (<c>pit</c>) não é anexado a este Job; ele usa <c>CREATE_BREAKAWAY_FROM_JOB</c>
+/// (com fallback) apenas para escapar de um Job externo do terminal/CI. Só Windows.
 /// </summary>
 static class Job
 {
@@ -785,8 +826,8 @@ static class Job
     }
 
     /// <summary>
-    /// Cria o Job do runner com KILL_ON_JOB_CLOSE (encerra filhos comuns ao fechar) e BREAKAWAY_OK
-    /// (autoriza escape explícito via CREATE_BREAKAWAY_FROM_JOB no --detach).
+    /// Cria o Job interno do runner apenas com KILL_ON_JOB_CLOSE para garantir que filhos gerenciados
+    /// sejam encerrados quando o runner fechar.
     /// </summary>
     static IntPtr Criar()
     {
@@ -794,7 +835,7 @@ static class Job
         var h = CreateJobObject(IntPtr.Zero, null);
         if (h == IntPtr.Zero) return h;
         var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-        info.BasicLimitInformation.LimitFlags = 0x2000 | 0x0800;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
+        info.BasicLimitInformation.LimitFlags = 0x2000;   // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         var tam = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
         var ptr = Marshal.AllocHGlobal(tam);
         try
@@ -867,20 +908,23 @@ public sealed class ProcessoDesacoplado : IDisposable
     readonly string nomePadrao;
 
     public int Pid { get; }
+    /// <summary>Indica que no Windows <c>CREATE_BREAKAWAY_FROM_JOB</c> foi negado e o processo ficou no Job do chamador.</summary>
+    public bool FallbackSemBreakaway { get; }
 
-    ProcessoDesacoplado(int pid, Process? processoUnix, SafeProcessHandle? handleWindows, string nomePadrao)
+    ProcessoDesacoplado(int pid, Process? processoUnix, SafeProcessHandle? handleWindows, string nomePadrao, bool fallbackSemBreakaway = false)
     {
         Pid = pid;
         this.processoUnix = processoUnix;
         this.handleWindows = handleWindows;
         this.nomePadrao = nomePadrao;
+        FallbackSemBreakaway = fallbackSemBreakaway;
     }
 
     internal static ProcessoDesacoplado DeUnix(Process proc) =>
         new(proc.Id, proc, null, PidArquivo.NomeProcessoSeguro(proc));
 
-    internal static ProcessoDesacoplado DeWindows(int pid, SafeProcessHandle handle, string nomeExe) =>
-        new(pid, null, handle, nomeExe);
+    internal static ProcessoDesacoplado DeWindows(int pid, SafeProcessHandle handle, string nomeExe, bool fallbackSemBreakaway = false) =>
+        new(pid, null, handle, nomeExe, fallbackSemBreakaway);
 
     public long? Inicio()
     {
@@ -1019,12 +1063,14 @@ static class DesacopladoWindows
             };
 
             const uint flags = CreateNoWindow | CreateNewProcessGroup | CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
+            var fallbackSemBreakaway = false;
             if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags | CreateBreakawayFromJob, envPtr, cwd, ref siEx, out pi))
             {
                 var erro = Marshal.GetLastWin32Error();
                 if (erro == ErrorAccessDenied)
                 {
                     Diag.Registrar("[aviso] CREATE_BREAKAWAY_FROM_JOB negado pelo Job Object atual ao iniciar " + psi.FileName + "; tentando sem a flag");
+                    fallbackSemBreakaway = true;
                     cmdLine = new StringBuilder(cmdLineTexto);
                     if (!CreateProcessW(null, cmdLine, IntPtr.Zero, IntPtr.Zero, true, flags, envPtr, cwd, ref siEx, out pi))
                         throw ErroWin32("iniciar " + psi.FileName, Marshal.GetLastWin32Error());
@@ -1038,7 +1084,7 @@ static class DesacopladoWindows
             var nomeExe = Path.GetFileNameWithoutExtension(psi.FileName.Trim().Trim('"'));
             var safeHandle = new SafeProcessHandle(pi.hProcess, ownsHandle: true);
             transferiuHandle = true;
-            return ProcessoDesacoplado.DeWindows((int)pi.dwProcessId, safeHandle, nomeExe);
+            return ProcessoDesacoplado.DeWindows((int)pi.dwProcessId, safeHandle, nomeExe, fallbackSemBreakaway);
         }
         finally
         {

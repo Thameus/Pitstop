@@ -4,7 +4,7 @@ namespace Pitstop;
 /// Intervalos de sondagem e prazos do runner, com nome. Antes eram números soltos nas esperas; os valores não mudaram.
 /// Os prazos de parada que o usuário configura (<c>STOP_TIMEOUT_SEG</c>) continuam em <see cref="Config.StopTimeout"/>.
 /// </summary>
-internal static class Tempos
+public static class Tempos
 {
     // ---- espera de saída do processo (parada)
     /// <summary>Tomcat e app Java: de quanto em quanto tempo olha se o processo saiu depois do sinal gracioso.</summary>
@@ -53,8 +53,8 @@ internal static class Tempos
     public static readonly TimeSpan TimeoutAntesDeSubir = TimeSpan.FromSeconds(30);
 
     // ---- modo desacoplado (--detach)
-    /// <summary>Intervalo entre sondagens de saída, prontidão e descendentes em <c>pit up --detach</c>.</summary>
-    public static readonly TimeSpan SondaConcluirDesacoplado = TimeSpan.FromMilliseconds(200);
+    /// <summary>Intervalo mínimo entre sondagens de descendentes e prontidão em <c>pit up --detach</c>.</summary>
+    public static readonly TimeSpan SondaConcluirDesacoplado = TimeSpan.FromMilliseconds(500);
     /// <summary>Prazo máximo esperando critério de prontidão (porta ou prontoLog) no modo <c>--detach</c> antes de liberar o terminal.</summary>
     public static readonly TimeSpan TimeoutConcluirDesacoplado = TimeSpan.FromSeconds(10);
     /// <summary>Janela de estabilização no modo <c>--detach</c> quando o perfil não tem porta nem critério de log.</summary>

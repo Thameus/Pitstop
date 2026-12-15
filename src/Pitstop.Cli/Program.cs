@@ -281,15 +281,13 @@ static partial class Cli
     /// </summary>
     static async Task<int> NoTerminal(Runner runner, string nome, bool debug, bool build, bool semCompilar, bool detach)
     {
-        // --detach: o processo sobe fora deste console e a CLI sai logo (sem Ctrl+C a repassar)
-        if (detach) return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar, Desacoplar: true));
         using var cancelamento = new CancellationTokenSource();
         using var sinal = PosixSignalRegistration.Create(PosixSignal.SIGINT, c =>
         {
             c.Cancel = true;
             cancelamento.Cancel();
         });
-        return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar), cancelamento.Token);
+        return await runner.IniciarNoConsole(nome, new OpcoesConsole(debug, build, semCompilar, Desacoplar: detach), cancelamento.Token);
     }
 
     /// <summary>Tela com console: fechar a janela ou Ctrl+C derruba o runner e os Tomcats dele.</summary>

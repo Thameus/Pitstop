@@ -37,9 +37,9 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
             var proc = LancarDesacoplado(p, out var scriptDesacoplado, out var arquivoLog);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true);
-            var portaPronto = p.Porta > 0 && !portaOcupada ? p.Porta : (int?)null;
+            var portaPronto = p.ProntoLog == "" && p.Porta > 0 && !portaOcupada ? p.Porta : (int?)null;
             var prontoRe = p.ProntoLog != "" ? new Regex(Regex.Escape(p.ProntoLog), RegexOptions.None, TimeSpan.FromMilliseconds(200)) : null;
-            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto, prontoRe, scriptDesacoplado).ConfigureAwait(false);
+            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto, prontoRe, scriptDesacoplado, parar).ConfigureAwait(false);
         }
         var child = LancarConsole(p, out var script);
         r.EmitirAvisoMuitosPerfis(nome);
@@ -236,6 +236,7 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         readonly Execucao? e;
         List<PidArquivo.EntradaArvore> ativos = [];
         int pid;
+        long? inicioPid;
         Func<bool> vivo = () => false;
 
         public PlanoComando(Runner r, string nome, Perfil? p, Execucao? e)
@@ -243,14 +244,30 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
             this.r = r; this.nome = nome; this.p = p; this.e = e;
         }
 
+        static bool EhChildVivo(Execucao? exec)
+        {
+            if (exec == null) return false;
+            try { return !exec.Child.HasExited; }
+            catch (Exception ex) when (So.FalhaDeProcesso(ex)) { return false; }
+        }
+
         /// <summary>Tempo limite de execução: só encerra (sem pit.pid nem resumo final); o processo é o da execução.</summary>
         public static PlanoComando ParaTimeout(Runner r, string nome, Execucao reg) =>
-            new(r, nome, null, reg) { pid = reg.Child.Id, vivo = () => r.Em(nome) == reg };
+            new(r, nome, null, reg)
+            {
+                pid = reg.Child.Id,
+                inicioPid = So.TentarInicio(reg.Child.Id),
+                vivo = () => r.Em(nome) == reg,
+            };
 
         public override Task<bool> Preparar()
         {
             ativos = PidArquivo.ResolverAtivos(p!);
-            if (e != null) pid = e.Child.Id;
+            if (e != null)
+            {
+                pid = e.Child.Id;
+                inicioPid = ativos.FirstOrDefault(x => x.Pid == pid).Inicio ?? So.TentarInicio(pid);
+            }
             else
             {
                 if (ativos.Count == 0)
@@ -259,7 +276,9 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
                     if (p != null) PidArquivo.Limpar(p); // pid obsoleto: leva junto o script do --detach
                     return Task.FromResult(false);
                 }
-                pid = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p!)?.Pid).Pid;
+                var principal = PidArquivo.EscolherPrincipal(ativos, PidArquivo.Ler(p!)?.Pid);
+                pid = principal.Pid;
+                inicioPid = principal.Inicio;
             }
             vivo = () => (e != null && r.Em(nome) == e) || PidArquivo.ResolverAtivos(p!).Count > 0;
             return Task.FromResult(true);
@@ -269,9 +288,9 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
 
         public override Task Sinalizar()
         {
-            r.EncerrarProcesso(pid, false);
-            foreach (var item in ativos)
-                if (item.Pid != pid) r.EncerrarProcesso(item.Pid, false);
+            var principalVivo = e != null && EhChildVivo(e);
+            foreach (var alvo in PidArquivo.SelecionarRaizesParaEncerrar(pid, inicioPid, principalVivo, ativos))
+                r.EncerrarProcesso(alvo, false);
             return Task.CompletedTask;
         }
 
@@ -286,9 +305,9 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
         {
             var paraMatar = p != null ? PidArquivo.ResolverAtivos(p) : [];
             r.Log(nome, "[pit] não encerrou em " + r.TimeoutParadaSeg + "s; forçando a árvore do processo " + pid);
-            r.EncerrarProcesso(pid, true);
-            foreach (var item in paraMatar)
-                if (item.Pid != pid) r.EncerrarProcesso(item.Pid, true);
+            var principalVivo = e != null && EhChildVivo(e);
+            foreach (var alvo in PidArquivo.SelecionarRaizesParaEncerrar(pid, inicioPid, principalVivo, paraMatar))
+                r.EncerrarProcesso(alvo, true);
             return Task.FromResult(true);
         }
 
@@ -307,7 +326,8 @@ internal sealed class EstrategiaComando : EstrategiaPerfil
             var restantes = PidArquivo.ResolverAtivos(p!);
             if (restantes.Count > 0)
             {
-                foreach (var x in restantes) r.EncerrarProcesso(x.Pid, true);
+                foreach (var alvo in PidArquivo.SelecionarRaizesParaEncerrar(0, null, false, restantes))
+                    r.EncerrarProcesso(alvo, true);
                 await Runner.EsperarSaida(() => Task.FromResult(PidArquivo.ResolverAtivos(p!).Count > 0),
                     Tempos.PrazoSobrasComando, Tempos.SondaSobrasComando).ConfigureAwait(false);
                 restantes = PidArquivo.ResolverAtivos(p!);

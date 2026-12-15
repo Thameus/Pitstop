@@ -134,25 +134,63 @@ public static class So
         catch (Exception e) when (FalhaDeProcesso(e)) { return null; /* saiu ou sem acesso: sem nome */ }
     }
 
-    /// <summary>Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz).</summary>
-    public static List<int> Descendentes(int raiz, ArvoreProcessos? arvore = null)
+    /// <summary>
+    /// Todos os descendentes vivos de <paramref name="raiz"/> (filhos primeiro, sem incluir a raiz),
+    /// filtrando <c>início(filho) &gt;= início(pai)</c> em cada nível para impedir adoção de processos alheios
+    /// por reúso de PID. Quando <paramref name="inicioRaiz"/> é informado e o PID da raiz já pertence a outro
+    /// processo (<c>atual != inicioRaiz</c>), devolve lista vazia sem descer.
+    /// </summary>
+    public static List<int> Descendentes(
+        int raiz,
+        ArvoreProcessos? arvore = null,
+        long? inicioRaiz = null,
+        Func<int, long?>? obterInicio = null)
     {
         if (raiz <= 0) return [];
         var mapa = (arvore ?? ArvoreProcessos.Capturar())?.Filhos;
         if (mapa == null) return [];
+        var consultar = obterInicio ?? TentarInicio;
+        var cacheInicio = new Dictionary<int, long?>();
+        long? InicioDe(int pid)
+        {
+            if (cacheInicio.TryGetValue(pid, out var salvo)) return salvo;
+            var lido = consultar(pid);
+            cacheInicio[pid] = lido;
+            return lido;
+        }
+
+        var atualRaiz = InicioDe(raiz);
+        long iniRaiz;
+        if (inicioRaiz is long esperado)
+        {
+            // Se o PID da raiz ainda (ou novamente) existe com outra marca de início, já pertence a outro dono.
+            if (atualRaiz is long atual && atual != esperado) return [];
+            iniRaiz = esperado;
+        }
+        else if (atualRaiz is long atual)
+        {
+            iniRaiz = atual;
+        }
+        else
+        {
+            // Sem marca de início conhecida nem legível para a raiz, não há como validar a linhagem com segurança.
+            return [];
+        }
+
         var ordem = new List<int>();
         var visitados = new HashSet<int> { raiz };
-        void Andar(int atual)
+        void Andar(int atual, long iniAtual)
         {
             if (!mapa.TryGetValue(atual, out var filhos)) return;
             foreach (var f in filhos)
             {
                 if (!visitados.Add(f)) continue;
-                Andar(f);
+                if (InicioDe(f) is not long iniFilho || iniFilho < iniAtual) continue;
+                Andar(f, iniFilho);
                 ordem.Add(f);
             }
         }
-        Andar(raiz);
+        Andar(raiz, iniRaiz);
         return ordem;
     }
 
@@ -557,10 +595,11 @@ public static class So
         catch { /* taskkill ausente/negado: o fallback e o timeout do stop vão tratar */ }
     }
 
-    /// <summary>pid e descendentes, filhos primeiro (lidos de /proc/&lt;pid&gt;/stat: o 4º campo é o pai).</summary>
+    /// <summary>pid e descendentes, filhos primeiro (lidos de /proc/&lt;pid&gt;/stat: ppid e starttime com filtro início(filho) &gt;= início(pai) por nível).</summary>
     static List<int> ArvoreUnix(int raiz)
     {
         var filhos = new Dictionary<int, List<int>>();
+        var inicios = new Dictionary<int, long>();
         try
         {
             foreach (var d in Directory.EnumerateDirectories("/proc"))
@@ -570,23 +609,38 @@ public static class So
                 {
                     var stat = File.ReadAllText(Path.Combine(d, "stat"));
                     // "pid (comm) estado ppid ...": o comm pode ter espaço e parêntese, então corta no último ')'
-                    var resto = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
-                    if (resto.Length > 1 && int.TryParse(resto[1], out var pai))
+                    var fim = stat.LastIndexOf(')');
+                    if (fim < 0 || fim + 2 >= stat.Length) continue;
+                    var resto = stat[(fim + 2)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (resto.Length > 19 && int.TryParse(resto[1], out var pai) && long.TryParse(resto[19], out var ini))
+                    {
+                        inicios[pid] = ini;
                         (filhos.TryGetValue(pai, out var l) ? l : filhos[pai] = []).Add(pid);
+                    }
                 }
                 catch { /* processo saiu durante a leitura */ }
             }
         }
         catch { /* sem /proc: fica só o próprio pid */ }
         var ordem = new List<int>();
+        if (!inicios.TryGetValue(raiz, out var iniRaiz))
+        {
+            ordem.Add(raiz);
+            return ordem;
+        }
         var visitados = new HashSet<int>();
-        void Andar(int p)
+        void Andar(int p, long iniP)
         {
             if (!visitados.Add(p)) return;
-            if (filhos.TryGetValue(p, out var l)) foreach (var f in l) Andar(f);
+            if (filhos.TryGetValue(p, out var l))
+            {
+                foreach (var f in l)
+                    if (inicios.TryGetValue(f, out var iniF) && iniF >= iniP)
+                        Andar(f, iniF);
+            }
             ordem.Add(p);
         }
-        Andar(raiz);
+        Andar(raiz, iniRaiz);
         return ordem;
     }
 

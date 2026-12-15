@@ -84,23 +84,28 @@ public static class MemoriaProcessos
     static ResultadoMemoria MedirLinux(int raiz, ArvoreProcessos arvore)
     {
         if (!LerStat(raiz, out var identidadeRaiz, out _)) return new(null, "indisponivel");
-        var fila = new Queue<int>([raiz]);
+        var fila = new Queue<(int Pid, long InicioPai)>([(raiz, identidadeRaiz.StartTime)]);
+        var visitados = new HashSet<int> { raiz };
         long total = 0;
         while (fila.Count > 0)
         {
-            var pid = fila.Dequeue();
+            var (pid, inicioPai) = fila.Dequeue();
             if (!LerStat(pid, out var identidade, out _))
             {
                 if (pid == raiz) return new(null, "indisponivel");
                 continue; // filho que terminou depois do snapshot
             }
+            if (pid == raiz && identidade.StartTime != identidadeRaiz.StartTime) return new(null, "indisponivel");
+            if (pid != raiz && identidade.StartTime < inicioPai) continue; // reúso de PID: não somar nem descer
             try
             {
-                if (pid == raiz && identidade.StartTime != identidadeRaiz.StartTime) return new(null, "indisponivel");
                 total = checked(total + checked(identidade.RssPaginas * Environment.SystemPageSize));
             }
             catch (OverflowException) { return new(null, "indisponivel"); /* soma estourou: sem número confiável */ }
-            if (arvore.Filhos.TryGetValue(pid, out var descendentes)) foreach (var filho in descendentes) fila.Enqueue(filho);
+            if (arvore.Filhos.TryGetValue(pid, out var descendentes))
+                foreach (var filho in descendentes)
+                    if (visitados.Add(filho))
+                        fila.Enqueue((filho, identidade.StartTime));
         }
         return new(total, "disponivel");
     }
@@ -125,15 +130,19 @@ public static class MemoriaProcessos
 
     static ResultadoMemoria MedirWindows(int raiz, DateTime identidadeRaiz, ArvoreProcessos arvore)
     {
-        var fila = new Queue<int>([raiz]);
+        var fila = new Queue<(int Pid, DateTime InicioPai)>([(raiz, identidadeRaiz)]);
+        var visitados = new HashSet<int> { raiz };
         long total = 0;
         while (fila.Count > 0)
         {
-            var pid = fila.Dequeue();
+            var (pid, inicioPai) = fila.Dequeue();
+            DateTime inicio;
             try
             {
                 using var p = Process.GetProcessById(pid);
-                if (pid == raiz && p.StartTime != identidadeRaiz) return new(null, "indisponivel");
+                inicio = p.StartTime;
+                if (pid == raiz && inicio != identidadeRaiz) return new(null, "indisponivel");
+                if (pid != raiz && inicio < inicioPai) continue; // reúso de PID: não somar nem descer
                 total = checked(total + p.WorkingSet64);
             }
             catch (Exception e) when (So.FalhaDeProcesso(e))
@@ -141,7 +150,10 @@ public static class MemoriaProcessos
                 if (pid == raiz) return new(null, "indisponivel");
                 continue; // filho que terminou (ou sem acesso) depois do snapshot: ignorado
             }
-            if (arvore.Filhos.TryGetValue(pid, out var descendentes)) foreach (var filho in descendentes) fila.Enqueue(filho);
+            if (arvore.Filhos.TryGetValue(pid, out var descendentes))
+                foreach (var filho in descendentes)
+                    if (visitados.Add(filho))
+                        fila.Enqueue((filho, inicio));
         }
         return new(total, "disponivel");
     }

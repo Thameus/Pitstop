@@ -41,7 +41,7 @@ internal sealed class EstrategiaNpm : EstrategiaPerfil
             var proc = LancarDesacoplado(r, nome, p, arquivoLog);
             r.EmitirAvisoMuitosPerfis(nome);
             AvisarAposProntoNoConsole(p, desacoplar: true);
-            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto: p.Porta > 0 ? p.Porta : null, prontoRe: ProntoRegex(p)).ConfigureAwait(false);
+            return await ConcluirDesacopladoAsync(p, proc, arquivoLog, portaPronto: p.Porta > 0 ? p.Porta : null, prontoRe: ProntoRegex(p), parar: parar).ConfigureAwait(false);
         }
         var child = Lancar(r, nome, p, true);
         r.EmitirAvisoMuitosPerfis(nome);

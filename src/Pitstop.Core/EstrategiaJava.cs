@@ -86,7 +86,7 @@ internal sealed class EstrategiaJava : EstrategiaPerfil
         r.EmitirAvisoMuitosPerfis(nome);
         AvisarAposProntoNoConsole(p, desacoplar: o.Desacoplar);
         return desacoplado != null
-            ? await ConcluirDesacopladoAsync(p, desacoplado, arquivoLog, portaPronto: null, prontoRe: ProntoRegex(p)).ConfigureAwait(false)
+            ? await ConcluirDesacopladoAsync(p, desacoplado, arquivoLog, portaPronto: null, prontoRe: ProntoRegex(p), parar: parar).ConfigureAwait(false)
             : await AguardarSaida(child!).ConfigureAwait(false);
     }
 

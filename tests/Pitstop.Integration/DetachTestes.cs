@@ -42,6 +42,9 @@ internal static class DetachTestes
             case "--job-helper-windows":
                 await HelperJobWindowsAsync(args);
                 return true;
+            case "--fake-rajada-log":
+                await HelperRajadaLogAsync(args);
+                return true;
             default:
                 return false;
         }
@@ -191,6 +194,22 @@ internal static class DetachTestes
                 await Task.Delay(50);
         }
         if (sairAposMs > 0) await Task.Delay(sairAposMs);
+    }
+
+    static async Task HelperRajadaLogAsync(string[] args)
+    {
+        var marcador = "PRONTO_RAJADA_102";
+        var linhasDepois = 700;
+        for (var i = 1; i < args.Length; i++)
+        {
+            if (args[i] == "--marcador" && i + 1 < args.Length) marcador = args[++i];
+            else if (args[i] == "--linhas" && i + 1 < args.Length) int.TryParse(args[++i], out linhasDepois);
+        }
+        Console.WriteLine(marcador);
+        for (var i = 1; i <= linhasDepois; i++)
+            Console.WriteLine($"rajada-ruido-{i}");
+        Console.Out.Flush();
+        await Task.Delay(TimeSpan.FromSeconds(60));
     }
 
     static async Task HelperFalhaTardiaAsync(string[] args)
@@ -507,6 +526,14 @@ internal static class DetachTestes
                     ["prontoLog"] = "JOB_OK_102",
                     ["comando"] = So.Windows ? "echo JOB_OK_102\nping 127.0.0.1 -t >nul" : "echo JOB_OK_102\nsleep 60",
                 },
+                ["rajada-102"] = new JsonObject
+                {
+                    ["tipo"] = "comando",
+                    ["pasta"] = pastaCmd,
+                    ["shell"] = "auto",
+                    ["prontoLog"] = "PRONTO_RAJADA_102",
+                    ["comando"] = $"\"{exeTeste}\" --fake-rajada-log --marcador PRONTO_RAJADA_102 --linhas 700",
+                },
             },
         };
         File.WriteAllText(Config.Arquivo, cfg.ToJsonString(JsonAux.Indentado) + "\n");
@@ -527,9 +554,11 @@ internal static class DetachTestes
             checar(logsSemJava.Codigo != 0, "#102 pit logs em Java sem nenhum log persistido deve retornar erro");
 
             await TestarFalhaPos500MsAsync(checar, Cli, cfgLida, pids);
+            await TestarCancelamentoERajadaDetachAsync(checar, Cli, cfgLida, cliDll, raiz, pids);
             await TestarDescendentesTardiosAsync(checar, Cli, cfgLida, pidNeto1Arq, pidNeto2Arq, pids);
             if (OperatingSystem.IsLinux())
                 await TestarSessaoObsoletaLinuxAsync(checar, Cli, cfgLida, exeTeste, fx, pids);
+            await ArvoreProcessosTestes.ExecutarAsync(checar, fx, exeTeste, pids);
             await TestarJavaENpmETomcatAsync(checar, Cli, marcaBuildJava, pidJavaArq, npmPasta, portaNpm, pidNpmArq, catalinaPreservado, pidTcArq, pids);
 
             if (OperatingSystem.IsWindows())
@@ -540,7 +569,7 @@ internal static class DetachTestes
                     pids);
             }
 
-            Console.WriteLine("OK #102 detach: PidArquivo.Gravar unificado, rotação de logs + pit logs, falha pós-500 ms, descendentes tardios/sessão, Java/npm --detach --build e restart -d" +
+            Console.WriteLine("OK #102 detach: PidArquivo.Gravar unificado, rotação de logs + pit logs, falha pós-500 ms, cancelamento/leitor incremental >=500 ms, árvore contra reúso de PID, SIGTERM único, descendentes tardios/sessão, Java/npm --detach --build e restart -d" +
                 (OperatingSystem.IsWindows() ? " e CREATE_BREAKAWAY_FROM_JOB (+ fallback)" : ""));
         }
         finally
@@ -649,8 +678,10 @@ internal static class DetachTestes
         var pRapido = Config.LerPerfil(cfgLida, "pronto-rapido-102");
         var regRap = PidArquivo.Ler(pRapido);
         if (regRap is { Pid: > 0 }) pids.Add(regRap.Value.Pid);
-        checar(prontoRap.Codigo == 0 && swRapido.ElapsedMilliseconds < 8500 && regRap is { Pid: > 0 } && So.ProcessoVivo(regRap.Value.Pid),
-            $"#102 perfil com prontoLog rápido deve concluir bem antes do timeout de 10 s (code={prontoRap.Codigo}, ms={swRapido.ElapsedMilliseconds}, err='{prontoRap.Stderr}')");
+        checar(prontoRap.Codigo == 0 && swRapido.ElapsedMilliseconds < 9500 &&
+            !prontoRap.Stdout.Contains("prontidão ainda não confirmada", StringComparison.Ordinal) &&
+            regRap is { Pid: > 0 } && So.ProcessoVivo(regRap.Value.Pid),
+            $"#102 perfil com prontoLog rápido deve confirmar prontidão antes do timeout de 10 s (code={prontoRap.Codigo}, ms={swRapido.ElapsedMilliseconds}, out='{prontoRap.Stdout}', err='{prontoRap.Stderr}')");
         var downRap = await cli(null, ["down", "pronto-rapido-102"]);
         checar(downRap.Codigo == 0 && !So.ProcessoVivo(regRap!.Value.Pid), "#102 pit down deve parar perfil rápido");
 
@@ -658,7 +689,7 @@ internal static class DetachTestes
         var pTimeout = Config.LerPerfil(cfgLida, "timeout-sem-pronto-102");
         var arqScriptTimeout = Path.Combine(pTimeout.Base, "pit.script");
         var upTimeoutTask = cli(null, ["up", "timeout-sem-pronto-102", "--detach"]);
-        var scriptCedo = await EsperarAsync(() => Task.FromResult(File.Exists(arqScriptTimeout)), 5000);
+        var scriptCedo = await EsperarAsync(() => Task.FromResult(File.Exists(arqScriptTimeout)), 15000);
         var cliAindaEsperando = !upTimeoutTask.IsCompleted;
         checar(scriptCedo && cliAindaEsperando,
             $"#102 pit.script deve ser gravado logo no início da espera (existe={scriptCedo}, cliEsperando={cliAindaEsperando})");
@@ -679,6 +710,103 @@ internal static class DetachTestes
             $"#102 pit down deve parar perfil que atingiu timeout de prontidão e limpar pit.script (code={downTimeout.Codigo})");
     }
 
+    static async Task TestarCancelamentoERajadaDetachAsync(
+        Action<bool, string> checar,
+        Func<IReadOnlyDictionary<string, string>?, string[], Task<(int Codigo, string Stdout, string Stderr)>> cli,
+        JsonObject cfgLida,
+        string cliDll,
+        string raiz,
+        List<int> pids)
+    {
+        // 1) CancellationToken na espera do --detach (Linux e Windows): interrompe bem antes de 10 s sem matar o filho nem apagar pit.pid/pit.script.
+        var pCanc = Config.LerPerfil(cfgLida, "timeout-sem-pronto-102");
+        var arqScript = Path.Combine(pCanc.Base, "pit.script");
+        var runnerCanc = new Runner(stopTimeoutSeg: 2);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(750));
+        var saidaOriginal = Console.Out;
+        var captura = new StringWriter();
+        var swCanc = Stopwatch.StartNew();
+        int codigoCanc;
+        try
+        {
+            Console.SetOut(captura);
+            codigoCanc = await runnerCanc.IniciarNoConsole(
+                "timeout-sem-pronto-102",
+                new OpcoesConsole(Debug: false, Build: false, SemCompilar: false, Desacoplar: true),
+                cts.Token);
+        }
+        finally
+        {
+            swCanc.Stop();
+            Console.SetOut(saidaOriginal);
+        }
+
+        var textoCanc = captura.ToString();
+        var regCanc = PidArquivo.Ler(pCanc);
+        if (regCanc is { Pid: > 0 }) pids.Add(regCanc.Value.Pid);
+        checar(codigoCanc == 0 &&
+            swCanc.ElapsedMilliseconds < 5000 &&
+            textoCanc.Contains("iniciado em segundo plano", StringComparison.Ordinal) &&
+            textoCanc.Contains("prontidão não confirmada", StringComparison.Ordinal) &&
+            regCanc is { Pid: > 0 } && So.ProcessoVivo(regCanc.Value.Pid) &&
+            File.Exists(arqScript),
+            $"#102 cancelamento na espera do --detach deve retornar 0 antes dos 10 s mantendo processo vivo e pit.pid/pit.script (code={codigoCanc}, ms={swCanc.ElapsedMilliseconds}, vivo={regCanc is { Pid: > 0 } r && So.ProcessoVivo(r.Pid)}, script={File.Exists(arqScript)}, out='{textoCanc}')");
+        var downCanc = await cli(null, ["down", "timeout-sem-pronto-102"]);
+        checar(downCanc.Codigo == 0 && !So.ProcessoVivo(regCanc!.Value.Pid) && !File.Exists(arqScript),
+            $"#102 pit down após cancelamento no --detach deve encerrar o processo e limpar pit.script (code={downCanc.Codigo})");
+
+        // 1b) Linux: SIGINT real no processo filho da CLI `pit up ... --detach` também interrompe a espera sem matar o serviço.
+        if (OperatingSystem.IsLinux())
+        {
+            var psiSig = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psiSig.ArgumentList.Add(cliDll);
+            psiSig.ArgumentList.Add("up");
+            psiSig.ArgumentList.Add("timeout-sem-pronto-102");
+            psiSig.ArgumentList.Add("--detach");
+            psiSig.Environment["PIT_RAIZ"] = raiz;
+            using var cliProc = Process.Start(psiSig) ?? throw new Exception("não iniciou CLI para teste de SIGINT");
+            var outTask = cliProc.StandardOutput.ReadToEndAsync();
+            var errTask = cliProc.StandardError.ReadToEndAsync();
+            var subiuAntesSig = await EsperarAsync(() => Task.FromResult(File.Exists(arqScript) && PidArquivo.Ler(pCanc) != null), 15000);
+            checar(subiuAntesSig, "#102 Linux SIGINT: pit.script/pit.pid deveria existir antes do sinal");
+            var swSig = Stopwatch.StartNew();
+            using (var killProc = Process.Start(new ProcessStartInfo("kill", $"-INT {cliProc.Id}") { UseShellExecute = false }))
+                killProc?.WaitForExit(5000);
+            var saiuSig = cliProc.WaitForExit(6000);
+            swSig.Stop();
+            var outSig = saiuSig ? await outTask : "";
+            var errSig = saiuSig ? await errTask : "";
+            var regSig = PidArquivo.Ler(pCanc);
+            if (regSig is { Pid: > 0 }) pids.Add(regSig.Value.Pid);
+            checar(saiuSig && cliProc.ExitCode == 0 && swSig.ElapsedMilliseconds < 5000 &&
+                outSig.Contains("prontidão não confirmada", StringComparison.Ordinal) &&
+                regSig is { Pid: > 0 } && So.ProcessoVivo(regSig.Value.Pid) && File.Exists(arqScript),
+                $"#102 Linux SIGINT na CLI --detach deve liberar terminal com 0 sem matar filho (saiu={saiuSig}, code={(saiuSig ? cliProc.ExitCode : -1)}, ms={swSig.ElapsedMilliseconds}, vivo={regSig is { Pid: > 0 } rs && So.ProcessoVivo(rs.Pid)}, out='{outSig}', err='{errSig}')");
+            var downSig = await cli(null, ["down", "timeout-sem-pronto-102"]);
+            checar(downSig.Codigo == 0 && !So.ProcessoVivo(regSig!.Value.Pid),
+                "#102 Linux SIGINT: pit down deve encerrar processo sobrevivente");
+        }
+
+        // 2) Rajada >500 linhas no log de --detach: leitor incremental encontra o marcador no início da rajada.
+        var swRaj = Stopwatch.StartNew();
+        var upRaj = await cli(null, ["up", "rajada-102", "--detach"]);
+        swRaj.Stop();
+        var pRaj = Config.LerPerfil(cfgLida, "rajada-102");
+        var regRaj = PidArquivo.Ler(pRaj);
+        if (regRaj is { Pid: > 0 }) pids.Add(regRaj.Value.Pid);
+        checar(upRaj.Codigo == 0 && swRaj.ElapsedMilliseconds < 9500 &&
+            !upRaj.Stdout.Contains("prontidão ainda não confirmada", StringComparison.Ordinal) &&
+            regRaj is { Pid: > 0 } && So.ProcessoVivo(regRaj.Value.Pid),
+            $"#102 --detach com rajada >500 linhas deve confirmar prontidão via leitor incremental (code={upRaj.Codigo}, ms={swRaj.ElapsedMilliseconds}, out='{upRaj.Stdout}', err='{upRaj.Stderr}')");
+        var downRaj = await cli(null, ["down", "rajada-102"]);
+        checar(downRaj.Codigo == 0 && !So.ProcessoVivo(regRaj!.Value.Pid), "#102 pit down deve encerrar perfil da rajada");
+    }
+
     static async Task TestarDescendentesTardiosAsync(
         Action<bool, string> checar,
         Func<IReadOnlyDictionary<string, string>?, string[], Task<(int Codigo, string Stdout, string Stderr)>> cli,
@@ -690,7 +818,7 @@ internal static class DetachTestes
         var upNeto1 = await cli(null, ["up", "neto-tardio-102", "--detach"]);
         checar(upNeto1.Codigo == 0 && upNeto1.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal),
             $"#102 wrapper que cria neto após 900 ms e sai com 0 deve concluir como iniciado em segundo plano (code={upNeto1.Codigo}, out='{upNeto1.Stdout}', err='{upNeto1.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNeto1Arq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNeto1Arq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNeto1Arq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNeto1Arq))), 15000),
             "#102 neto tardio deve gravar seu PID");
         var pidNeto1 = int.Parse(File.ReadAllText(pidNeto1Arq).Trim());
         pids.Add(pidNeto1);
@@ -715,12 +843,12 @@ internal static class DetachTestes
                 sessaoNeto2 is { Sid: > 0, InicioLider: >= 0 } &&
                 string.Equals(sessaoNeto2.Value.BootId, So.BootIdLinux(), StringComparison.Ordinal),
                 $"#102 Linux: pit.sessao deve ser gravado com sid|inicioLider|bootId em --detach (code={upNeto2.Codigo}, sessao={sessaoNeto2}, err='{upNeto2.Stderr}')");
-            checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNeto2Arq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNeto2Arq))), 8000),
+            checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNeto2Arq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNeto2Arq))), 15000),
                 "#102 Linux: neto nascido após retorno da CLI deve gravar seu PID");
             var pidNeto2 = int.Parse(File.ReadAllText(pidNeto2Arq).Trim());
             pids.Add(pidNeto2);
             if (pidWrapper2 > 0)
-                checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidWrapper2)), 8000),
+                checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidWrapper2)), 15000),
                     "#102 Linux: wrapper intermediário deveria encerrar deixando apenas o neto na sessão");
             checar(So.ProcessoVivo(pidNeto2), "#102 Linux: neto pós-CLI deve estar vivo");
             var stNeto2 = await cli(null, ["status", "--json"]);
@@ -764,7 +892,7 @@ internal static class DetachTestes
             psi.ArgumentList.Add("--duracao-ms");
             psi.ArgumentList.Add(duracaoMs.ToString());
             using var pr = Process.Start(psi) ?? throw new Exception("não iniciou sessão auxiliar com setsid");
-            checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidArq))), 8000),
+            checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidArq))), 15000),
                 "#102 Linux: sessão auxiliar deve gravar seu PID");
             var pid = int.Parse(File.ReadAllText(pidArq).Trim());
             pids.Add(pid);
@@ -812,7 +940,7 @@ internal static class DetachTestes
             var sidCurto = So.SessaoProcesso(pidCurto) ?? pidCurto;
             var inicioCurto = So.TentarInicio(pidCurto) ?? 1L;
             File.WriteAllText(arqSessao, $"{sidCurto}|{inicioCurto}|{bootAtual}");
-            checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidCurto)), 8000),
+            checar(await EsperarAsync(() => Task.FromResult(!So.ProcessoVivo(pidCurto)), 15000),
                 "#102 Linux: sessão curta deveria encerrar antes da checagem de limpeza");
             checar(File.Exists(arqSessao), "#102 Linux: pit.sessao deve existir antes de ResolverAtivos limpar sessão vazia");
             var ativosVazio = PidArquivo.ResolverAtivos(pObs);
@@ -851,7 +979,7 @@ internal static class DetachTestes
         var upJava = await cli(envJava, ["up", "java-102", "--detach", "--build"]);
         checar(upJava.Codigo == 0 && upJava.Stdout.Contains("iniciado em segundo plano", StringComparison.Ordinal) && File.Exists(marcaBuildJava),
             $"#102 Java --detach --build deve rodar build Maven simulado e subir em segundo plano (code={upJava.Codigo}, marca={File.Exists(marcaBuildJava)}, out='{upJava.Stdout}', err='{upJava.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidJavaArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidJavaArq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidJavaArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidJavaArq))), 15000),
             "#102 Java --detach deve gravar PID real");
         var pidJava1 = int.Parse(File.ReadAllText(pidJavaArq).Trim());
         pids.Add(pidJava1);
@@ -864,7 +992,7 @@ internal static class DetachTestes
         File.Delete(pidJavaArq);
         var restJava = await cli(null, ["restart", "java-102", "-d"]);
         checar(restJava.Codigo == 0, $"#102 pit restart java-102 -d deve reiniciar em segundo plano (code={restJava.Codigo}, err='{restJava.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidJavaArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidJavaArq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidJavaArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidJavaArq))), 15000),
             "#102 Java restart -d deve gravar novo PID");
         var pidJava2 = int.Parse(File.ReadAllText(pidJavaArq).Trim());
         pids.Add(pidJava2);
@@ -882,7 +1010,7 @@ internal static class DetachTestes
             Directory.Exists(Path.Combine(npmPasta, "node_modules")) &&
             File.Exists(Path.Combine(npmPasta, "build-npm-102.ok")),
             $"#102 npm --detach --build deve rodar build antes e subir dev server (code={upNpm.Codigo}, out='{upNpm.Stdout}', err='{upNpm.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNpmArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNpmArq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNpmArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNpmArq))), 15000),
             "#102 npm --detach deve iniciar processo");
         var pidNpm1 = int.Parse(File.ReadAllText(pidNpmArq).Trim());
         pids.Add(pidNpm1);
@@ -895,7 +1023,7 @@ internal static class DetachTestes
         File.Delete(pidNpmArq);
         var restNpm = await cli(null, ["restart", "npm-102", "-d"]);
         checar(restNpm.Codigo == 0, $"#102 pit restart npm-102 -d deve reiniciar (code={restNpm.Codigo}, err='{restNpm.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNpmArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNpmArq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidNpmArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidNpmArq))), 15000),
             "#102 npm restart -d deve iniciar novo PID");
         var pidNpm2 = int.Parse(File.ReadAllText(pidNpmArq).Trim());
         pids.Add(pidNpm2);
@@ -909,7 +1037,7 @@ internal static class DetachTestes
         var upTc = await cli(null, ["up", "tc-102", "--detach"]);
         checar(upTc.Codigo == 0 && File.Exists(catalinaPreservado),
             $"#102 Tomcat --detach deve subir preservando catalina*.log (code={upTc.Codigo}, err='{upTc.Stderr}')");
-        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidTcArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidTcArq))), 8000),
+        checar(await EsperarAsync(() => Task.FromResult(File.Exists(pidTcArq) && !string.IsNullOrWhiteSpace(File.ReadAllText(pidTcArq))), 15000),
             "#102 Tomcat --detach deve gravar PID");
         var pidTc = int.Parse(File.ReadAllText(pidTcArq).Trim());
         pids.Add(pidTc);

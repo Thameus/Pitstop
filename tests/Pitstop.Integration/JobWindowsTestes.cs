@@ -72,8 +72,9 @@ internal static class JobWindowsTestes
         {
             var sinalRestrito = Path.Combine(pastaTrabalho, "job-restrito-sinal.txt");
             var resRestrito = await ExecutarNoJobAsync(hJobRestrito, exeTeste, sinalRestrito, raiz, cliDll, "up", "job-restrito-102", "--detach");
-            checar(resRestrito.Codigo == 0,
-                $"#102 Windows Job sem BREAKAWAY_OK: fallback deveria iniciar sem ERROR_ACCESS_DENIED (code={resRestrito.Codigo}, out='{resRestrito.Stdout}', err='{resRestrito.Stderr}')");
+            checar(resRestrito.Codigo == 0 &&
+                resRestrito.Stdout.Contains("permaneceu no Job do terminal (sem breakaway)", StringComparison.Ordinal),
+                $"#102 Windows Job sem BREAKAWAY_OK: fallback deveria iniciar sem ERROR_ACCESS_DENIED e avisar no terminal (code={resRestrito.Codigo}, out='{resRestrito.Stdout}', err='{resRestrito.Stderr}')");
 
             var regRestrito = PidArquivo.Ler(pRestrito);
             checar(regRestrito is { Pid: > 0 } && So.ProcessoVivo(regRestrito.Value.Pid),
